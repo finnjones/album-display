@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- The display's API is plain HTTP on the home network, and Android can't scope
+         cleartext to private IP ranges. The only HTTPS traffic is Spotify sign-in,
+         which goes through the browser. -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
