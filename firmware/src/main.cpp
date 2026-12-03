@@ -1,12 +1,16 @@
-// TEMPORARY smoke test for Task 7 (panel check, Wi-Fi, OTA, clock, NVS, Spotify, HTTPS).
+// TEMPORARY smoke test for Tasks 7-8 (panel check, Wi-Fi, OTA, clock, NVS, Spotify, HTTPS, cover pipeline).
 // Task 12 deletes this file. Never prints secrets.
 #include <ArduinoOTA.h>
 #include <Arduino.h>
 #include <WiFi.h>
 #include <esp_heap_caps.h>
+#include <string.h>
 
 #include "config.h"
+#include "core/image.h"
 #include "core/spotify_service.h"
+#include "hw/cover_store.h"
+#include "hw/jpeg.h"
 #include "hw/https_transport.h"
 #include "hw/nvs_store.h"
 #include "hw/panel.h"
@@ -63,6 +67,38 @@ static const char* linkName(LinkStatus s) {
   }
 }
 
+// Task 8: decode -> resample -> panel, then save/load round-trip through LittleFS.
+static void coverCheck(const std::vector<uint8_t>& img, uint16_t srcWidth, const std::string& coverId) {
+  uint8_t scale = jpegScaleFor(srcWidth);
+  std::vector<uint16_t> dec;
+  uint16_t dw = 0, dh = 0;
+  uint32_t t0 = millis();
+  bool ok = jpeg::decode(img, scale, dec, dw, dh);
+  Serial.printf("cover: decode scale %u -> %s %ux%u in %u ms, heap %u\n", scale, ok ? "ok" : "FAILED", dw, dh,
+                (unsigned)(millis() - t0), (unsigned)ESP.getFreeHeap());
+  if (!ok) return;
+
+  static uint16_t px[COVER_PIXELS];
+  resampleTo64(dec.data(), dw, dh, px);
+  panel::setBrightnessPct(30);
+  panel::draw565(px);
+  Serial.println("cover: shown at 30% for 10 s");
+  waitMs(10000);
+
+  std::vector<uint8_t> blob, back;
+  std::string backId;
+  static uint16_t pxBack[COVER_PIXELS];
+  bool packed = packCover(coverId, px, blob);
+  bool saved = packed && cover_store::save(blob);
+  bool loaded = saved && cover_store::load(back) && unpackCover(back, backId, pxBack);
+  bool same = loaded && backId == coverId && memcmp(px, pxBack, sizeof(px)) == 0;
+  Serial.printf("cover: pack %d save %d load %d round-trip identical %d (id %s)\n", packed, saved, loaded, same,
+                backId.c_str());
+
+  panel::blank();
+  panel::setBrightnessPct(0);
+}
+
 static void smokePolls() {
   uint32_t minHeap = UINT32_MAX, maxHeap = 0, firstHeap = 0, lastHeap = 0;
   bool downloaded = false;
@@ -85,6 +121,8 @@ static void smokePolls() {
       bool ok = transport.download(r.np.imageUrl, img, 32768);
       Serial.printf("download: %s, %u bytes, heap %u -> %u\n", ok ? "ok" : "FAILED", (unsigned)img.size(), (unsigned)hb,
                     (unsigned)ESP.getFreeHeap());
+      // Only one image URL is exposed by PollResult, so the 300 px path is not exercised here.
+      if (ok) coverCheck(img, r.np.imageWidth, r.np.coverId);
     }
     waitMs(15000);
   }
