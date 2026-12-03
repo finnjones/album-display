@@ -27,9 +27,10 @@ constexpr int PIN_LAT = 4;
 constexpr int PIN_OE = 15;
 constexpr int PIN_CLK = 16;
 
-// This panel has red and blue swapped. When 1, panel::begin() swaps R1<->B1 and R2<->B2
-// in the pin struct given to the driver (no per-pixel work). Set to 0 if bars show wrongly.
-#define COLOR_SWAP_RB 1
+// On this panel green and blue are exchanged (red is correct; confirmed with colour bars). When 1,
+// panel::begin() swaps G1<->B1 and G2<->B2 in the pin struct given to the driver (no per-pixel
+// work). Set to 0 if bars show wrongly.
+#define COLOR_SWAP_GB 1
 
 // HUB75 RAM levers. Both are overridable from build flags, e.g.
 //   PLATFORMIO_BUILD_FLAGS="-DPANEL_COLOR_DEPTH_BITS=6 -DPANEL_DOUBLE_BUFFER=0"
@@ -52,6 +53,9 @@ constexpr int PIN_CLK = 16;
 // Device heap with these defaults (8-bit heap = heap_caps_*(MALLOC_CAP_8BIT)): after panel
 // init ~154.9 KB total free / 110,580 B largest 8-bit block (T2 run, includes IRAM). TLS-open
 // figures: see the "https:" log line and .superpowers/sdd/.../memfix-report.md.
+// Measured (8-bit, double-buffered): the panel uses 99,500 B; 8-bit heap after panel init ~128 KB.
+// During an open TLS session, with the custom_sdkconfig in platformio.ini: ~35 KB free, largest
+// block ~30 KB, per-request minimum ~27 KB (stock libs: 13-19 KB / 7-15 KB / 5-9 KB).
 
 // Bits per colour channel, 5..8 (HUB75_I2S_CFG::setPixelColorDepthBits). Library default 8.
 #ifndef PANEL_COLOR_DEPTH_BITS

@@ -40,8 +40,9 @@ the key notch on the left:
  OE  | GND
 ```
 
-Wire R1/B1/R2/B2 to their labelled pins even though red and blue are swapped
-on this panel; the firmware corrects it (`COLOR_SWAP_RB` in `config.h`).
+Wire G1/B1/G2/B2 to their labelled pins even though green and blue are exchanged
+on this panel (the hardware notes said red/blue, but the colour-bars test showed
+green/blue); the firmware corrects it (`COLOR_SWAP_GB` in `config.h`).
 
 Panel power (the separate 5 V screw or plug terminal) comes from the 5 V
 supply, not from an ESP32 pin.

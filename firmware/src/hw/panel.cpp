@@ -34,11 +34,11 @@ void fillRect(int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b) {
 bool begin() {
   HUB75_I2S_CFG::i2s_pins pins = {PIN_R1, PIN_G1, PIN_B1, PIN_R2, PIN_G2, PIN_B2, PIN_A,
                                   PIN_B,  PIN_C,  PIN_D,  PIN_E,  PIN_LAT, PIN_OE, PIN_CLK};
-#if COLOR_SWAP_RB
-  pins.r1 = PIN_B1;
-  pins.b1 = PIN_R1;
-  pins.r2 = PIN_B2;
-  pins.b2 = PIN_R2;
+#if COLOR_SWAP_GB
+  pins.g1 = PIN_B1;
+  pins.b1 = PIN_G1;
+  pins.g2 = PIN_B2;
+  pins.b2 = PIN_G2;
 #endif
 
   // Library defaults for clock speed, latch blanking, clock phase, refresh rate and CIE1931.
