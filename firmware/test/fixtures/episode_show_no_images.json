@@ -1,0 +1,26 @@
+{
+  "is_playing": true,
+  "progress_ms": 5000,
+  "item": {
+    "description": "A synthetic episode.",
+    "duration_ms": 1800000,
+    "id": "3ZfakeEpisodeId0000000",
+    "images": [
+      {
+        "height": 300,
+        "url": "https://i.scdn.co/image/episode300",
+        "width": 300
+      }
+    ],
+    "name": "Episode 42: Testing",
+    "show": {
+      "id": "4yFakeShowId00000000a",
+      "name": "The Test Show",
+      "publisher": "Test Publisher",
+      "images": [],
+      "type": "show"
+    },
+    "type": "episode"
+  },
+  "currently_playing_type": "episode"
+}

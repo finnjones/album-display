@@ -1,0 +1,23 @@
+{
+  "is_playing": true,
+  "progress_ms": 62268,
+  "item": {
+    "album": {
+      "album_type": "single",
+      "artists": [{"id": "7bpXsZz8CK2r8QWptlceTP", "name": "softflow", "type": "artist"}],
+      "id": "5Idv7CsthuLu48CSGnB63M",
+      "images": [{"height":640,"url":"https://i.scdn.co/image/ab67616d0000b273b15d144dd6aca3c917d7adfb","width":640},{"height":300,"url":"https://i.scdn.co/image/ab67616d00001e02b15d144dd6aca3c917d7adfb","width":300}],
+      "name": "dream garden",
+      "release_date": "2025-11-23",
+      "total_tracks": 1,
+      "type": "album"
+    },
+    "artists": [{"id": "7bpXsZz8CK2r8QWptlceTP", "name": "softflow", "type": "artist"}],
+    "duration_ms": 118938,
+    "id": "08FjONQVdAlGYOPKGWCzGs",
+    "is_local": false,
+    "name": "dream garden",
+    "type": "track"
+  },
+  "currently_playing_type": "track"
+}
