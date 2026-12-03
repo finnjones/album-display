@@ -1,0 +1,6 @@
+firmware/.pio/
+firmware/include/secrets.h
+tools/.spotify_tokens.json
+android/local.properties
+android/.gradle/
+**/build/
