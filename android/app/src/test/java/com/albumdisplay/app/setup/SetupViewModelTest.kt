@@ -1,0 +1,314 @@
+package com.albumdisplay.app.setup
+
+import android.content.Intent
+import com.albumdisplay.app.api.ApiJson
+import com.albumdisplay.app.api.DisplayApi
+import com.albumdisplay.app.api.Settings
+import com.albumdisplay.app.data.DeviceStore
+import com.albumdisplay.app.data.DisplayFinder
+import com.albumdisplay.app.data.FoundDisplay
+import com.albumdisplay.app.data.LinkOutcome
+import com.albumdisplay.app.data.SavedDisplay
+import com.albumdisplay.app.domain.defaultSchedule
+import com.albumdisplay.app.spotify.SignInResult
+import com.albumdisplay.app.spotify.SpotifySignIn
+import com.albumdisplay.app.time.posixTzFor
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.time.ZoneId
+
+private const val KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+private const val KEY2 = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+private const val SSID = "AlbumDisplay-3F2A"
+private val ZONE = ZoneId.of("Australia/Sydney")
+
+private class FakeProvisioner : Provisioner {
+    val calls = mutableListOf<String>()
+    var hotspots = listOf(SSID)
+    var join = true
+    var session = true
+    var networks = listOf("Home", "Neighbour")
+    val sendResults = ArrayDeque<ProvResult>(listOf(ProvResult.Ok))
+    var key: String? = KEY
+    override suspend fun scanHotspots(): List<String> { calls += "scanHotspots"; return hotspots }
+    override suspend fun joinHotspot(ssid: String, password: String): Boolean { calls += "join:$ssid:$password"; return join }
+    override suspend fun startSession(pop: String): Boolean { calls += "session:$pop"; return session }
+    override suspend fun scanNetworks(): List<String> { calls += "scan"; return networks }
+    override suspend fun sendWifi(ssid: String, password: String): ProvResult {
+        calls += "send:$ssid:$password"
+        return if (sendResults.size > 1) sendResults.removeFirst() else sendResults.first()
+    }
+    override suspend fun readDeviceKey(): String? { calls += "readKey"; return key }
+    override fun leaveHotspot() { calls += "leave" }
+}
+
+private class FakeStore(initial: SavedDisplay? = null) : DeviceStore {
+    val flow = MutableStateFlow(initial)
+    override val saved: Flow<SavedDisplay?> = flow
+    override suspend fun save(d: SavedDisplay) { flow.value = d }
+    override suspend fun clear() { flow.value = null }
+}
+
+private class FakeSignIn(var result: SignInResult) : SpotifySignIn {
+    var finished = 0
+    override fun intent(): Intent = Intent()
+    override suspend fun finish(result: Intent?): SignInResult { finished++; return this.result }
+}
+
+class SetupViewModelTest {
+    private lateinit var server: MockWebServer
+    private val requests = mutableListOf<RecordedRequest>()
+    private var settingsResponse = MockResponse().setResponseCode(200)
+        .setBody("""{"brightness":42,"tz":"UTC0","schedule":{"enabled":false,"everyday":{"off":"23:00","on":"06:00"},"weekend":null}}""")
+    private var putCode = 204
+
+    @Before fun setUp() {
+        server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requests += request
+                return when ("${request.method} ${request.path}") {
+                    "GET /settings" -> settingsResponse
+                    "PUT /settings" -> MockResponse().setResponseCode(putCode)
+                    "POST /spotify" -> MockResponse().setResponseCode(204)
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        server.start()
+    }
+
+    @After fun tearDown() { runCatching { server.shutdown() } }
+
+    private val scopes = mutableListOf<CoroutineScope>()
+    private fun vm(
+        mode: SetupMode = SetupMode.Full,
+        prov: FakeProvisioner = FakeProvisioner(),
+        store: FakeStore = FakeStore(),
+        signIn: FakeSignIn = FakeSignIn(SignInResult.Ok("R")),
+        found: List<FoundDisplay> = listOf(FoundDisplay(SSID, "10.0.0.7")),
+        link: LinkOutcome = LinkOutcome.Linked,
+    ): SetupViewModel {
+        val scope = CoroutineScope(Dispatchers.Default).also { scopes += it }
+        val finder = object : DisplayFinder {
+            override fun find(timeoutMs: Long): Flow<FoundDisplay> = if (found.isEmpty()) emptyFlow() else flowOf(*found.toTypedArray())
+        }
+        return SetupViewModel(
+            mode = mode, provisioner = prov, finder = finder, store = store, signIn = signIn,
+            apiFactory = { _, key -> DisplayApi(server.url("/"), key, OkHttpClient()) },
+            zone = { ZONE }, findTimeoutMs = 300, awaitLink = { link }, scope = scope,
+        )
+    }
+
+    private fun SetupViewModel.await(pred: (SetupStep) -> Boolean): SetupStep =
+        runBlocking { withTimeout(5000) { step.first(pred) } }
+
+    private fun SetupViewModel.toPickWifi(): SetupViewModel {
+        submitLabel("hotspotpw", "pop123")
+        await { it is SetupStep.PickWifi }
+        return this
+    }
+
+    private fun SetupViewModel.toSignIn(): SetupViewModel {
+        toPickWifi(); chooseWifi("Home", "homepw")
+        await { it is SetupStep.SignIn }
+        return this
+    }
+
+    @Test fun happyPathReachesDone() {
+        val prov = FakeProvisioner(); val store = FakeStore()
+        val vm = vm(prov = prov, store = store).toSignIn()
+        assertEquals(SavedDisplay(SSID, "10.0.0.7", KEY), store.flow.value)
+        vm.onSignInResult(null)
+        val confirm = vm.await { it is SetupStep.ScheduleConfirm } as SetupStep.ScheduleConfirm
+        assertEquals(defaultSchedule(), confirm.schedule)
+        vm.confirmSchedule()
+        assertEquals(SetupStep.Done, vm.await { it == SetupStep.Done })
+        val put = requests.first { it.method == "PUT" }
+        assertEquals(KEY, put.getHeader("X-Device-Key"))
+        val body = ApiJson.decodeFromString<Settings>(put.body.readUtf8())
+        assertEquals(Settings(42, posixTzFor(ZONE), defaultSchedule()), body)
+        // wi-fi first, then key, then leave the hotspot (C9 revised)
+        assertEquals(
+            listOf("scanHotspots", "join:$SSID:hotspotpw", "session:pop123", "scan", "send:Home:homepw", "readKey", "leave"),
+            prov.calls,
+        )
+    }
+
+    @Test fun brightness_defaults_to_60_when_settings_cannot_be_read() {
+        settingsResponse = MockResponse().setResponseCode(500)
+        val vm = vm().toSignIn()
+        vm.onSignInResult(null); vm.await { it is SetupStep.ScheduleConfirm }
+        vm.confirmSchedule(); vm.await { it == SetupStep.Done }
+        val body = ApiJson.decodeFromString<Settings>(requests.first { it.method == "PUT" }.body.readUtf8())
+        assertEquals(60, body.brightness)
+    }
+
+    @Test fun schedule_put_failure_stays_with_error() {
+        putCode = 400
+        val vm = vm().toSignIn()
+        vm.onSignInResult(null); vm.await { it is SetupStep.ScheduleConfirm }
+        vm.confirmSchedule()
+        val s = vm.await { it is SetupStep.ScheduleConfirm && it.error != null } as SetupStep.ScheduleConfirm
+        assertEquals(SetupMessages.SCHEDULE_FAILED, s.error)
+    }
+
+    @Test fun wrong_wifi_password_stays_on_pick() {
+        val prov = FakeProvisioner().apply { sendResults.clear(); sendResults += ProvResult.WrongPassword; sendResults += ProvResult.Ok }
+        val vm = vm(prov = prov).toPickWifi()
+        vm.chooseWifi("Home", "bad")
+        val s = vm.await { it is SetupStep.PickWifi && it.error != null } as SetupStep.PickWifi
+        assertEquals("That Wi-Fi password didn't work. Try again.", s.error)
+        assertEquals(listOf("Home", "Neighbour"), s.networks)
+        assertTrue("hotspot must stay joined", "leave" !in prov.calls)
+        vm.chooseWifi("Home", "good")
+        vm.await { it is SetupStep.SignIn }
+        assertTrue(prov.calls.contains("send:Home:good"))
+    }
+
+    @Test fun network_not_found_and_failed_have_plain_messages() {
+        val prov = FakeProvisioner().apply { sendResults.clear(); sendResults += ProvResult.NetworkNotFound; sendResults += ProvResult.Failed }
+        val vm = vm(prov = prov).toPickWifi()
+        vm.chooseWifi("Nope", "x")
+        assertEquals(SetupMessages.NETWORK_NOT_FOUND, (vm.await { it is SetupStep.PickWifi && it.error != null } as SetupStep.PickWifi).error)
+        vm.chooseWifi("Home", "x")
+        assertEquals(SetupMessages.WIFI_FAILED, (vm.await { it is SetupStep.PickWifi && it.error == SetupMessages.WIFI_FAILED } as SetupStep.PickWifi).error)
+    }
+
+    @Test fun hotspot_join_refused_returns_to_step() {
+        val prov = FakeProvisioner().apply { join = false }
+        val vm = vm(prov = prov)
+        vm.submitLabel("wrong", "pop")
+        val s = vm.await { it is SetupStep.EnterLabel && it.error != null } as SetupStep.EnterLabel
+        assertEquals("Couldn't join the display's network. Check the password on the label.", s.error)
+        assertTrue("leave" in prov.calls)
+        // retry works
+        prov.join = true
+        vm.submitLabel("right", "pop")
+        vm.await { it is SetupStep.PickWifi }
+    }
+
+    @Test fun no_hotspot_found_returns_to_label_with_message() {
+        val vm = vm(prov = FakeProvisioner().apply { hotspots = emptyList() })
+        vm.submitLabel("pw", "pop")
+        assertEquals(SetupMessages.NO_HOTSPOT, (vm.await { it is SetupStep.EnterLabel && it.error != null } as SetupStep.EnterLabel).error)
+    }
+
+    @Test fun permission_denied_returns_to_label() {
+        val vm = vm()
+        vm.onPermissionDenied()
+        assertEquals(SetupMessages.PERMISSION, (vm.step.value as SetupStep.EnterLabel).error)
+    }
+
+    @Test fun wrong_pop_returns_to_label() {
+        val prov = FakeProvisioner().apply { session = false }
+        val vm = vm(prov = prov)
+        vm.submitLabel("pw", "bad")
+        val s = vm.await { it is SetupStep.EnterLabel && it.error != null } as SetupStep.EnterLabel
+        assertEquals("That setup code didn't work.", s.error)
+        assertTrue("leave" in prov.calls)
+    }
+
+    @Test fun signin_cancel_stays_on_signin() {
+        val signIn = FakeSignIn(SignInResult.Cancelled)
+        val vm = vm(signIn = signIn).toSignIn()
+        vm.onSignInResult(null)
+        val s = vm.await { it is SetupStep.SignIn && it.error != null } as SetupStep.SignIn
+        assertEquals("Sign-in didn't finish.", s.error)
+        assertTrue("nothing sent to the display", requests.none { it.path == "/spotify" || it.method == "PUT" })
+    }
+
+    @Test fun signin_failure_stays_on_signin_and_retry_links() {
+        val signIn = FakeSignIn(SignInResult.Failed("boom"))
+        val vm = vm(signIn = signIn).toSignIn()
+        vm.onSignInResult(null)
+        vm.await { it is SetupStep.SignIn && it.error != null }
+        assertTrue(requests.none { it.path == "/spotify" })
+        signIn.result = SignInResult.Ok("R2")
+        vm.onSignInResult(null)
+        vm.await { it is SetupStep.ScheduleConfirm }
+        assertEquals(1, requests.count { it.path == "/spotify" })
+    }
+
+    @Test fun link_not_confirmed_stays_on_signin_with_retry_message() {
+        val vm = vm(link = LinkOutcome.SaveFailed).toSignIn()
+        vm.onSignInResult(null)
+        val s = vm.await { it is SetupStep.SignIn && it.error != null } as SetupStep.SignIn
+        assertEquals(SetupMessages.LINK_FAILED, s.error)
+        assertEquals(1, requests.count { it.path == "/spotify" })
+    }
+
+    @Test fun display_not_found_after_wifi() {
+        val store = FakeStore()
+        val vm = vm(store = store, found = emptyList())
+        vm.submitLabel("pw", "pop"); vm.await { it is SetupStep.PickWifi }
+        vm.chooseWifi("Home", "pw")
+        val s = vm.await { it is SetupStep.FindingDisplay && it.error != null } as SetupStep.FindingDisplay
+        assertEquals("The display joined Wi-Fi but this phone can't see it. Is the phone on the same network?", s.error)
+        assertEquals(null, store.flow.value)
+    }
+
+    @Test fun display_found_after_retry() {
+        val prov = FakeProvisioner()
+        val found = mutableListOf<FoundDisplay>()
+        val finder = object : DisplayFinder { override fun find(timeoutMs: Long): Flow<FoundDisplay> = flowOf(*found.toTypedArray()) }
+        val scope = CoroutineScope(Dispatchers.Default).also { scopes += it }
+        val vm = SetupViewModel(SetupMode.Full, prov, finder, FakeStore(), FakeSignIn(SignInResult.Ok("R")),
+            { _, k -> DisplayApi(server.url("/"), k, OkHttpClient()) }, { ZONE }, 200, { LinkOutcome.Linked }, scope)
+        vm.submitLabel("pw", "pop"); vm.await { it is SetupStep.PickWifi }
+        vm.chooseWifi("Home", "pw")
+        vm.await { it is SetupStep.FindingDisplay && it.error != null }
+        found += FoundDisplay(SSID, "10.0.0.8")
+        vm.retryFind()
+        vm.await { it is SetupStep.SignIn }
+    }
+
+    @Test fun wifiOnlyModeSkipsSignIn() {
+        val store = FakeStore(SavedDisplay(SSID, "10.0.0.1", KEY))
+        val vm = vm(mode = SetupMode.WifiOnly, store = store)
+        vm.submitLabel("pw", "pop"); vm.await { it is SetupStep.PickWifi }
+        vm.chooseWifi("Home", "pw")
+        vm.await { it == SetupStep.Done }
+        assertEquals(SavedDisplay(SSID, "10.0.0.7", KEY), store.flow.value)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test fun wifiOnly_different_key_replaces_saved_key() {
+        val store = FakeStore(SavedDisplay(SSID, "10.0.0.1", KEY))
+        val vm = vm(mode = SetupMode.WifiOnly, store = store, prov = FakeProvisioner().apply { key = KEY2 })
+        vm.submitLabel("pw", "pop"); vm.await { it is SetupStep.PickWifi }
+        vm.chooseWifi("Home", "pw")
+        vm.await { it == SetupStep.Done }
+        assertEquals(KEY2, store.flow.value?.deviceKey)
+    }
+
+    @Test fun key_unreadable_returns_to_label_in_full_mode() {
+        val prov = FakeProvisioner().apply { key = null }
+        val vm = vm(prov = prov).toPickWifi()
+        vm.chooseWifi("Home", "pw")
+        val s = vm.await { it is SetupStep.EnterLabel && it.error != null } as SetupStep.EnterLabel
+        assertEquals(SetupMessages.NO_KEY, s.error)
+    }
+
+    @Test fun permissions_by_sdk() {
+        assertEquals(listOf("android.permission.NEARBY_WIFI_DEVICES"), requiredSetupPermissions(34))
+        assertEquals(listOf("android.permission.ACCESS_FINE_LOCATION"), requiredSetupPermissions(30))
+    }
+}
