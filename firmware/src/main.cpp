@@ -14,6 +14,7 @@
 #include "hw/https_transport.h"
 #include "hw/nvs_store.h"
 #include "hw/panel.h"
+#include "hw/provisioning.h"
 #include "hw/wallclock.h"
 #include "secrets.h"
 
@@ -22,10 +23,14 @@ static HttpsTransport transport;
 static SpotifyService spotify(transport, store);
 
 // Delay that keeps OTA responsive.
+static bool otaStarted = false;
+static bool smokeDone = false;
+
 static void waitMs(uint32_t ms) {
   uint32_t start = millis();
   while (millis() - start < ms) {
-    ArduinoOTA.handle();
+    prov::loop(millis());
+    if (otaStarted) ArduinoOTA.handle();
     delay(10);
   }
 }
@@ -103,6 +108,11 @@ static void smokePolls() {
   uint32_t minHeap = UINT32_MAX, maxHeap = 0, firstHeap = 0, lastHeap = 0;
   bool downloaded = false;
   for (int i = 1; i <= 20; i++) {
+    if (!prov::online()) {
+      Serial.printf("poll %d: offline, skipped\n", i);
+      waitMs(15000);
+      continue;
+    }
     uint32_t before = ESP.getFreeHeap();
     PollResult r = spotify.pollNowPlaying(millis());
     uint32_t after = ESP.getFreeHeap();
@@ -135,24 +145,19 @@ void setup() {
   Serial.printf("album-display firmware %s\n", FIRMWARE_VERSION);
 
   panelCheck();
+  prov::begin();
+  Serial.printf("device name %s\n", prov::deviceName().c_str());
+}
 
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(DEV_WIFI_SSID, DEV_WIFI_PASS);
-  Serial.print("wifi connecting");
-  uint32_t t0 = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 30000) {
-    delay(250);
-    Serial.print('.');
-  }
-  if (WiFi.status() != WL_CONNECTED) {
-    Serial.println("\nwifi FAILED");
-    return;
-  }
-  Serial.printf("\nwifi connected, ip %s\n", WiFi.localIP().toString().c_str());
+// Network-dependent smoke steps; run once, the first time the station is online.
+static void onlineSmoke() {
+  Serial.printf("wifi connected, ip %s\n", WiFi.localIP().toString().c_str());
 
   ArduinoOTA.setHostname("albumdisplay");
   ArduinoOTA.setPassword(OTA_PASS);
+  ArduinoOTA.setMdnsEnabled(false);  // prov owns mDNS (hostname albumdisplay)
   ArduinoOTA.begin();
+  otaStarted = true;
   Serial.println("OTA ready (albumdisplay.local)");
 
   wallclock::begin("AEST-10AEDT,M10.1.0,M4.1.0/3");
@@ -177,6 +182,11 @@ void setup() {
 }
 
 void loop() {
-  ArduinoOTA.handle();
+  prov::loop(millis());
+  if (prov::online() && !smokeDone) {
+    smokeDone = true;
+    onlineSmoke();
+  }
+  if (otaStarted) ArduinoOTA.handle();
   delay(10);
 }

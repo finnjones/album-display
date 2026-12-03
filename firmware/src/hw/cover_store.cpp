@@ -62,4 +62,11 @@ bool load(std::vector<uint8_t>& blob) {
   return true;
 }
 
+bool erase() {
+  if (!mount()) return false;
+  if (LittleFS.exists(BIN_PATH)) LittleFS.remove(BIN_PATH);
+  if (LittleFS.exists(TMP_PATH)) LittleFS.remove(TMP_PATH);
+  return !LittleFS.exists(BIN_PATH) && !LittleFS.exists(TMP_PATH);
+}
+
 }  // namespace cover_store

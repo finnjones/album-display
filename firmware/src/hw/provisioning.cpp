@@ -1,0 +1,263 @@
+#include "hw/provisioning.h"
+
+#include <Arduino.h>
+#include <ESPmDNS.h>
+#include <Preferences.h>
+#include <WiFi.h>
+#include <esp_mac.h>
+#include <esp_random.h>
+#include <esp_system.h>
+#include <esp_wifi.h>
+#include <network_provisioning/manager.h>
+#include <network_provisioning/scheme_softap.h>
+
+#include <atomic>
+
+#include "hw/cover_store.h"
+#include "hw/nvs_store.h"
+#include "secrets.h"
+
+// Uses ESP-IDF's network_provisioning component (the Arduino WiFiProv wrapper uses the same one):
+// the wrapper cannot register a custom endpoint, reset after a failed attempt, or stop on our timer.
+//
+// mDNS: this module owns it. MDNS.begin() runs once, when the station first has an IP. The caller
+// must call ArduinoOTA.setMdnsEnabled(false) before ArduinoOTA.begin() so OTA never calls
+// MDNS.begin()/MDNS.end() itself (espota only needs the albumdisplay.local hostname).
+
+namespace prov {
+namespace {
+
+constexpr uint32_t OFFLINE_BEFORE_HOTSPOT_MS = 300000;
+constexpr uint32_t STA_RETRY_MS = 60000;
+constexpr uint32_t SUCCESS_STOP_MS = 30000;   // stop provisioning this long after credentials succeed
+constexpr uint32_t KEY_READ_STOP_MS = 2000;   // ...or this long after the app has read device-key
+constexpr const char* KEY_ENDPOINT = "device-key";
+
+NvsStore store("album");
+std::string gKey;
+std::string gName;
+
+// Written by event/handler tasks, read by loop().
+std::atomic<bool> evEnd{false};
+std::atomic<bool> evPending{false};  // credentials received, result not known yet
+std::atomic<bool> evOk{false};       // credentials from the app connected
+std::atomic<uint32_t> evOkMs{0};
+std::atomic<uint32_t> keyReadMs{0};
+
+// loop()-task state.
+bool gBegun = false;
+bool gHotspot = false;
+bool gMdns = false;
+bool gOnline = false;
+bool gStopRequested = false;
+uint32_t gOfflineSince = 0;
+uint32_t gLastRetry = 0;
+
+std::string toHex(const uint8_t* b, size_t n) {
+  static const char* d = "0123456789abcdef";
+  std::string s;
+  for (size_t i = 0; i < n; i++) {
+    s += d[b[i] >> 4];
+    s += d[b[i] & 15];
+  }
+  return s;
+}
+
+void loadOrCreateKey() {
+  std::string k;
+  if (store.getString("dev_key", k) && k.size() == 64) {
+    gKey = k;
+    return;
+  }
+  uint8_t raw[32];
+  esp_fill_random(raw, sizeof(raw));
+  gKey = toHex(raw, sizeof(raw));
+  if (!store.putString("dev_key", gKey)) Serial.println("prov: WARNING could not persist device key");
+}
+
+void makeName() {
+  uint8_t mac[6] = {0};
+  esp_read_mac(mac, ESP_MAC_WIFI_STA);
+  char buf[24];
+  snprintf(buf, sizeof(buf), "AlbumDisplay-%02X%02X", mac[4], mac[5]);
+  gName = buf;
+}
+
+// Same test the provisioning manager uses: a stored STA SSID.
+bool hasSavedCredentials() {
+  wifi_config_t cfg = {};
+  if (esp_wifi_get_config(WIFI_IF_STA, &cfg) != ESP_OK) return false;
+  return cfg.sta.ssid[0] != 0;
+}
+
+bool staHasIp() { return WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress(0, 0, 0, 0); }
+
+// Provisioning events (event-loop task): keep short, only flip flags.
+void onProvEvent(void*, network_prov_cb_event_t event, void*) {
+  switch (event) {
+    case NETWORK_PROV_WIFI_CRED_RECV:
+      evPending = true;
+      break;
+    case NETWORK_PROV_WIFI_CRED_FAIL:
+      evPending = false;
+      network_prov_mgr_reset_wifi_sm_state_on_failure();  // let the app resend; hotspot stays up
+      break;
+    case NETWORK_PROV_WIFI_CRED_SUCCESS:
+      evPending = false;
+      evOkMs = millis();
+      evOk = true;
+      break;
+    case NETWORK_PROV_END:
+      evEnd = true;
+      break;
+    default:
+      break;
+  }
+}
+
+// device-key endpoint (protocomm task). Only reachable inside the encrypted security-1 session.
+esp_err_t keyHandler(uint32_t, const uint8_t*, ssize_t, uint8_t** outbuf, ssize_t* outlen, void*) {
+  uint8_t* out = (uint8_t*)malloc(gKey.size());
+  if (!out) return ESP_ERR_NO_MEM;
+  memcpy(out, gKey.data(), gKey.size());
+  *outbuf = out;
+  *outlen = (ssize_t)gKey.size();
+  uint32_t t = millis();
+  keyReadMs = t ? t : 1;
+  return ESP_OK;
+}
+
+void startHotspot(uint32_t now) {
+  if (gHotspot) return;
+  network_prov_mgr_config_t cfg = {};
+  cfg.scheme = network_prov_scheme_softap;
+  network_prov_event_handler_t none = NETWORK_PROV_EVENT_HANDLER_NONE;
+  memcpy(&cfg.scheme_event_handler, &none, sizeof(none));
+  cfg.app_event_handler.event_cb = onProvEvent;
+  cfg.app_event_handler.user_data = nullptr;
+
+  if (network_prov_mgr_init(cfg) != ESP_OK) {
+    Serial.println("prov: manager init failed");
+    return;
+  }
+  evEnd = false;
+  evPending = false;
+  evOk = false;
+  keyReadMs = 0;
+  gStopRequested = false;
+
+  bool ok = network_prov_mgr_disable_auto_stop(1000) == ESP_OK &&
+            network_prov_mgr_endpoint_create(KEY_ENDPOINT) == ESP_OK &&
+            network_prov_mgr_start_provisioning(NETWORK_PROV_SECURITY_1, PROV_POP, gName.c_str(), PROV_AP_PASS) == ESP_OK &&
+            network_prov_mgr_endpoint_register(KEY_ENDPOINT, keyHandler, nullptr) == ESP_OK;
+  if (!ok) {
+    Serial.println("prov: hotspot start failed");
+    network_prov_mgr_deinit();
+    return;
+  }
+  gHotspot = true;
+  gLastRetry = now;
+  Serial.printf("prov: hotspot up, SSID %s\n", gName.c_str());
+}
+
+void startMdns() {
+  if (gMdns) return;
+  if (!MDNS.begin("albumdisplay")) {
+    Serial.println("prov: mDNS start failed");
+    return;
+  }
+  MDNS.addService("albumdisplay", "tcp", 80);
+  MDNS.addServiceTxt("albumdisplay", "tcp", "name", gName.c_str());
+  MDNS.addServiceTxt("albumdisplay", "tcp", "api", "1");
+  gMdns = true;
+  Serial.println("prov: mDNS albumdisplay.local");
+}
+
+}  // namespace
+
+const std::string& deviceKey() { return gKey; }
+const std::string& deviceName() { return gName; }
+bool online() { return gOnline; }
+bool hotspotUp() { return gHotspot; }
+
+void begin() {
+  if (gBegun) return;
+  gBegun = true;
+  loadOrCreateKey();
+  makeName();
+#ifdef DEV_LOG_KEY
+  Serial.printf("prov: device key %s\n", gKey.c_str());
+#endif
+  WiFi.mode(WIFI_STA);
+  gOfflineSince = millis();
+  if (hasSavedCredentials()) {
+    Serial.println("prov: saved credentials, connecting");
+    WiFi.begin();
+  } else {
+    Serial.println("prov: no saved credentials");
+    startHotspot(millis());
+  }
+}
+
+void loop(uint32_t now) {
+  if (!gBegun) return;
+
+  bool nowOnline = staHasIp();
+  if (nowOnline && !gOnline) {
+    Serial.printf("prov: online, ip %s\n", WiFi.localIP().toString().c_str());
+    startMdns();
+  }
+  if (!nowOnline && gOnline) gOfflineSince = now;
+  gOnline = nowOnline;
+
+  // Hotspot torn down (event END): release the manager and return to plain STA.
+  if (gHotspot && evEnd) {
+    network_prov_mgr_deinit();
+    if (WiFi.getMode() != WIFI_STA) WiFi.mode(WIFI_STA);
+    gHotspot = false;
+    gStopRequested = false;
+    if (!gOnline) gOfflineSince = now;
+    Serial.println("prov: hotspot closed");
+    return;
+  }
+
+  if (gHotspot) {
+    bool credsInFlight = evPending || evOk;
+    if (!gStopRequested) {
+      bool stop = false;
+      if (gOnline && !credsInFlight) {
+        stop = true;  // the saved network came back: it wins
+      } else if (evOk) {
+        uint32_t okAt = evOkMs, kr = keyReadMs;
+        if (now - okAt >= SUCCESS_STOP_MS) stop = true;
+        if (kr && (int32_t)(kr - okAt) >= 0 && now - kr >= KEY_READ_STOP_MS) stop = true;  // app has its key and is leaving
+      }
+      if (stop) {
+        gStopRequested = true;
+        network_prov_mgr_stop_provisioning();
+      } else if (!gOnline && !credsInFlight && now - gLastRetry >= STA_RETRY_MS && hasSavedCredentials()) {
+        gLastRetry = now;
+        WiFi.begin();  // retry the saved network while the hotspot is up
+      }
+    }
+  } else if (!gOnline && now - gOfflineSince >= OFFLINE_BEFORE_HOTSPOT_MS) {
+    startHotspot(now);
+    if (!gHotspot) gOfflineSince = now;  // failed to start: try again in 5 minutes
+  }
+}
+
+void factoryReset() {
+  Serial.println("prov: factory reset");
+  if (gHotspot) network_prov_mgr_stop_provisioning();
+  esp_wifi_restore();
+  Preferences p;
+  if (p.begin("album", false)) {
+    p.clear();
+    p.end();
+  }
+  cover_store::erase();
+  delay(200);
+  esp_restart();
+}
+
+}  // namespace prov

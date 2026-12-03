@@ -1,0 +1,26 @@
+#pragma once
+#include <stdint.h>
+
+#include <string>
+
+// Wi-Fi provisioning (SoftAP hotspot via ESP-IDF network_provisioning), hotspot fallback,
+// device key and mDNS. Call begin() once from setup() and loop() frequently from the main loop.
+namespace prov {
+
+void begin();
+void loop(uint32_t nowMs);
+
+// Station has an IP address.
+bool online();
+// The provisioning hotspot is up (or being torn down).
+bool hotspotUp();
+
+// 64 lowercase hex chars; created on first boot and kept in NVS ("album"/"dev_key").
+const std::string& deviceKey();
+// "AlbumDisplay-XXXX" from the last two bytes of the STA MAC (uppercase hex).
+const std::string& deviceName();
+
+// Erases Wi-Fi credentials, the "album" NVS namespace and the cached cover, then restarts.
+void factoryReset();
+
+}  // namespace prov
