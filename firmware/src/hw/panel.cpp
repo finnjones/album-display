@@ -56,10 +56,15 @@ bool begin() {
   pins.b2 = PIN_G2;
 #endif
 
-  // Library defaults for clock speed, latch blanking, clock phase, refresh rate and CIE1931.
-  // Colour depth and buffering are the RAM levers in config.h. Pixels are always handed over as
-  // 8-bit RGB; the library's CIE1931 table maps them to the configured depth.
+  // Clock speed, latch blanking, clock phase and refresh rate come from config.h (library-default
+  // values). CIE1931 is still the library default. Colour depth and buffering are the RAM levers in
+  // config.h. Pixels are always handed over as 8-bit RGB; the library's CIE1931 table maps them to
+  // the configured depth.
   HUB75_I2S_CFG cfg(PANEL_W, PANEL_H, 1, pins);
+  cfg.i2sspeed = static_cast<HUB75_I2S_CFG::clk_speed>(PANEL_I2S_HZ);
+  cfg.clkphase = PANEL_CLKPHASE != 0;
+  cfg.latch_blanking = PANEL_LATCH_BLANKING > 0 ? PANEL_LATCH_BLANKING : (PANEL_I2S_HZ > 10000000 ? 8 : 4);
+  cfg.min_refresh_rate = PANEL_MIN_REFRESH_HZ;
   cfg.double_buff = PANEL_DOUBLE_BUFFER != 0;
   cfg.setPixelColorDepthBits(PANEL_COLOR_DEPTH_BITS);
 
@@ -74,10 +79,11 @@ bool begin() {
   blank();
 
   const size_t freeAfter = heap_caps_get_free_size(MALLOC_CAP_8BIT);
-  Serial.printf("panel: %d-bit colour, %s-buffered, transition bit %d, used %u B | heap8 free %u largest %u\n",
+  Serial.printf("panel: %d-bit colour, %s-buffered, transition bit %d, used %u B | heap8 free %u largest %u | clk %lu Hz phase %d latblk %d minrefresh %d\n",
                 PANEL_COLOR_DEPTH_BITS, PANEL_DOUBLE_BUFFER ? "double" : "single", g_dma->get_lsbMsbTransitionBit(),
                 (unsigned)(freeBefore - freeAfter), (unsigned)freeAfter,
-                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT),
+                (unsigned long)PANEL_I2S_HZ, PANEL_CLKPHASE ? 1 : 0, cfg.latch_blanking, PANEL_MIN_REFRESH_HZ);
   return true;
 }
 

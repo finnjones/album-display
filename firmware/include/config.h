@@ -69,3 +69,18 @@ constexpr int PIN_CLK = 16;
 #ifndef PANEL_DOUBLE_BUFFER
 #define PANEL_DOUBLE_BUFFER 1
 #endif
+
+// Panel signal timing. Defaults equal the ESP32-HUB75-MatrixPanel-DMA 3.1.3 defaults; override with -D to
+// tune shimmer (refresh rate) or sparkle/tearing (signal integrity on long wires).
+#ifndef PANEL_I2S_HZ
+#define PANEL_I2S_HZ 10000000      // output clock: 8000000, 10000000, 16000000 or 20000000
+#endif
+#ifndef PANEL_CLKPHASE
+#define PANEL_CLKPHASE 1           // 1 = library default clock phase; 0 = inverted
+#endif
+#ifndef PANEL_LATCH_BLANKING
+#define PANEL_LATCH_BLANKING 0     // 0 = library auto (4 at <=10 MHz, 8 above); else 1..8
+#endif
+#ifndef PANEL_MIN_REFRESH_HZ
+#define PANEL_MIN_REFRESH_HZ 60    // library trades low-bit colour accuracy for at least this refresh rate
+#endif
