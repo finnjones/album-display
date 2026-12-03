@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <ESP32-HUB75-MatrixPanel-I2S-DMA.h>
 #include <esp_heap_caps.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 
 #include "config.h"
 #include "core/brightness.h"
@@ -15,6 +17,9 @@ namespace panel {
 namespace {
 
 MatrixPanel_I2S_DMA* g_dma = nullptr;
+SemaphoreHandle_t g_mutex = nullptr;  // recursive; created by begin()
+Shown g_shown = Shown::Nothing;
+int g_brightnessPct = -1;              // last value given to setBrightnessPct, -1 = none
 
 // Double-buffered: show what was drawn into the back buffer; drawing then goes to the other one.
 // Single-buffered: drawing already went to the live buffer, nothing to do.
@@ -31,7 +36,17 @@ void fillRect(int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b) {
 
 }  // namespace
 
+Lock::Lock() {
+  if (g_mutex) xSemaphoreTakeRecursive(g_mutex, portMAX_DELAY);
+}
+
+Lock::~Lock() {
+  if (g_mutex) xSemaphoreGiveRecursive(g_mutex);
+}
+
 bool begin() {
+  if (!g_mutex) g_mutex = xSemaphoreCreateRecursiveMutex();
+  Lock lock;
   HUB75_I2S_CFG::i2s_pins pins = {PIN_R1, PIN_G1, PIN_B1, PIN_R2, PIN_G2, PIN_B2, PIN_A,
                                   PIN_B,  PIN_C,  PIN_D,  PIN_E,  PIN_LAT, PIN_OE, PIN_CLK};
 #if COLOR_SWAP_GB
@@ -55,6 +70,7 @@ bool begin() {
     return false;
   }
   g_dma->setBrightness8(0);
+  g_brightnessPct = 0;
   blank();
 
   const size_t freeAfter = heap_caps_get_free_size(MALLOC_CAP_8BIT);
@@ -66,10 +82,15 @@ bool begin() {
 }
 
 void setBrightnessPct(uint8_t pct) {
-  if (g_dma) g_dma->setBrightness8(panelBrightness8(pct));
+  Lock lock;
+  if (!g_dma || pct == g_brightnessPct) return;
+  g_dma->setBrightness8(panelBrightness8(pct));
+  g_brightnessPct = pct;
 }
 
 void blank() {
+  Lock lock;
+  g_shown = Shown::Nothing;  // recorded even without a driver, so callers never retry forever
   if (!g_dma) return;
   g_dma->clearScreen();
 #if PANEL_DOUBLE_BUFFER
@@ -79,7 +100,10 @@ void blank() {
 }
 
 void draw565(const uint16_t* px) {
-  if (!g_dma || !px) return;
+  Lock lock;
+  if (!px) return;
+  g_shown = Shown::Cover;
+  if (!g_dma) return;
   for (int y = 0; y < PANEL_H; y++) {
     for (int x = 0; x < PANEL_W; x++) {
       uint8_t r, g, b;
@@ -91,6 +115,8 @@ void draw565(const uint16_t* px) {
 }
 
 void showPattern(Pattern p) {
+  Lock lock;
+  g_shown = p == Pattern::Placeholder ? Shown::Placeholder : Shown::Setup;
   if (!g_dma) return;
   g_dma->clearScreen();
   if (p == Pattern::Placeholder) {
@@ -109,6 +135,11 @@ void showPattern(Pattern p) {
     fillRect(PANEL_W - 2, 2, 2, PANEL_H - 4, 0, 0, b);
   }
   present();
+}
+
+Shown shown() {
+  Lock lock;
+  return g_shown;
 }
 
 }  // namespace panel

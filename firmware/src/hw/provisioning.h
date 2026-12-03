@@ -14,6 +14,8 @@ void loop(uint32_t nowMs);
 bool online();
 // The provisioning hotspot is up (or being torn down).
 bool hotspotUp();
+// Station credentials are stored (false on a fresh device: first-time setup).
+bool hasSavedWifi();
 
 // 64 lowercase hex chars; created on first boot and kept in NVS ("album"/"dev_key").
 const std::string& deviceKey();

@@ -25,7 +25,9 @@ class SpotifyService {
   SpotifyService(HttpTransport& http, KeyValueStore& store);
 
   LinkStatus status() const;
-  void link(const std::string& clientId, const std::string& refreshToken);
+  // Saves both to the store first. If either save fails, the link is not made: both keys are
+  // removed, status() becomes NotLinked and link() returns false.
+  bool link(const std::string& clientId, const std::string& refreshToken);
   void unlink();
 
   // nowMs is millis(); rollover-safe. Each call makes at most one token refresh.

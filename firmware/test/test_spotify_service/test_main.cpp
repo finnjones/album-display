@@ -293,6 +293,29 @@ void test_unlink_clears_store() {
   TEST_ASSERT_EQUAL_STRING("POST", http->requests[2].method.c_str());
 }
 
+void test_link_save_failure_is_not_linked() {
+  SpotifyService svc(*http, *store);
+  TEST_ASSERT_TRUE(svc.status() == LinkStatus::Linked);
+
+  store->failPut = true;
+  TEST_ASSERT_FALSE(svc.link("C2", "R2"));
+  TEST_ASSERT_TRUE(svc.status() == LinkStatus::NotLinked);
+  // No half-written pair (and not the old one either) is left to come back after a reboot.
+  TEST_ASSERT_FALSE(store->has("sp_client"));
+  TEST_ASSERT_FALSE(store->has("sp_refresh"));
+  SpotifyService rebooted(*http, *store);
+  TEST_ASSERT_TRUE(rebooted.status() == LinkStatus::NotLinked);
+  // And it makes no HTTP calls.
+  PollResult r = svc.pollNowPlaying(1000);
+  TEST_ASSERT_EQUAL(0, http->requests.size());
+  TEST_ASSERT_TRUE(r.link == LinkStatus::NotLinked);
+
+  store->failPut = false;
+  TEST_ASSERT_TRUE(svc.link("C2", "R2"));
+  TEST_ASSERT_TRUE(svc.status() == LinkStatus::Linked);
+  TEST_ASSERT_EQUAL_STRING("R2", store->data["sp_refresh"].c_str());
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_first_poll_refreshes_then_gets);
@@ -302,5 +325,6 @@ int main() {
   RUN_TEST(test_invalid_grant_needs_relink_and_stops);
   RUN_TEST(test_429_reports_retry_after);
   RUN_TEST(test_unlink_clears_store);
+  RUN_TEST(test_link_save_failure_is_not_linked);
   return UNITY_END();
 }

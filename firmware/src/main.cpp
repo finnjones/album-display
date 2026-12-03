@@ -1,206 +1,196 @@
-// TEMPORARY smoke test for Tasks 7-8 (panel check, Wi-Fi, OTA, clock, NVS, Spotify, HTTPS, cover pipeline).
-// Task 12 deletes this file. Never prints secrets.
+// Album display firmware: schedule, Spotify cover, panel and local API.
+//
+// Tasks and cores:
+//  - Arduino loop task, core 1: provisioning, web API, OTA, and every 200 ms the power decision
+//    and panel brightness/patterns (tick()).
+//  - "spotify" task, core 0 (hw/spotify_task): all HTTPS, JPEG decode and cover drawing/saving.
+// Locks: SharedState::mutex (brief, never across I/O); panel::Lock (panel calls; taken before
+// SharedState::mutex when both are needed); the cover_store file mutex (LittleFS).
+//
+// Fail dark: panel::begin() leaves brightness 0, and brightness only rises when the power
+// decision says on (or during first-time setup, for the dim setup pattern).
 #include <Arduino.h>
-#include <WiFi.h>
 #include <esp_heap_caps.h>
-#include <string.h>
 
-#include "config.h"
-#include "core/image.h"
-#include "core/spotify_service.h"
-#include "hw/cover_store.h"
-#include "hw/jpeg.h"
-#include "hw/https_transport.h"
+#include <string>
+
+#include "core/display_policy.h"
+#include "core/settings.h"
 #include "hw/nvs_store.h"
 #include "hw/ota.h"
 #include "hw/panel.h"
 #include "hw/provisioning.h"
+#include "hw/shared_state.h"
+#include "hw/spotify_task.h"
 #include "hw/wallclock.h"
-#include "secrets.h"
+#include "hw/web_api.h"
 
-static NvsStore store("album");
-static HttpsTransport transport;
-static SpotifyService spotify(transport, store);
+namespace {
 
-static bool smokeDone = false;
+constexpr uint32_t TICK_MS = 200;
+constexpr uint32_t LOOP_IDLE_MS = 5;  // web server latency stays well under 0.5 s
 
-// 8-bit heap (what malloc can use); ESP.getFreeHeap() also counts ~36 KB of IRAM-only memory.
-static uint32_t heap8Free() { return (uint32_t)heap_caps_get_free_size(MALLOC_CAP_8BIT); }
-static uint32_t heap8Largest() { return (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT); }
+SharedState gState;
+NvsStore gStore("album");  // web_api saves "settings" in the same namespace
 
-// One service tick: provisioning, OTA, rollback decision. With -DOTA_TEST_NO_WIFI (rollback test build
-// only) Wi-Fi is never started, so the image never comes online and must roll back after 120 s.
-static void service() {
+uint32_t uptimeS() { return millis() / 1000; }  // same source as web_api's power.manualOn()
+
+uint32_t heap8Free() { return (uint32_t)heap_caps_get_free_size(MALLOC_CAP_8BIT); }
+uint32_t heap8Largest() { return (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT); }
+
+const char* reasonName(PowerReason r) {
+  switch (r) {
+    case PowerReason::Schedule: return "schedule";
+    case PowerReason::ManualOn: return "manual_on";
+    case PowerReason::ManualOff: return "manual_off";
+    case PowerReason::ClockNotSynced: return "clock_not_synced";
+    default: return "schedule_disabled";
+  }
+}
+
+Settings loadSettings() {
+  Settings s = defaultSettings();
+  std::string json, error;
+  if (!gStore.getString("settings", json)) {
+    Serial.println("settings: none saved, using defaults");
+  } else if (!settingsFromJson(json, s, error)) {
+    Serial.printf("settings: saved copy invalid (%s), using defaults\n", error.c_str());
+  }
+  return s;
+}
+
+// Power decision and what the panel shows. Runs every TICK_MS on core 1.
+void tick() {
+  static bool lastOn = false, lastOnline = false, firstTick = true;
+  static bool lastSetup = false;
+  static bool clockLogged = false;
+  static uint32_t lastHeapLogMs = 0;
+
+  const ClockState clock = wallclock::now();
 #ifndef OTA_TEST_NO_WIFI
-  prov::loop(millis());
+  const bool online = prov::online();
+  const bool setupMode = prov::hotspotUp() && !prov::hasSavedWifi();
+#else
+  const bool online = false;
+  const bool setupMode = false;
 #endif
-  ota::loop();
-  ota::markGoodIfReady(prov::online());
-}
 
-static void waitMs(uint32_t ms) {
-  uint32_t start = millis();
-  while (millis() - start < ms) {
-    service();
-    delay(10);
+  panel::Lock pl;  // decision and drawing are one step against the Spotify task's cover draws
+  PowerDecision pd;
+  uint8_t brightness;
+  bool hasCover, bootCoverDone;
+  {
+    StateLock lock(gState);
+    pd = gState.power.tick(gState.settings.schedule, clock, uptimeS());
+    gState.lastPower = pd;
+    gState.online = online;
+    brightness = gState.settings.brightness;
+    hasCover = gState.hasCover;
+    bootCoverDone = gState.bootCoverDone;
+  }
+
+  if (clock.synced && !clockLogged) {
+    clockLogged = true;
+    Serial.printf("clock: synced, weekday %u %02u:%02u local\n", clock.weekday, clock.minuteOfDay / 60,
+                  clock.minuteOfDay % 60);
+  }
+  if (firstTick || pd.on != lastOn) {
+    Serial.printf("power: %s (%s)\n", pd.on ? "ON" : "OFF", reasonName(pd.reason));
+  }
+  if (setupMode != lastSetup) Serial.printf("panel: setup pattern %s\n", setupMode ? "on" : "off");
+  // Wake the Spotify task when its gate opens (panel on: poll at once; back online).
+  if ((pd.on && !lastOn) || (online && !lastOnline)) wakeWorker(gState);
+  lastOn = pd.on;
+  lastOnline = online;
+  lastSetup = setupMode;
+  firstTick = false;
+
+  PanelTarget t = panelTarget(setupMode, pd.on, hasCover, brightness);
+  uint8_t pct = t.brightnessPct;
+  const panel::Shown shown = panel::shown();
+  switch (t.content) {
+    case PanelContent::Setup:
+      if (shown != panel::Shown::Setup) panel::showPattern(panel::Pattern::Setup);
+      break;
+    case PanelContent::Placeholder:
+      if (!bootCoverDone) {
+        pct = 0;  // the saved cover may still be on its way: show nothing yet
+      } else if (shown != panel::Shown::Placeholder) {
+        panel::showPattern(panel::Pattern::Placeholder);
+      }
+      break;
+    case PanelContent::Cover:
+      if (shown != panel::Shown::Cover) {
+        // The cover was replaced by a pattern (e.g. after first-time setup): stay dark until the
+        // Spotify task has redrawn it from flash.
+        pct = 0;
+        bool ask;
+        {
+          StateLock lock(gState);
+          ask = !gState.coverReloadPending;
+          gState.coverReloadPending = true;
+        }
+        if (ask) wakeWorker(gState);
+      }
+      break;
+  }
+  static int lastPct = -1;
+  if (pct != lastPct) {
+    Serial.printf("panel: brightness %u%%, showing %s\n", pct,
+                  t.content == PanelContent::Setup ? "setup" : (hasCover ? "cover" : "placeholder"));
+    lastPct = pct;
+  }
+  panel::setBrightnessPct(pct);  // no-op when unchanged
+
+  const uint32_t now = millis();
+  if (now - lastHeapLogMs >= 600000 || lastHeapLogMs == 0) {  // every 10 min: for the 24 h check
+    lastHeapLogMs = now ? now : 1;
+    Serial.printf("heap: uptime %u s, heap8 free %u largest %u min-ever %u | loop stack free %u B\n",
+                  (unsigned)uptimeS(), (unsigned)heap8Free(), (unsigned)heap8Largest(),
+                  (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT),
+                  (unsigned)uxTaskGetStackHighWaterMark(nullptr));
   }
 }
 
-static void panelCheck() {
-  if (!panel::begin()) return;
-  panel::setBrightnessPct(30);
-  panel::showPattern(panel::Pattern::Placeholder);
-  delay(5000);
-
-  // Heap, not static: smoke buffers must not hold DRAM for the rest of the run.
-  std::vector<uint16_t> bars(PANEL_W * PANEL_H);
-  for (int y = 0; y < PANEL_H; y++)
-    for (int x = 0; x < PANEL_W; x++) {
-      uint16_t c = x < 21 ? 0xF800 : (x < 42 ? 0x07E0 : 0x001F);
-      bars[y * PANEL_W + x] = c;
-    }
-  panel::draw565(bars.data());
-  Serial.printf("bars shown: heap8 free %u largest %u\n", (unsigned)heap8Free(), (unsigned)heap8Largest());
-  delay(5000);  // let the owner look at the bars
-
-  panel::blank();
-  panel::setBrightnessPct(0);
-}
-
-static const char* playName(PlayState s) {
-  switch (s) {
-    case PlayState::Playing: return "Playing";
-    case PlayState::Paused: return "Paused";
-    default: return "Nothing";
-  }
-}
-
-static const char* linkName(LinkStatus s) {
-  switch (s) {
-    case LinkStatus::Linked: return "Linked";
-    case LinkStatus::NeedsRelink: return "NeedsRelink";
-    default: return "NotLinked";
-  }
-}
-
-// Task 8: decode -> resample -> panel, then save/load round-trip through LittleFS.
-static void coverCheck(const std::vector<uint8_t>& img, uint16_t srcWidth, const std::string& coverId) {
-  uint8_t scale = jpegScaleFor(srcWidth);
-  std::vector<uint16_t> dec;
-  uint16_t dw = 0, dh = 0;
-  uint32_t t0 = millis();
-  bool ok = jpeg::decode(img, scale, dec, dw, dh);
-  Serial.printf("cover: decode scale %u -> %s %ux%u in %u ms, heap8 free %u largest %u\n", scale,
-                ok ? "ok" : "FAILED", dw, dh, (unsigned)(millis() - t0), (unsigned)heap8Free(),
-                (unsigned)heap8Largest());
-  if (!ok) return;
-
-  std::vector<uint16_t> px(COVER_PIXELS);
-  resampleTo64(dec.data(), dw, dh, px.data());
-  std::vector<uint16_t>().swap(dec);
-  panel::setBrightnessPct(30);
-  panel::draw565(px.data());
-  Serial.println("cover: shown at 30% for 10 s");
-  waitMs(10000);
-
-  std::vector<uint8_t> blob, back;
-  std::string backId;
-  std::vector<uint16_t> pxBack(COVER_PIXELS);
-  bool packed = packCover(coverId, px.data(), blob);
-  bool saved = packed && cover_store::save(blob);
-  bool loaded = saved && cover_store::load(back) && unpackCover(back, backId, pxBack.data());
-  bool same = loaded && backId == coverId && memcmp(px.data(), pxBack.data(), COVER_PIXELS * sizeof(uint16_t)) == 0;
-  Serial.printf("cover: pack %d save %d load %d round-trip identical %d (id %s)\n", packed, saved, loaded, same,
-                backId.c_str());
-
-  panel::blank();
-  panel::setBrightnessPct(0);
-}
-
-static void smokePolls() {
-  uint32_t minHeap = UINT32_MAX, maxHeap = 0, firstHeap = 0, lastHeap = 0;
-  bool downloaded = false;
-  for (int i = 1; i <= 20; i++) {
-    if (!prov::online()) {
-      Serial.printf("poll %d: offline, skipped\n", i);
-      waitMs(15000);
-      continue;
-    }
-    uint32_t before = heap8Free();
-    PollResult r = spotify.pollNowPlaying(millis());
-    uint32_t after = heap8Free();
-    Serial.printf("poll %d: %s | \"%s\" | width %u | link %s | rateLimited %d (retry %us) netErr %d | heap8 %u -> %u\n", i,
-                  playName(r.np.state), r.np.title.c_str(), (unsigned)r.np.imageWidth, linkName(r.link),
-                  r.rateLimited, (unsigned)r.retryAfterS, r.networkError, (unsigned)before, (unsigned)after);
-    if (i % 5 == 1) {  // recently-played too (the integration loop uses it when nothing is playing)
-      PollResult rp = spotify.pollRecentlyPlayed(millis());
-      Serial.printf("recent %d: %s | \"%s\" | width %u | link %s | rateLimited %d netErr %d | heap8 %u\n", i,
-                    playName(rp.np.state), rp.np.title.c_str(), (unsigned)rp.np.imageWidth, linkName(rp.link),
-                    rp.rateLimited, rp.networkError, (unsigned)heap8Free());
-    }
-    if (i == 1) firstHeap = after;
-    lastHeap = after;
-    if (after < minHeap) minHeap = after;
-    if (after > maxHeap) maxHeap = after;
-
-    if (!downloaded && r.np.hasCover) {
-      downloaded = true;
-      std::vector<uint8_t> img;
-      uint32_t hb = heap8Free();
-      bool ok = transport.download(r.np.imageUrl, img, 32768);
-      Serial.printf("download: %s, %u bytes, heap8 %u -> %u\n", ok ? "ok" : "FAILED", (unsigned)img.size(), (unsigned)hb,
-                    (unsigned)heap8Free());
-      // Only one image URL is exposed by PollResult, so the 300 px path is not exercised here.
-      if (ok) coverCheck(img, r.np.imageWidth, r.np.coverId);
-    }
-    waitMs(15000);
-  }
-  Serial.printf("heap after polls: min %u, max %u, first-vs-last %d\n", (unsigned)minHeap, (unsigned)maxHeap,
-                (int)lastHeap - (int)firstHeap);
-}
+}  // namespace
 
 void setup() {
   Serial.begin(115200);
   Serial.printf("boot: heap8 free %u largest %u (before panel)\n", (unsigned)heap8Free(), (unsigned)heap8Largest());
 
-  panelCheck();
+  gState.mutex = xSemaphoreCreateMutex();
+  panel::begin();  // brightness 0: fail dark from the first moment
+
+  gState.settings = loadSettings();
+
 #ifndef OTA_TEST_NO_WIFI
   prov::begin();
   Serial.printf("device name %s\n", prov::deviceName().c_str());
 #endif
-  ota::begin();  // prints version, partition label and OTA state; runs in the no-Wi-Fi build too
+  wallclock::begin(gState.settings.tz);
+#ifndef OTA_TEST_NO_WIFI
+  web_api::begin(gState);
+#endif
+  ota::begin();  // prints version, partition and OTA state; runs in the no-Wi-Fi build too
+  spotify_task::start(gState);
+  Serial.printf("setup done: heap8 free %u largest %u\n", (unsigned)heap8Free(), (unsigned)heap8Largest());
 }
 
-// Network-dependent smoke steps; run once, the first time the station is online.
-static void onlineSmoke() {
-  Serial.printf("wifi connected, ip %s\n", WiFi.localIP().toString().c_str());
-
-  wallclock::begin("AEST-10AEDT,M10.1.0,M4.1.0/3");
-  uint32_t c0 = millis();
-  while (!wallclock::now().synced && millis() - c0 < 30000) waitMs(250);
-  ClockState cs = wallclock::now();
-  if (cs.synced)
-    Serial.printf("clock synced in %u ms: weekday %u, %02u:%02u local\n", (unsigned)(millis() - c0), cs.weekday,
-                  cs.minuteOfDay / 60, cs.minuteOfDay % 60);
-  else
-    Serial.println("clock NOT synced after 30 s");
-
-  // Only seed NVS once: a stale secrets.h token must not overwrite a rotated one.
-  if (spotify.status() == LinkStatus::NotLinked) {
-    spotify.link(DEV_SPOTIFY_CLIENT, DEV_SPOTIFY_REFRESH);
-    Serial.println("spotify linked from secrets.h");
-  }
-  Serial.printf("spotify link status: %s\n", linkName(spotify.status()));
-
-  smokePolls();
-  Serial.println("smoke test done; idling (OTA still active)");
-}
-
+// With -DOTA_TEST_NO_WIFI (rollback test build only) Wi-Fi is never started, so the image never
+// comes online and must roll back after 120 s.
 void loop() {
-  service();
-  if (prov::online() && !smokeDone) {
-    smokeDone = true;
-    onlineSmoke();
+  static uint32_t lastTick = 0;
+#ifndef OTA_TEST_NO_WIFI
+  prov::loop(millis());
+  web_api::loop();
+#endif
+  ota::loop();
+  ota::markGoodIfReady(prov::online());
+
+  const uint32_t now = millis();
+  if (now - lastTick >= TICK_MS) {
+    lastTick = now;
+    tick();
   }
-  delay(10);
+  delay(LOOP_IDLE_MS);
 }

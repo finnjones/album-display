@@ -55,14 +55,19 @@ SpotifyService::SpotifyService(HttpTransport& http, KeyValueStore& store)
 
 LinkStatus SpotifyService::status() const { return status_; }
 
-void SpotifyService::link(const std::string& clientId, const std::string& refreshToken) {
-  store_.putString(KEY_CLIENT, clientId);
-  store_.putString(KEY_REFRESH, refreshToken);
+bool SpotifyService::link(const std::string& clientId, const std::string& refreshToken) {
+  dropAccessToken();
+  const bool saved = store_.putString(KEY_CLIENT, clientId) && store_.putString(KEY_REFRESH, refreshToken);
+  if (!saved) {
+    // Never run on a token that would be gone after a reboot, nor leave a half-written pair.
+    unlink();
+    return false;
+  }
   store_.remove(KEY_STATE);
   clientId_ = clientId;
   refreshToken_ = refreshToken;
-  dropAccessToken();
   status_ = LinkStatus::Linked;
+  return true;
 }
 
 void SpotifyService::unlink() {

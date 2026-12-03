@@ -185,6 +185,7 @@ const std::string& deviceKey() { return gKey; }
 const std::string& deviceName() { return gName; }
 bool online() { return gOnline; }
 bool hotspotUp() { return gHotspot; }
+bool hasSavedWifi() { return hasSavedCredentials(); }
 
 void begin() {
   if (gBegun) return;

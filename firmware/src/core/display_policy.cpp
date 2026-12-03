@@ -1,0 +1,37 @@
+#include "display_policy.h"
+
+bool pollFailed(const PollResult& r) { return r.networkError || r.rateLimited; }
+
+void RecentPolicy::reset() {
+  due_ = true;
+  inNothing_ = false;
+}
+
+void RecentPolicy::onRecent(const PollResult& r) {
+  if (pollFailed(r) || r.link != LinkStatus::Linked) return;  // stays due
+  due_ = false;
+  // The recently-played answer stands in for "nothing playing", so a following Nothing from
+  // currently-playing is not a new transition (no second call straight after the boot call).
+  inNothing_ = true;
+}
+
+void RecentPolicy::onNowPlaying(const PollResult& r) {
+  if (pollFailed(r) || r.link != LinkStatus::Linked) return;
+  if (r.np.state == PlayState::Nothing) {
+    if (!inNothing_) due_ = true;
+    inNothing_ = true;
+  } else {
+    inNothing_ = false;
+  }
+}
+
+bool shouldFetchCover(const NowPlaying& np, const std::string& shownId, const std::string& undecodableId) {
+  if (!np.hasCover || np.coverId.empty() || np.imageUrl.empty()) return false;
+  if (np.coverId == shownId) return false;
+  return np.coverId != undecodableId;
+}
+
+PanelTarget panelTarget(bool setupMode, bool powerOn, bool hasCover, uint8_t brightnessPct) {
+  if (setupMode) return {PanelContent::Setup, SETUP_BRIGHTNESS_PCT};
+  return {hasCover ? PanelContent::Cover : PanelContent::Placeholder, powerOn ? brightnessPct : (uint8_t)0};
+}

@@ -2,6 +2,8 @@
 
 #include <Arduino.h>
 #include <LittleFS.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 
 #include "core/image.h"
 
@@ -10,6 +12,21 @@ namespace {
 constexpr const char* TMP_PATH = "/cover.tmp";
 constexpr const char* BIN_PATH = "/cover.bin";
 
+// Created on first use; C++ function-local statics are initialised once even across tasks.
+SemaphoreHandle_t fileMutex() {
+  static SemaphoreHandle_t m = xSemaphoreCreateMutex();
+  return m;
+}
+
+class FileLock {
+ public:
+  FileLock() { xSemaphoreTake(fileMutex(), portMAX_DELAY); }
+  ~FileLock() { xSemaphoreGive(fileMutex()); }
+  FileLock(const FileLock&) = delete;
+  FileLock& operator=(const FileLock&) = delete;
+};
+
+// Call with the FileLock held.
 bool mount() {
   static bool mounted = false;
   if (!mounted) mounted = LittleFS.begin(true);
@@ -21,6 +38,7 @@ bool mount() {
 namespace cover_store {
 
 bool save(const std::vector<uint8_t>& blob) {
+  FileLock lock;
   if (blob.size() != COVER_BLOB_BYTES || !mount()) return false;
 
   File f = LittleFS.open(TMP_PATH, "w");
@@ -44,6 +62,7 @@ bool save(const std::vector<uint8_t>& blob) {
 }
 
 bool load(std::vector<uint8_t>& blob) {
+  FileLock lock;
   blob.clear();
   if (!mount()) return false;
   File f = LittleFS.open(BIN_PATH, "r");
@@ -64,6 +83,7 @@ bool load(std::vector<uint8_t>& blob) {
 
 bool streamPixels(const std::function<void()>& onReady,
                   const std::function<bool(const uint8_t*, size_t)>& onChunk) {
+  FileLock lock;
   if (!mount()) return false;
   File f = LittleFS.open(BIN_PATH, "r");
   if (!f) return false;
@@ -84,6 +104,7 @@ bool streamPixels(const std::function<void()>& onReady,
 }
 
 bool erase() {
+  FileLock lock;
   if (!mount()) return false;
   if (LittleFS.exists(BIN_PATH)) LittleFS.remove(BIN_PATH);
   if (LittleFS.exists(TMP_PATH)) LittleFS.remove(TMP_PATH);

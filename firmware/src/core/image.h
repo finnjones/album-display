@@ -21,3 +21,5 @@ void resampleTo64(const uint16_t* src565, uint16_t w, uint16_t h, uint16_t* out5
 bool packCover(const std::string& coverId, const uint16_t* px, std::vector<uint8_t>& blob);
 // unpackCover fails unless blob.size() == COVER_BLOB_BYTES.
 bool unpackCover(const std::vector<uint8_t>& blob, std::string& coverId, uint16_t* px);
+// For a blob read back from flash: unpackCover, but an empty id also counts as no cover.
+bool unpackSavedCover(const std::vector<uint8_t>& blob, std::string& coverId, uint16_t* px);

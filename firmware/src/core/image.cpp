@@ -72,3 +72,8 @@ bool unpackCover(const std::vector<uint8_t>& blob, std::string& coverId, uint16_
     px[i] = (uint16_t)(blob[COVER_ID_BYTES + i * 2] | (blob[COVER_ID_BYTES + i * 2 + 1] << 8));
   return true;
 }
+
+bool unpackSavedCover(const std::vector<uint8_t>& blob, std::string& coverId, uint16_t* px) {
+  if (!unpackCover(blob, coverId, px)) return false;
+  return !coverId.empty();
+}

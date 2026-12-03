@@ -3,6 +3,10 @@
 #include <functional>
 #include <vector>
 
+// Thread safety: the Spotify task (core 0) saves and loads while the web server (core 1) streams
+// /cover.raw. Every function here holds one file mutex for its whole run, so a reader never sees
+// the rename half-done. streamPixels holds it while sending to the client; keep onChunk short and
+// never take another lock inside it.
 namespace cover_store {
 
 // Mounts LittleFS on first use (formatting an empty partition). Writes /cover.tmp completely,

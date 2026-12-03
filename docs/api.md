@@ -23,3 +23,18 @@ answers `401 {"error":"unauthorized"}`. Bad input gives `400 {"error":"<reason>"
   applies it shortly after, so poll `GET /state` and watch `spotify`.
 - The refresh token is never returned by any route.
 - `POST /reset` answers first, then resets about half a second later.
+- `lastError` is `""` or the most recent unresolved problem; each code clears itself once the same
+  step succeeds again:
+  - `spotify_link_save_failed`: `POST /spotify` was accepted but the token could not be saved to
+    flash, so the display is not linked (`spotify` is `not_linked`); send it again.
+  - `spotify_unreachable`: the last Spotify call failed (network, TLS or a 5xx); retrying with
+    back-off (30 s doubling to 5 min).
+  - `spotify_rate_limited`: Spotify answered 429; waiting for its `Retry-After`.
+  - `cover_download_failed`, `cover_decode_failed`: the new album's image could not be fetched or
+    decoded; the previous cover stays. A decode failure is not retried for that album.
+  - `cover_save_failed`: the cover is showing but could not be saved to flash (it will not come
+    back after a power cut).
+  - `out_of_memory`: a poll ran out of RAM; the cover stays and polling backs off.
+- `cover.title` is `""` for a cover restored from flash at boot until the first Spotify poll.
+- While the panel is off (schedule or manual), the display does not poll Spotify; it polls once
+  as soon as it is on again.

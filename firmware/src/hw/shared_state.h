@@ -1,6 +1,7 @@
 #pragma once
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
+#include <freertos/task.h>
 #include <stdint.h>
 
 #include <string>
@@ -13,16 +14,23 @@
 // outside setup() holds `mutex`; hold it only briefly (no file or network I/O under it).
 //
 // The cover pixels are not kept here (RAM): they live in LittleFS /cover.bin (see cover_store)
-// and in the panel's frame buffers.
+// and in the panel's frame buffers. Only the Spotify task draws covers (see spotify_task.h).
 struct SharedState {
   SemaphoreHandle_t mutex = nullptr;
   Settings settings;
   PowerController power;
-  PowerDecision lastPower{false, PowerReason::ClockNotSynced, 0};
+  PowerDecision lastPower{false, PowerReason::ClockNotSynced, 0};  // written by the main loop
+  bool online = false;  // station has an IP; mirrored from prov::online() by the main loop
 
+  // Written only by the Spotify task, after the cover is on the panel.
   bool hasCover = false;
   std::string coverId, title;
-  bool coverDirty = false;
+  bool bootCoverDone = false;  // the saved cover (if any) has been restored at boot
+  // Main loop -> Spotify task: the panel lost the cover (it drew a pattern); redraw it from flash.
+  bool coverReloadPending = false;
+
+  // The Spotify task; xTaskNotifyGive() wakes it at once after a request is queued here.
+  TaskHandle_t worker = nullptr;
 
   LinkStatus link = LinkStatus::NotLinked;  // kept current by the Spotify task
   std::string lastError;
@@ -34,6 +42,19 @@ struct SharedState {
   bool unlinkPending = false;
   std::string pendingClientId, pendingRefresh;
 };
+
+// Wakes the Spotify task (if started) so it acts on a request without waiting out its sleep.
+inline void wakeWorker(SharedState& s) {
+  if (s.worker) xTaskNotifyGive(s.worker);
+}
+
+// Overwrites a secret's bytes before releasing its buffer (volatile, so the stores are kept).
+inline void wipeSecret(std::string& s) {
+  volatile char* p = s.empty() ? nullptr : &s[0];
+  for (size_t i = 0; i < s.size(); i++) p[i] = 0;
+  s.clear();
+  s.shrink_to_fit();
+}
 
 // RAII lock for SharedState::mutex.
 class StateLock {

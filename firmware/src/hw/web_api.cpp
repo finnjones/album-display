@@ -178,6 +178,8 @@ void handleLinkSpotify() {
     gState->linkPending = true;
     gState->unlinkPending = false;
   }
+  wipeSecret(refresh);
+  wakeWorker(*gState);
   gServer.send(204);
 }
 
@@ -186,10 +188,11 @@ void handleUnlinkSpotify() {
   {
     StateLock lock(*gState);
     gState->linkPending = false;
-    gState->pendingClientId.clear();
-    gState->pendingRefresh.clear();
+    wipeSecret(gState->pendingClientId);
+    wipeSecret(gState->pendingRefresh);
     gState->unlinkPending = true;
   }
+  wakeWorker(*gState);
   gServer.send(204);
 }
 

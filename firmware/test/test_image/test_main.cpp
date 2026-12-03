@@ -1,4 +1,5 @@
 #include <unity.h>
+#include <algorithm>
 #include <string>
 #include <vector>
 #include "core/image.h"
@@ -87,6 +88,23 @@ void test_pack_rejects_bad_id() {
   TEST_ASSERT_TRUE(packCover(std::string(63, 'a'), px.data(), blob));
 }
 
+void test_saved_cover_needs_an_id() {
+  std::vector<uint16_t> px(COVER_PIXELS, 0x1234), back(COVER_PIXELS);
+  std::vector<uint8_t> blob;
+  std::string id;
+  TEST_ASSERT_TRUE(packCover("abc", px.data(), blob));
+  TEST_ASSERT_TRUE(unpackSavedCover(blob, id, back.data()));
+  TEST_ASSERT_EQUAL_STRING("abc", id.c_str());
+
+  // A blob of the right size whose id is all NULs (e.g. a zeroed file) is not a cover.
+  std::fill(blob.begin(), blob.begin() + COVER_ID_BYTES, 0);
+  TEST_ASSERT_TRUE(unpackCover(blob, id, back.data()));
+  TEST_ASSERT_FALSE(unpackSavedCover(blob, id, back.data()));
+
+  blob.resize(10);
+  TEST_ASSERT_FALSE(unpackSavedCover(blob, id, back.data()));
+}
+
 int main(int argc, char** argv) {
   (void)argc;
   (void)argv;
@@ -99,5 +117,6 @@ int main(int argc, char** argv) {
   RUN_TEST(test_cover_blob_round_trip);
   RUN_TEST(test_cover_blob_rejects_wrong_size);
   RUN_TEST(test_pack_rejects_bad_id);
+  RUN_TEST(test_saved_cover_needs_an_id);
   return UNITY_END();
 }

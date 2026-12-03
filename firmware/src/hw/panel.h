@@ -1,14 +1,33 @@
 #pragma once
 #include <stdint.h>
 
+// Thread safety: the main loop (core 1) and the Spotify task (core 0) both use the panel. Every
+// function below takes the panel's recursive mutex, so two calls never interleave (the driver's
+// pixel and brightness writes are read-modify-writes of the same DMA words). Hold a panel::Lock
+// to make several calls, and the decision about them, one step. Never hold it across network or
+// file I/O. Lock order: panel::Lock before SharedState::mutex, never the other way round.
 namespace panel {
 
 enum class Pattern { Placeholder, Setup };
+
+// What the frame buffers hold (the last thing drawn).
+enum class Shown { Nothing, Placeholder, Setup, Cover };
+
+class Lock {
+ public:
+  Lock();
+  ~Lock();
+  Lock(const Lock&) = delete;
+  Lock& operator=(const Lock&) = delete;
+};
 
 // Starts the driver with brightness 0 (fail dark). Returns false if allocation/init fails.
 bool begin();
 
 // pct 0-100; mapped through panelBrightness8 (50% ceiling). Nothing else changes brightness.
+// Brightness 0 disables the panel's output (OE) for every row and bitplane of both buffers, so
+// the panel is fully dark while the frame is kept; drawing preserves OE, so it stays dark.
+// Does nothing when pct is the value already set.
 void setBrightnessPct(uint8_t pct);
 
 // Clears the frame buffer(s): both when double-buffered (PANEL_DOUBLE_BUFFER in config.h).
@@ -20,5 +39,7 @@ void draw565(const uint16_t* px);
 
 // Draws a dim test/status pattern at the current brightness (then flips when double-buffered).
 void showPattern(Pattern p);
+
+Shown shown();
 
 }  // namespace panel
