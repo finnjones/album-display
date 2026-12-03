@@ -149,11 +149,13 @@ static void smokePolls() {
 
 void setup() {
   Serial.begin(115200);
-  Serial.printf("album-display firmware %s\n", FIRMWARE_VERSION);
 
   panelCheck();
+#ifndef OTA_TEST_NO_WIFI
   prov::begin();
   Serial.printf("device name %s\n", prov::deviceName().c_str());
+#endif
+  ota::begin();  // prints version, partition label and OTA state; runs in the no-Wi-Fi build too
 }
 
 // Network-dependent smoke steps; run once, the first time the station is online.

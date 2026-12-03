@@ -5,6 +5,7 @@
 #include <esp_ota_ops.h>
 
 #include "config.h"
+#include "core/ota_policy.h"
 #include "hw/provisioning.h"
 #include "secrets.h"
 
@@ -16,8 +17,6 @@ extern "C" bool verifyRollbackLater() { return true; }
 namespace ota {
 
 namespace {
-
-constexpr uint32_t kRollbackAfterMs = 120000;  // millis() counts from boot
 
 bool configured = false;
 bool otaListening = false;  // ArduinoOTA.begin() has run
@@ -76,17 +75,18 @@ void markGoodIfReady(bool online) {
     return;
   }
 
-  if (online && otaListening) {
-    settled = true;
-    esp_ota_mark_app_valid_cancel_rollback();
-    Serial.println("OTA: image online, marked valid");
-    return;
-  }
-
-  if (millis() >= kRollbackAfterMs) {
-    Serial.println("OTA: still pending and not online after 120 s, rolling back");
-    Serial.flush();
-    esp_ota_mark_app_invalid_rollback_and_reboot();
+  switch (otaDecide(true, online && otaListening, millis())) {
+    case OtaAction::MarkValid:
+      settled = true;
+      esp_ota_mark_app_valid_cancel_rollback();
+      Serial.println("OTA: image online, marked valid");
+      break;
+    case OtaAction::Rollback:
+      Serial.println("OTA: still pending and not online after 120 s, rolling back");
+      Serial.flush();
+      esp_ota_mark_app_invalid_rollback_and_reboot();
+      break;
+    case OtaAction::None: break;
   }
 }
 
