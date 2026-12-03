@@ -4,6 +4,8 @@
 #include <Arduino.h>
 #include <esp_ota_ops.h>
 
+#include <atomic>
+
 #include "config.h"
 #include "core/ota_policy.h"
 #include "hw/provisioning.h"
@@ -21,6 +23,7 @@ namespace {
 bool configured = false;
 bool otaListening = false;  // ArduinoOTA.begin() has run
 bool settled = false;       // nothing more to decide (valid or not pending)
+std::atomic<bool> gUploading{false};  // set by onStart (main loop), read by the Spotify task
 
 const char* stateName(esp_ota_img_states_t s) {
   switch (s) {
@@ -47,6 +50,14 @@ void begin() {
   ArduinoOTA.setHostname("albumdisplay");
   ArduinoOTA.setPassword(OTA_PASS);
   ArduinoOTA.setMdnsEnabled(false);  // prov owns mDNS (hostname albumdisplay)
+  ArduinoOTA.onStart([]() {
+    gUploading.store(true);
+    Serial.println("ota: upload started, Spotify polling paused");
+  });
+  ArduinoOTA.onError([](ota_error_t) {
+    gUploading.store(false);
+    Serial.println("ota: upload failed, Spotify polling resumes");
+  });
 
   const esp_partition_t* p = esp_ota_get_running_partition();
   esp_ota_img_states_t st;
@@ -54,6 +65,8 @@ void begin() {
   const char* sn = runningState(st) ? stateName(st) : "none";
   Serial.printf("album-display firmware %s, partition %s, ota state %s\n", FIRMWARE_VERSION, p ? p->label : "?", sn);
 }
+
+bool uploading() { return gUploading.load(); }
 
 void loop() {
   if (!configured) return;

@@ -19,5 +19,8 @@ void begin();
 void loop();
 // Call every loop iteration with prov::online().
 void markGoodIfReady(bool online);
+// True from ArduinoOTA onStart until onError (or reboot). Any task may call it; the Spotify task
+// starts no HTTPS request while it is true, so the OTA receive path gets the heap and CPU.
+bool uploading();
 
 }  // namespace ota

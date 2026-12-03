@@ -76,7 +76,8 @@ constexpr int PIN_CLK = 16;
 #define PANEL_I2S_HZ 10000000      // output clock: 8000000, 10000000, 16000000 or 20000000
 #endif
 #ifndef PANEL_CLKPHASE
-#define PANEL_CLKPHASE 1           // 1 = library default clock phase; 0 = inverted
+#define PANEL_CLKPHASE 0           // 0 = inverted clock phase (owner-confirmed 2026-12-03: removed the shimmer and
+                                   // sparkle on this panel's wiring); 1 = library default
 #endif
 #ifndef PANEL_LATCH_BLANKING
 #define PANEL_LATCH_BLANKING 0     // 0 = library auto (4 at <=10 MHz, 8 above); else 1..8

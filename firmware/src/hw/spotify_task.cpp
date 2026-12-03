@@ -16,6 +16,7 @@
 #include "hw/https_transport.h"
 #include "hw/jpeg.h"
 #include "hw/nvs_store.h"
+#include "hw/ota.h"
 #include "hw/panel.h"
 
 namespace spotify_task {
@@ -307,8 +308,24 @@ void taskMain(void*) {
   uint32_t nextPollAt = 0;
   bool rateHold = false;  // nextPollAt honours a Retry-After: keep it even on waking
 
+  bool otaPaused = false;
   for (;;) {
     try {
+      // An OTA upload needs the heap and CPU that TLS would take: start nothing until it ends (the
+      // flag clears only if the upload fails; a successful one reboots).
+      if (ota::uploading()) {
+        if (!otaPaused) {
+          otaPaused = true;
+          Serial.println("spotify: paused for OTA upload");
+        }
+        wasReady = false;
+        waitMs(IDLE_CHECK_MS);
+        continue;
+      }
+      if (otaPaused) {
+        otaPaused = false;
+        Serial.println("spotify: resumed after OTA error");
+      }
       applyRequests();
       bool online, on;
       {
