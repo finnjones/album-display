@@ -80,11 +80,13 @@ void test_state_json_reasons() {
 
 void test_state_json_escapes_title() {
   DisplayState s = base();
-  s.title = "He said \"hi\" \ back";
+  s.title = "He said \"hi\" \\ back";
   s.lastError = "bad \"x\"";
+  const std::string raw = stateToJson(s);
+  TEST_ASSERT_NOT_EQUAL(std::string::npos, raw.find("\\\\ back"));  // JSON text holds an escaped backslash
   JsonDocument d;
-  TEST_ASSERT_TRUE(deserializeJson(d, stateToJson(s)) == DeserializationError::Ok);
-  TEST_ASSERT_EQUAL_STRING("He said \"hi\" \ back", d["cover"]["title"].as<const char*>());
+  TEST_ASSERT_TRUE(deserializeJson(d, raw) == DeserializationError::Ok);
+  TEST_ASSERT_EQUAL_STRING("He said \"hi\" \\ back", d["cover"]["title"].as<const char*>());
   TEST_ASSERT_EQUAL_STRING("bad \"x\"", d["lastError"].as<const char*>());
 }
 

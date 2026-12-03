@@ -142,6 +142,7 @@ void fetchCover(const NowPlaying& np) {
   {
     std::vector<uint8_t> img;
     if (!gTransport.download(np.imageUrl, img, MAX_JPEG_BYTES)) {  // TLS is closed on return
+      if (ota::uploading()) return;  // refused or cut short by an OTA upload: not a failure
       Serial.printf("cover: %s download failed; keeping the old cover\n", np.coverId.c_str());
       setError(ERR_DOWNLOAD);
       return;
@@ -218,7 +219,9 @@ bool handle(const PollResult& r, bool nowPlaying) {
 }
 
 void callRecent() {
+  if (ota::uploading()) return;
   PollResult rr = gSpotify->pollRecentlyPlayed(millis());
+  if (ota::uploading()) return;  // the transport refused it: drop the result, change no state
   gRecent.onRecent(rr);
   Serial.printf("spotify: recently-played -> %s%s%s\n", rr.np.hasCover ? rr.np.coverId.c_str() : "no cover",
                 rr.networkError ? " (network error)" : "", rr.rateLimited ? " (rate limited)" : "");
@@ -229,11 +232,14 @@ void callRecent() {
 // recently-played again if currently-playing just went to Nothing.
 void cycle() {
   gRetryAfterS = 0;
+  if (ota::uploading()) return;
   if (gRecent.due()) {
     callRecent();
+    if (ota::uploading()) return;
     if (gRecent.due()) return;  // still due: it failed; back off before trying again
   }
   PollResult r = gSpotify->pollNowPlaying(millis());
+  if (ota::uploading()) return;  // the transport refused it: drop the result, change no state
   gRecent.onNowPlaying(r);
   if (!handle(r, true)) return;
   if (gRecent.due()) callRecent();

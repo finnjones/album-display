@@ -6,6 +6,7 @@
 #include <esp_heap_caps.h>
 
 #include <utility>
+#include "hw/ota.h"
 
 #include "core/http_body.h"
 
@@ -153,18 +154,21 @@ Exchange exchange(Method method, const std::string& url, const std::string& extr
 }  // namespace
 
 HttpResponse HttpsTransport::get(const std::string& url, const std::string& bearer) {
+  if (ota::uploading()) return HttpResponse{0, std::string(), 0};  // OTA upload: open no TLS
   std::string body;
   Exchange ex = exchange(Method::Get, url, bearer, kMaxBodyBytes, false, body);
   return HttpResponse{ex.status, std::move(body), ex.status ? ex.retryAfterS : 0};
 }
 
 HttpResponse HttpsTransport::postForm(const std::string& url, const std::string& form) {
+  if (ota::uploading()) return HttpResponse{0, std::string(), 0};
   std::string body;
   Exchange ex = exchange(Method::PostForm, url, form, kMaxBodyBytes, false, body);
   return HttpResponse{ex.status, std::move(body), ex.status ? ex.retryAfterS : 0};
 }
 
 bool HttpsTransport::download(const std::string& url, std::vector<uint8_t>& out, size_t maxBytes) {
+  if (ota::uploading()) return false;
   Exchange ex = exchange(Method::Get, url, std::string(), maxBytes, true, out);
   return ex.status == 200;
 }
