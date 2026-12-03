@@ -50,12 +50,15 @@ constexpr int PIN_CLK = 16;
 // refresh; double buffering draws into the back buffer and flips (spec: one clean frame).
 // Owner decision (2026-12-03): keep 8 bits and double buffering. The switches are measurement
 // aids only; the RAM for TLS comes from leaner framework settings and careful memory use.
-// Device heap with these defaults (8-bit heap = heap_caps_*(MALLOC_CAP_8BIT)): after panel
-// init ~154.9 KB total free / 110,580 B largest 8-bit block (T2 run, includes IRAM). TLS-open
-// figures: see the "https:" log line and .superpowers/sdd/.../memfix-report.md.
-// Measured (8-bit, double-buffered): the panel uses 99,500 B; 8-bit heap after panel init ~128 KB.
-// During an open TLS session, with the custom_sdkconfig in platformio.ini: ~35 KB free, largest
-// block ~30 KB, per-request minimum ~27 KB (stock libs: 13-19 KB / 7-15 KB / 5-9 KB).
+// Measured on the device, 8 bits double-buffered; "8-bit heap" = heap_caps_*(MALLOC_CAP_8BIT).
+// (a) Panel: uses 99,500 B of DMA memory (logged by panel::begin()).
+// (b) 8-bit heap right after panel init: ~128 KB free (current build with custom_sdkconfig).
+//     An earlier T2 run on the stock build read ~154.9 KB total free / 110,580 B largest block,
+//     but that figure included IRAM and is not comparable to (b).
+// (c) 8-bit heap during an open TLS session (free / largest block / per-request minimum):
+//     ~35 KB / ~30 KB / ~27 KB with the custom_sdkconfig in platformio.ini;
+//     13-19 KB / 7-15 KB / 5-9 KB with the stock framework libs.
+// See the "https:" log line and .superpowers/sdd/.../memfix-report.md.
 
 // Bits per colour channel, 5..8 (HUB75_I2S_CFG::setPixelColorDepthBits). Library default 8.
 #ifndef PANEL_COLOR_DEPTH_BITS
