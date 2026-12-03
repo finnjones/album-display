@@ -7,11 +7,22 @@
 #include "config.h"
 #include "core/brightness.h"
 
+static_assert(PANEL_COLOR_DEPTH_BITS >= 5 && PANEL_COLOR_DEPTH_BITS <= 8, "PANEL_COLOR_DEPTH_BITS must be 5..8");
+static_assert(PANEL_DOUBLE_BUFFER == 0 || PANEL_DOUBLE_BUFFER == 1, "PANEL_DOUBLE_BUFFER must be 0 or 1");
+
 namespace panel {
 
 namespace {
 
 MatrixPanel_I2S_DMA* g_dma = nullptr;
+
+// Double-buffered: show what was drawn into the back buffer; drawing then goes to the other one.
+// Single-buffered: drawing already went to the live buffer, nothing to do.
+void present() {
+#if PANEL_DOUBLE_BUFFER
+  g_dma->flipDMABuffer();
+#endif
+}
 
 void fillRect(int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b) {
   for (int j = y; j < y + h; j++)
@@ -30,10 +41,14 @@ bool begin() {
   pins.b2 = PIN_R2;
 #endif
 
-  // Library defaults for clock speed, latch blanking, clock phase, colour depth and CIE1931.
+  // Library defaults for clock speed, latch blanking, clock phase, refresh rate and CIE1931.
+  // Colour depth and buffering are the RAM levers in config.h. Pixels are always handed over as
+  // 8-bit RGB; the library's CIE1931 table maps them to the configured depth.
   HUB75_I2S_CFG cfg(PANEL_W, PANEL_H, 1, pins);
-  cfg.double_buff = true;
+  cfg.double_buff = PANEL_DOUBLE_BUFFER != 0;
+  cfg.setPixelColorDepthBits(PANEL_COLOR_DEPTH_BITS);
 
+  const size_t freeBefore = heap_caps_get_free_size(MALLOC_CAP_8BIT);
   g_dma = new MatrixPanel_I2S_DMA(cfg);
   if (!g_dma->begin()) {
     Serial.println("panel: driver begin() failed");
@@ -42,7 +57,10 @@ bool begin() {
   g_dma->setBrightness8(0);
   blank();
 
-  Serial.printf("panel: free heap %u, largest 8-bit block %u\n", (unsigned)ESP.getFreeHeap(),
+  const size_t freeAfter = heap_caps_get_free_size(MALLOC_CAP_8BIT);
+  Serial.printf("panel: %d-bit colour, %s-buffered, transition bit %d, used %u B | heap8 free %u largest %u\n",
+                PANEL_COLOR_DEPTH_BITS, PANEL_DOUBLE_BUFFER ? "double" : "single", g_dma->get_lsbMsbTransitionBit(),
+                (unsigned)(freeBefore - freeAfter), (unsigned)freeAfter,
                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
   return true;
 }
@@ -54,8 +72,10 @@ void setBrightnessPct(uint8_t pct) {
 void blank() {
   if (!g_dma) return;
   g_dma->clearScreen();
+#if PANEL_DOUBLE_BUFFER
   g_dma->flipDMABuffer();
-  g_dma->clearScreen();
+  g_dma->clearScreen();  // the other buffer too
+#endif
 }
 
 void draw565(const uint16_t* px) {
@@ -67,7 +87,7 @@ void draw565(const uint16_t* px) {
       g_dma->drawPixelRGB888(x, y, r, g, b);
     }
   }
-  g_dma->flipDMABuffer();
+  present();
 }
 
 void showPattern(Pattern p) {
@@ -76,7 +96,9 @@ void showPattern(Pattern p) {
   if (p == Pattern::Placeholder) {
     for (int by = 0; by < PANEL_H / 8; by++)
       for (int bx = 0; bx < PANEL_W / 8; bx++) {
-        uint8_t v = ((bx + by) & 1) ? 48 : 16;
+        // 40 and 96 stay lit and distinct at every depth 5..8 after the library's CIE1931 table
+        // (5-bit: levels 1 and 3 of 31; 8-bit: 5 and 25 of 255). The old 16 is 0 below 7 bits.
+        uint8_t v = ((bx + by) & 1) ? 96 : 40;
         fillRect(bx * 8, by * 8, 8, 8, v, v, v);
       }
   } else {
@@ -86,7 +108,7 @@ void showPattern(Pattern p) {
     fillRect(0, 2, 2, PANEL_H - 4, 0, 0, b);
     fillRect(PANEL_W - 2, 2, 2, PANEL_H - 4, 0, 0, b);
   }
-  g_dma->flipDMABuffer();
+  present();
 }
 
 }  // namespace panel

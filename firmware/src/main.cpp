@@ -24,6 +24,10 @@ static SpotifyService spotify(transport, store);
 
 static bool smokeDone = false;
 
+// 8-bit heap (what malloc can use); ESP.getFreeHeap() also counts ~36 KB of IRAM-only memory.
+static uint32_t heap8Free() { return (uint32_t)heap_caps_get_free_size(MALLOC_CAP_8BIT); }
+static uint32_t heap8Largest() { return (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT); }
+
 // One service tick: provisioning, OTA, rollback decision. With -DOTA_TEST_NO_WIFI (rollback test build
 // only) Wi-Fi is never started, so the image never comes online and must roll back after 120 s.
 static void service() {
@@ -48,15 +52,15 @@ static void panelCheck() {
   panel::showPattern(panel::Pattern::Placeholder);
   delay(5000);
 
-  static uint16_t bars[PANEL_W * PANEL_H];
+  // Heap, not static: smoke buffers must not hold DRAM for the rest of the run.
+  std::vector<uint16_t> bars(PANEL_W * PANEL_H);
   for (int y = 0; y < PANEL_H; y++)
     for (int x = 0; x < PANEL_W; x++) {
       uint16_t c = x < 21 ? 0xF800 : (x < 42 ? 0x07E0 : 0x001F);
       bars[y * PANEL_W + x] = c;
     }
-  panel::draw565(bars);
-  Serial.printf("bars shown: free heap %u, largest 8-bit block %u\n", (unsigned)ESP.getFreeHeap(),
-                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+  panel::draw565(bars.data());
+  Serial.printf("bars shown: heap8 free %u largest %u\n", (unsigned)heap8Free(), (unsigned)heap8Largest());
   delay(5000);  // let the owner look at the bars
 
   panel::blank();
@@ -86,24 +90,26 @@ static void coverCheck(const std::vector<uint8_t>& img, uint16_t srcWidth, const
   uint16_t dw = 0, dh = 0;
   uint32_t t0 = millis();
   bool ok = jpeg::decode(img, scale, dec, dw, dh);
-  Serial.printf("cover: decode scale %u -> %s %ux%u in %u ms, heap %u\n", scale, ok ? "ok" : "FAILED", dw, dh,
-                (unsigned)(millis() - t0), (unsigned)ESP.getFreeHeap());
+  Serial.printf("cover: decode scale %u -> %s %ux%u in %u ms, heap8 free %u largest %u\n", scale,
+                ok ? "ok" : "FAILED", dw, dh, (unsigned)(millis() - t0), (unsigned)heap8Free(),
+                (unsigned)heap8Largest());
   if (!ok) return;
 
-  static uint16_t px[COVER_PIXELS];
-  resampleTo64(dec.data(), dw, dh, px);
+  std::vector<uint16_t> px(COVER_PIXELS);
+  resampleTo64(dec.data(), dw, dh, px.data());
+  std::vector<uint16_t>().swap(dec);
   panel::setBrightnessPct(30);
-  panel::draw565(px);
+  panel::draw565(px.data());
   Serial.println("cover: shown at 30% for 10 s");
   waitMs(10000);
 
   std::vector<uint8_t> blob, back;
   std::string backId;
-  static uint16_t pxBack[COVER_PIXELS];
-  bool packed = packCover(coverId, px, blob);
+  std::vector<uint16_t> pxBack(COVER_PIXELS);
+  bool packed = packCover(coverId, px.data(), blob);
   bool saved = packed && cover_store::save(blob);
-  bool loaded = saved && cover_store::load(back) && unpackCover(back, backId, pxBack);
-  bool same = loaded && backId == coverId && memcmp(px, pxBack, sizeof(px)) == 0;
+  bool loaded = saved && cover_store::load(back) && unpackCover(back, backId, pxBack.data());
+  bool same = loaded && backId == coverId && memcmp(px.data(), pxBack.data(), COVER_PIXELS * sizeof(uint16_t)) == 0;
   Serial.printf("cover: pack %d save %d load %d round-trip identical %d (id %s)\n", packed, saved, loaded, same,
                 backId.c_str());
 
@@ -120,12 +126,18 @@ static void smokePolls() {
       waitMs(15000);
       continue;
     }
-    uint32_t before = ESP.getFreeHeap();
+    uint32_t before = heap8Free();
     PollResult r = spotify.pollNowPlaying(millis());
-    uint32_t after = ESP.getFreeHeap();
-    Serial.printf("poll %d: %s | \"%s\" | width %u | link %s | rateLimited %d (retry %us) netErr %d | heap %u -> %u\n", i,
+    uint32_t after = heap8Free();
+    Serial.printf("poll %d: %s | \"%s\" | width %u | link %s | rateLimited %d (retry %us) netErr %d | heap8 %u -> %u\n", i,
                   playName(r.np.state), r.np.title.c_str(), (unsigned)r.np.imageWidth, linkName(r.link),
                   r.rateLimited, (unsigned)r.retryAfterS, r.networkError, (unsigned)before, (unsigned)after);
+    if (i % 5 == 1) {  // recently-played too (the integration loop uses it when nothing is playing)
+      PollResult rp = spotify.pollRecentlyPlayed(millis());
+      Serial.printf("recent %d: %s | \"%s\" | width %u | link %s | rateLimited %d netErr %d | heap8 %u\n", i,
+                    playName(rp.np.state), rp.np.title.c_str(), (unsigned)rp.np.imageWidth, linkName(rp.link),
+                    rp.rateLimited, rp.networkError, (unsigned)heap8Free());
+    }
     if (i == 1) firstHeap = after;
     lastHeap = after;
     if (after < minHeap) minHeap = after;
@@ -134,10 +146,10 @@ static void smokePolls() {
     if (!downloaded && r.np.hasCover) {
       downloaded = true;
       std::vector<uint8_t> img;
-      uint32_t hb = ESP.getFreeHeap();
+      uint32_t hb = heap8Free();
       bool ok = transport.download(r.np.imageUrl, img, 32768);
-      Serial.printf("download: %s, %u bytes, heap %u -> %u\n", ok ? "ok" : "FAILED", (unsigned)img.size(), (unsigned)hb,
-                    (unsigned)ESP.getFreeHeap());
+      Serial.printf("download: %s, %u bytes, heap8 %u -> %u\n", ok ? "ok" : "FAILED", (unsigned)img.size(), (unsigned)hb,
+                    (unsigned)heap8Free());
       // Only one image URL is exposed by PollResult, so the 300 px path is not exercised here.
       if (ok) coverCheck(img, r.np.imageWidth, r.np.coverId);
     }
@@ -149,6 +161,7 @@ static void smokePolls() {
 
 void setup() {
   Serial.begin(115200);
+  Serial.printf("boot: heap8 free %u largest %u (before panel)\n", (unsigned)heap8Free(), (unsigned)heap8Largest());
 
   panelCheck();
 #ifndef OTA_TEST_NO_WIFI

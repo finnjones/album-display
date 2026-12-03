@@ -31,5 +31,34 @@ constexpr int PIN_CLK = 16;
 // in the pin struct given to the driver (no per-pixel work). Set to 0 if bars show wrongly.
 #define COLOR_SWAP_RB 1
 
-// HUB75 colour depth: library default (8 bits per channel). Heap after panel init is
-// recorded below once measured on the device.
+// HUB75 RAM levers. Both are overridable from build flags, e.g.
+//   PLATFORMIO_BUILD_FLAGS="-DPANEL_COLOR_DEPTH_BITS=6 -DPANEL_DOUBLE_BUFFER=0"
+// The panel's DMA memory competes with TLS (~45 KB of 8-bit heap while a session is open; with
+// 8 bits double-buffered an open session left ~8 KB free, largest block 2.4-4.6 KB, and Spotify
+// replies were lost). panel::begin() logs the bytes it actually used.
+//
+// DMA memory for 64x64 at the library defaults (10 MHz, min refresh 60 Hz), from the library
+// source: per frame buffer 32 row-pairs x 64 px x depth x 2 B, plus 12-byte DMA descriptors whose
+// count depends on the refresh "transition bit"; double buffering doubles both.
+//   depth  transition  refresh   double-buffered   single-buffered
+//   8      2           ~75 Hz    88 KB             44 KB
+//   7      1           ~76 Hz    80 KB             40 KB
+//   6      0           ~77 Hz    72 KB             36 KB
+//   5      0           ~157 Hz   52 KB             26 KB
+// Single buffering draws straight into the live buffer, so a cover change can tear for one
+// refresh; double buffering draws into the back buffer and flips (spec: one clean frame).
+// Owner decision (2026-12-03): keep 8 bits and double buffering. The switches are measurement
+// aids only; the RAM for TLS comes from leaner framework settings and careful memory use.
+// Device heap with these defaults (8-bit heap = heap_caps_*(MALLOC_CAP_8BIT)): after panel
+// init ~154.9 KB total free / 110,580 B largest 8-bit block (T2 run, includes IRAM). TLS-open
+// figures: see the "https:" log line and .superpowers/sdd/.../memfix-report.md.
+
+// Bits per colour channel, 5..8 (HUB75_I2S_CFG::setPixelColorDepthBits). Library default 8.
+#ifndef PANEL_COLOR_DEPTH_BITS
+#define PANEL_COLOR_DEPTH_BITS 8
+#endif
+
+// 1: draw into a back buffer and flip. 0: one buffer, drawn while it is shown.
+#ifndef PANEL_DOUBLE_BUFFER
+#define PANEL_DOUBLE_BUFFER 1
+#endif
