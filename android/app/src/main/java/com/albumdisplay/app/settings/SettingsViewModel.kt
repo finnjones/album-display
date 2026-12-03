@@ -1,0 +1,176 @@
+package com.albumdisplay.app.settings
+
+import android.content.Intent
+import androidx.lifecycle.ViewModel
+import com.albumdisplay.app.api.ApiResult
+import com.albumdisplay.app.api.DisplayApi
+import com.albumdisplay.app.api.Info
+import com.albumdisplay.app.data.DeviceStore
+import com.albumdisplay.app.data.DisplayRepository
+import com.albumdisplay.app.data.LinkOutcome
+import com.albumdisplay.app.data.awaitLinked
+import com.albumdisplay.app.data.linkDisplay
+import com.albumdisplay.app.setup.SetupMessages
+import com.albumdisplay.app.setup.SetupMode
+import com.albumdisplay.app.spotify.SignInResult
+import com.albumdisplay.app.spotify.SpotifySignIn
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+object SettingsMessages {
+    const val UNREACHABLE = "Couldn't reach the display. Check that it is on and on the same Wi-Fi."
+    const val UNLINK_FAILED = "Couldn't unlink Spotify. Try again."
+    const val RESET_FAILED = "Couldn't reset the display. Try again."
+    const val LINKED = "Spotify linked."
+    const val UNLINKED = "Spotify unlinked."
+}
+
+/** [spotify] is the display's own status (not_linked, linked, needs_relink) or "" until known. */
+data class SettingsUi(
+    val spotify: String = "",
+    val busy: Boolean = false,
+    val error: String? = null,
+    val notice: String? = null,
+)
+
+/** One-shot navigation requests; the screen turns them into routes. */
+sealed interface SettingsEvent {
+    /** Change Wi-Fi: the setup flow, Wi-Fi step only. */
+    data class OpenSetup(val mode: SetupMode) : SettingsEvent
+    /** The display was reset or forgotten: start over with full setup. */
+    data object DisplayGone : SettingsEvent
+}
+
+/** Not thread-safe by design: [dispatcher] must be single-threaded or serialised (Main.immediate in the app). */
+class SettingsViewModel(
+    private val apiProvider: suspend () -> DisplayApi?,
+    private val store: DeviceStore,
+    private val signIn: SpotifySignIn,
+    dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val awaitLink: suspend (DisplayApi) -> LinkOutcome = { awaitLinked(it) },
+    private val unlinkPollMs: Long = 1000,
+) : ViewModel() {
+
+    constructor(repo: DisplayRepository, store: DeviceStore, signIn: SpotifySignIn) :
+        this({ repo.api() }, store, signIn)
+
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    private val _info = MutableStateFlow<Info?>(null)
+    val info: StateFlow<Info?> = _info.asStateFlow()
+    private val _ui = MutableStateFlow(SettingsUi())
+    val ui: StateFlow<SettingsUi> = _ui.asStateFlow()
+    private val _events = Channel<SettingsEvent>(Channel.BUFFERED)
+    val events: Flow<SettingsEvent> = _events.receiveAsFlow()
+
+    /** Reads the display name, firmware version and Spotify status. Sends requests, so the screen calls it, not init. */
+    fun refresh() {
+        scope.launch {
+            val api = apiProvider() ?: return@launch
+            (api.info() as? ApiResult.Ok)?.let { _info.value = it.value }
+            (api.state() as? ApiResult.Ok)?.let { s -> _ui.update { it.copy(spotify = s.value.spotify) } }
+        }
+    }
+
+    /** The Spotify browser intent for [onSignInResult]. */
+    fun signInIntent(): Intent = signIn.intent()
+
+    /**
+     * [result] is the Intent from the browser round trip (null when the user backed out). Same contract as setup's
+     * sign-in step; the refresh token lives only in this call and the request body, never in any state.
+     */
+    fun onSignInResult(result: Intent?) {
+        if (_ui.value.busy) return
+        _ui.value = SettingsUi(spotify = _ui.value.spotify, busy = true)
+        launchBusy {
+            when (val r = signIn.finish(result)) {
+                is SignInResult.Ok -> {
+                    val api = apiProvider()
+                    if (api == null) return@launchBusy fail(SettingsMessages.UNREACHABLE)
+                    if (linkDisplay(api, r) !is ApiResult.Ok) return@launchBusy fail(SetupMessages.LINK_UNREACHABLE)
+                    if (awaitLink(api) == LinkOutcome.Linked) {
+                        _ui.value = SettingsUi(spotify = "linked", notice = SettingsMessages.LINKED)
+                    } else {
+                        fail(SetupMessages.LINK_FAILED)
+                    }
+                }
+                is SignInResult.Cancelled, is SignInResult.Failed -> fail(SetupMessages.SIGNIN_DIDNT_FINISH)
+            }
+        }
+    }
+
+    /** DELETE /spotify; the display applies it a moment later, so poll /state a few times for the new status. */
+    fun unlinkSpotify() {
+        if (_ui.value.busy) return
+        _ui.value = SettingsUi(spotify = _ui.value.spotify, busy = true)
+        launchBusy {
+            val api = apiProvider()
+            if (api == null || api.unlinkSpotify() !is ApiResult.Ok) return@launchBusy fail(SettingsMessages.UNLINK_FAILED)
+            var status = _ui.value.spotify
+            var polls = 0
+            do {
+                delay(unlinkPollMs)
+                (api.state() as? ApiResult.Ok)?.let { status = it.value.spotify }
+                polls++
+            } while (status == "linked" && polls < UNLINK_POLLS)
+            _ui.value = SettingsUi(spotify = status, notice = SettingsMessages.UNLINKED)
+        }
+    }
+
+    fun changeWifi() { _events.trySend(SettingsEvent.OpenSetup(SetupMode.WifiOnly)) }
+
+    /** POST /reset; only after the display accepts it is the saved display forgotten. */
+    fun resetDisplay() {
+        if (_ui.value.busy) return
+        _ui.value = SettingsUi(spotify = _ui.value.spotify, busy = true)
+        launchBusy {
+            val api = apiProvider()
+            if (api == null || api.reset() !is ApiResult.Ok) return@launchBusy fail(SettingsMessages.RESET_FAILED)
+            store.clear()
+            _events.send(SettingsEvent.DisplayGone)
+        }
+    }
+
+    /** Only drops the saved display on this phone; the display itself is not contacted. */
+    fun forgetDisplay() {
+        scope.launch {
+            store.clear()
+            _events.send(SettingsEvent.DisplayGone)
+        }
+    }
+
+    private fun launchBusy(block: suspend () -> Unit) {
+        scope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                fail(SetupMessages.UNEXPECTED)
+            }
+        }
+    }
+
+    private fun fail(message: String) {
+        _ui.update { it.copy(busy = false, error = message, notice = null) }
+    }
+
+    override fun onCleared() {
+        scope.cancel()
+        super.onCleared()
+    }
+
+    private companion object { const val UNLINK_POLLS = 5 }
+}
