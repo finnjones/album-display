@@ -99,6 +99,11 @@ class SetupViewModel(
     private var networks: List<String> = emptyList()
     private var displayName: String = ""
     private var deviceKey: String? = null
+    /** Once the name field has been shown (or a name submitted) it stays visible, so a typed value is never sent while hidden. */
+    private var nameShown = false
+
+    private fun label(error: String? = null, locationOff: Boolean = false) =
+        SetupStep.EnterLabel(error, showNameField = nameShown, locationOff = locationOff)
     private var display: SavedDisplay? = null
 
     private fun run(block: suspend () -> Unit) {
@@ -121,13 +126,13 @@ class SetupViewModel(
             is SetupStep.SignIn -> _step.value = SetupStep.SignIn(msg)
             is SetupStep.ScheduleConfirm -> _step.value = s.copy(error = msg, busy = false)
             is SetupStep.FindingDisplay -> _step.value = SetupStep.FindingDisplay(msg)
-            else -> { _step.value = SetupStep.EnterLabel(msg) }
+            else -> { _step.value = label(msg) }
         }
         if (_step.value is SetupStep.EnterLabel) provisioner.leaveHotspot()
     }
 
     /** Runtime permission request was refused. */
-    fun onPermissionDenied() { _step.value = SetupStep.EnterLabel(SetupMessages.PERMISSION) }
+    fun onPermissionDenied() { _step.value = label(SetupMessages.PERMISSION) }
 
     /** The Spotify browser intent for the SignIn step. */
     fun signInIntent(): Intent = signIn.intent()
@@ -136,12 +141,13 @@ class SetupViewModel(
     fun submitLabel(hotspotPassword: String, pop: String, typedName: String = "") {
         if (_step.value !is SetupStep.EnterLabel) return
         val typed = typedName.trim()
-        if (typed.isNotEmpty() && !typed.startsWith(HOTSPOT_PREFIX)) {
-            _step.value = SetupStep.EnterLabel(SetupMessages.PREFIX_REQUIRED, showNameField = true)
+        if (typed.isNotEmpty()) nameShown = true
+        if (typed.isNotEmpty() && (!typed.startsWith(HOTSPOT_PREFIX) || typed.length == HOTSPOT_PREFIX.length)) {
+            _step.value = label(SetupMessages.PREFIX_REQUIRED)
             return
         }
         if (typed.isEmpty() && !provisioner.locationEnabled()) {
-            _step.value = SetupStep.EnterLabel(SetupMessages.LOCATION_OFF, locationOff = true)
+            _step.value = label(SetupMessages.LOCATION_OFF, locationOff = true)
             return
         }
         _step.value = SetupStep.JoiningHotspot
@@ -151,7 +157,8 @@ class SetupViewModel(
             }
             if (ssid == null) {
                 provisioner.leaveHotspot()
-                _step.value = SetupStep.EnterLabel(SetupMessages.NO_HOTSPOT, showNameField = true)
+                nameShown = true
+                _step.value = label(SetupMessages.NO_HOTSPOT)
                 return@run
             }
             displayName = ssid
@@ -164,7 +171,7 @@ class SetupViewModel(
 
     private fun backToLabel(error: String) {
         provisioner.leaveHotspot()
-        _step.value = SetupStep.EnterLabel(error)
+        _step.value = label(error)
     }
 
     fun chooseWifi(ssid: String, password: String) {
@@ -262,7 +269,7 @@ class SetupViewModel(
     fun cancel() {
         job?.cancel()
         provisioner.leaveHotspot()
-        _step.value = SetupStep.EnterLabel()
+        _step.value = label()
     }
 
     override fun onCleared() {

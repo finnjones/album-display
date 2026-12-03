@@ -354,6 +354,37 @@ class SetupViewModelTest {
         assertTrue("join:AlbumDisplay-4254:pw" in prov.calls)
     }
 
+    @Test fun name_field_stays_after_typed_name_join_refused() {
+        val prov = FakeProvisioner().apply { join = false }
+        val vm = vm(prov = prov)
+        vm.submitLabel("pw", "pop", "AlbumDisplay-4245")
+        val s = vm.await { it is SetupStep.EnterLabel && it.error != null } as SetupStep.EnterLabel
+        assertEquals(SetupMessages.JOIN_REFUSED, s.error)
+        assertTrue(s.showNameField)
+    }
+
+    @Test fun name_field_stays_for_location_off_after_no_hotspot() {
+        val prov = FakeProvisioner().apply { hotspots = emptyList() }
+        val vm = vm(prov = prov)
+        vm.submitLabel("pw", "pop")
+        vm.await { it is SetupStep.EnterLabel && it.error == SetupMessages.NO_HOTSPOT }
+        prov.locationOn = false
+        vm.submitLabel("pw", "pop")
+        val s = vm.await { it is SetupStep.EnterLabel && it.error == SetupMessages.LOCATION_OFF } as SetupStep.EnterLabel
+        assertTrue(s.showNameField)
+        vm.onPermissionDenied()
+        assertTrue((vm.step.value as SetupStep.EnterLabel).showNameField)
+    }
+
+    @Test fun prefix_only_name_is_rejected() {
+        val prov = FakeProvisioner()
+        val vm = vm(prov = prov)
+        vm.submitLabel("pw", "pop", "AlbumDisplay-")
+        val s = vm.await { it is SetupStep.EnterLabel && it.error != null } as SetupStep.EnterLabel
+        assertEquals(SetupMessages.PREFIX_REQUIRED, s.error)
+        assertTrue(prov.calls.none { it.startsWith("join") || it == "scanHotspots" })
+    }
+
     @Test fun typed_name_with_wrong_prefix_does_not_join() {
         val prov = FakeProvisioner()
         val vm = vm(prov = prov)
