@@ -43,6 +43,7 @@ std::atomic<bool> evPending{false};  // credentials received, result not known y
 std::atomic<bool> evOk{false};       // credentials from the app connected
 std::atomic<uint32_t> evOkMs{0};
 std::atomic<uint32_t> keyReadMs{0};
+std::atomic<bool> evRestore{false};  // a failed attempt left bad credentials: restore the old network
 
 // loop()-task state.
 bool gBegun = false;
@@ -52,6 +53,8 @@ bool gOnline = false;
 bool gStopRequested = false;
 uint32_t gOfflineSince = 0;
 uint32_t gLastRetry = 0;
+wifi_config_t gOldCfg = {};  // saved STA config taken when the hotspot starts
+bool gHaveOldCfg = false;
 
 std::string toHex(const uint8_t* b, size_t n) {
   static const char* d = "0123456789abcdef";
@@ -101,6 +104,7 @@ void onProvEvent(void*, network_prov_cb_event_t event, void*) {
     case NETWORK_PROV_WIFI_CRED_FAIL:
       evPending = false;
       network_prov_mgr_reset_wifi_sm_state_on_failure();  // let the app resend; hotspot stays up
+      evRestore = true;  // loop() puts the old saved network back (the reset clears credentials)
       break;
     case NETWORK_PROV_WIFI_CRED_SUCCESS:
       evPending = false;
@@ -129,6 +133,7 @@ esp_err_t keyHandler(uint32_t, const uint8_t*, ssize_t, uint8_t** outbuf, ssize_
 
 void startHotspot(uint32_t now) {
   if (gHotspot) return;
+  gHaveOldCfg = hasSavedCredentials() && esp_wifi_get_config(WIFI_IF_STA, &gOldCfg) == ESP_OK;
   network_prov_mgr_config_t cfg = {};
   cfg.scheme = network_prov_scheme_softap;
   network_prov_event_handler_t none = NETWORK_PROV_EVENT_HANDLER_NONE;
@@ -141,6 +146,7 @@ void startHotspot(uint32_t now) {
     return;
   }
   evEnd = false;
+  evRestore = false;
   evPending = false;
   evOk = false;
   keyReadMs = 0;
@@ -219,6 +225,14 @@ void loop(uint32_t now) {
     if (!gOnline) gOfflineSince = now;
     Serial.println("prov: hotspot closed");
     return;
+  }
+
+  if (gHotspot && evRestore.exchange(false)) {
+    if (gHaveOldCfg && !evPending && !evOk) {
+      esp_wifi_set_config(WIFI_IF_STA, &gOldCfg);
+      gLastRetry = now;  // next retry of the old network in 60 s
+      Serial.println("prov: setup failed, old network restored");
+    }
   }
 
   if (gHotspot) {
