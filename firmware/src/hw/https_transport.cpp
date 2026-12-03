@@ -2,101 +2,169 @@
 
 #include <Arduino.h>
 #include <HTTPClient.h>
-#include <WiFi.h>
 #include <NetworkClientSecure.h>
+#include <esp_heap_caps.h>
+
+#include <utility>
+
+#include "core/http_body.h"
+
+// Memory rules (no PSRAM; the TLS session alone takes ~45 KB of 8-bit heap while open):
+// - no large allocation while TLS is open: the body is read in BODY_CHUNK_BYTES pieces from a
+//   stack buffer into one buffer reserved once to Content-Length (never HTTPClient::getString);
+// - the TLS session is closed before the body is returned (so before it is parsed or copied),
+//   and the body is moved, not copied, into the result;
+// - any failure to get the whole body is a transport failure (status 0 / false), never "".
+// One summary line per request logs 8-bit heap before, while open and after close. It never
+// logs the URL query, headers (Authorization) or any body.
 
 namespace {
 
 constexpr uint32_t kTimeoutMs = 10000;
+constexpr size_t kMaxBodyBytes = 16384;  // API replies are ~2.6 KB; refuse anything absurd
 
-// Opens the request on `http` over `tls`. The bundle check is what makes the connection
-// verified: useBuiltinCACertBundle() attaches esp_crt_bundle_attach, so mbedTLS validates the
-// server chain against the ESP-IDF root store (and the hostname). No setInsecure anywhere.
-bool openRequest(HTTPClient& http, NetworkClientSecure& tls, const std::string& url) {
-  tls.useBuiltinCACertBundle();
-  tls.setTimeout(kTimeoutMs / 1000);  // seconds
-  http.setTimeout(kTimeoutMs);
-  http.setConnectTimeout(kTimeoutMs);
-  http.useHTTP10(true);  // no chunked encoding: body is plain bytes until close
-  http.setReuse(false);
-  const char* headers[] = {"Retry-After"};
-  http.collectHeaders(headers, 1);
-  return http.begin(tls, url.c_str());
+struct Heap8 {
+  uint32_t free, largest;
+};
+
+Heap8 heap8() {
+  return {(uint32_t)heap_caps_get_free_size(MALLOC_CAP_8BIT),
+          (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)};
 }
 
-HttpResponse finish(HTTPClient& http, int code) {
-  HttpResponse r{0, "", 0};
-  if (code <= 0) return r;  // negative HTTPClient codes are transport errors
-  r.status = code;
-  if (http.hasHeader("Retry-After")) r.retryAfterS = (uint32_t)http.header("Retry-After").toInt();
-  r.body = http.getString().c_str();
-  return r;
+// The URL path without scheme, host or query: enough to tell requests apart in the log.
+String logPath(const std::string& url) {
+  size_t start = url.find("://");
+  start = url.find('/', start == std::string::npos ? 0 : start + 3);
+  if (start == std::string::npos) return "/";
+  size_t end = url.find('?', start);
+  std::string p = url.substr(start, (end == std::string::npos ? url.size() : end) - start);
+  if (p.size() > 48) p = p.substr(0, 45) + "...";
+  return p.c_str();
+}
+
+class TlsBodySource : public BodySource {
+ public:
+  explicit TlsBodySource(NetworkClientSecure& c) : c_(c) {}
+  int read(uint8_t* buf, size_t n) override {
+    int avail = c_.available();
+    if (avail > 0) {
+      int got = c_.read(buf, n < (size_t)avail ? n : (size_t)avail);
+      return got > 0 ? got : 0;  // a failed read closes the client; the next call reports -1
+    }
+    return c_.connected() ? 0 : -1;
+  }
+  uint32_t nowMs() override { return millis(); }
+  void idle() override { delay(1); }
+
+ private:
+  NetworkClientSecure& c_;
+};
+
+enum class Method { Get, PostForm };
+
+struct Exchange {
+  int status = 0;          // HTTP status, or 0 for any transport failure
+  uint32_t retryAfterS = 0;
+};
+
+// One HTTPS request on its own TLS client. The bundle check is what makes the connection
+// verified: useBuiltinCACertBundle() attaches esp_crt_bundle_attach, so mbedTLS validates the
+// server chain against the ESP-IDF root store (and the hostname). No setInsecure anywhere.
+//
+// requireOk: only a 200 body is read (download); other statuses fail without reading.
+template <class Out>
+Exchange exchange(Method method, const std::string& url, const std::string& extra, size_t cap, bool requireOk,
+                  Out& body) {
+  Exchange ex;
+  const uint32_t t0 = millis();
+  const Heap8 pre = heap8();
+  // Low-water mark of 8-bit free heap over this request, handshake included (the handshake peak
+  // is not visible in the point samples below). Sum of per-region minimums, so approximate.
+  const bool watching = heap_caps_monitor_local_minimum_free_size_start() == ESP_OK;
+  Heap8 open = {0, 0}, full = {0, 0};
+  int code = 0;
+  int32_t clen = -1;
+  const char* failure = nullptr;
+  String errText;
+
+  {
+    NetworkClientSecure tls;
+    HTTPClient http;
+    tls.useBuiltinCACertBundle();
+    tls.setTimeout(kTimeoutMs);                    // milliseconds (Stream::setTimeout)
+    tls.setHandshakeTimeout(kTimeoutMs / 1000);    // seconds; framework default is 120 s
+    http.setTimeout(kTimeoutMs);
+    http.setConnectTimeout(kTimeoutMs);
+    http.useHTTP10(true);  // no chunked encoding: the body is plain bytes
+    http.setReuse(false);
+    const char* headers[] = {"Retry-After"};
+    http.collectHeaders(headers, 1);
+
+    if (!http.begin(tls, url.c_str())) {
+      failure = "bad url";
+    } else {
+      if (method == Method::Get) {
+        if (!extra.empty()) http.addHeader("Authorization", String("Bearer ") + extra.c_str());
+        code = http.GET();
+      } else {
+        http.addHeader("Content-Type", "application/x-www-form-urlencoded");
+        code = http.POST((uint8_t*)extra.data(), extra.size());
+      }
+      open = heap8();  // response headers parsed, TLS session open
+
+      if (code <= 0) {  // negative HTTPClient codes are transport errors
+        errText = HTTPClient::errorToString(code);
+        failure = errText.c_str();
+      } else if (requireOk && code != 200) {
+        failure = "not 200";
+      } else {
+        clen = expectedBodyLength(code, http.getSize());  // -1: no Content-Length, read to close
+        if (http.hasHeader("Retry-After")) ex.retryAfterS = (uint32_t)http.header("Retry-After").toInt();
+        TlsBodySource src(tls);
+        BodyStatus bs = readBody(src, clen, cap, kTimeoutMs, body);
+        full = heap8();  // body held, TLS still open: the low point of the request
+        if (bs != BodyStatus::Ok) failure = bodyStatusName(bs);
+      }
+    }
+    http.end();
+    tls.stop();  // frees the mbedTLS session even if the peer already closed
+  }
+
+  const Heap8 closed = heap8();
+  long minFree = -1;
+  if (watching) {
+    minFree = (long)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT);
+    heap_caps_monitor_local_minimum_free_size_stop();
+  }
+  if (!failure) ex.status = code;
+  // stack = this task's lowest free stack so far, in bytes (sizing aid for a separate Spotify task).
+  Serial.printf("https: %s %s -> %d%s%s, %d B, %u ms | heap8 free/largest pre %u/%u open %u/%u body %u/%u "
+                "closed %u/%u min %ld | stack %u\n",
+                method == Method::Get ? "GET" : "POST", logPath(url).c_str(), code, failure ? " FAIL " : "",
+                failure ? failure : "", (int)body.size(), (unsigned)(millis() - t0), (unsigned)pre.free,
+                (unsigned)pre.largest, (unsigned)open.free, (unsigned)open.largest, (unsigned)full.free,
+                (unsigned)full.largest, (unsigned)closed.free, (unsigned)closed.largest, minFree,
+                (unsigned)uxTaskGetStackHighWaterMark(nullptr));
+  if (failure) Out().swap(body);
+  return ex;
 }
 
 }  // namespace
 
 HttpResponse HttpsTransport::get(const std::string& url, const std::string& bearer) {
-  NetworkClientSecure tls;
-  HTTPClient http;
-  if (!openRequest(http, tls, url)) return {0, "", 0};
-  if (!bearer.empty()) http.addHeader("Authorization", (String("Bearer ") + bearer.c_str()));
-  HttpResponse r = finish(http, http.GET());
-  http.end();
-  return r;
+  std::string body;
+  Exchange ex = exchange(Method::Get, url, bearer, kMaxBodyBytes, false, body);
+  return HttpResponse{ex.status, std::move(body), ex.status ? ex.retryAfterS : 0};
 }
 
 HttpResponse HttpsTransport::postForm(const std::string& url, const std::string& form) {
-  NetworkClientSecure tls;
-  HTTPClient http;
-  if (!openRequest(http, tls, url)) return {0, "", 0};
-  http.addHeader("Content-Type", "application/x-www-form-urlencoded");
-  HttpResponse r = finish(http, http.POST((uint8_t*)form.data(), form.size()));
-  http.end();
-  return r;
+  std::string body;
+  Exchange ex = exchange(Method::PostForm, url, form, kMaxBodyBytes, false, body);
+  return HttpResponse{ex.status, std::move(body), ex.status ? ex.retryAfterS : 0};
 }
 
 bool HttpsTransport::download(const std::string& url, std::vector<uint8_t>& out, size_t maxBytes) {
-  out.clear();
-  NetworkClientSecure tls;
-  HTTPClient http;
-  if (!openRequest(http, tls, url)) return false;
-  int code = http.GET();
-  if (code != 200) {
-    http.end();
-    return false;
-  }
-  int len = http.getSize();  // -1 when unknown
-  if (len > 0 && (size_t)len > maxBytes) {
-    http.end();
-    return false;
-  }
-  if (len > 0) out.reserve((size_t)len);
-
-  WiFiClient* stream = http.getStreamPtr();
-  uint8_t buf[1024];
-  uint32_t lastData = millis();
-  bool ok = true;
-  while (http.connected() || stream->available()) {
-    int avail = stream->available();
-    if (avail > 0) {
-      int n = stream->readBytes(buf, avail < (int)sizeof(buf) ? avail : (int)sizeof(buf));
-      if (n <= 0) continue;
-      if (out.size() + (size_t)n > maxBytes) {
-        ok = false;
-        break;
-      }
-      out.insert(out.end(), buf, buf + n);
-      lastData = millis();
-    } else {
-      if (millis() - lastData > kTimeoutMs) {
-        ok = false;
-        break;
-      }
-      delay(1);
-    }
-  }
-  http.end();
-  if (ok && len > 0 && out.size() != (size_t)len) ok = false;  // truncated
-  if (!ok) out.clear();
-  return ok;
+  Exchange ex = exchange(Method::Get, url, std::string(), maxBytes, true, out);
+  return ex.status == 200;
 }
