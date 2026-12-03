@@ -187,6 +187,11 @@ bool online() { return gOnline; }
 bool hotspotUp() { return gHotspot; }
 bool hasSavedWifi() { return hasSavedCredentials(); }
 
+// Modem sleep (the default) made pings and OTA uploads time out; the device is mains-powered.
+// Re-applied after every WiFi.mode() change and when the station gets an IP, since the
+// provisioning manager and mode switches can reset the power-save mode.
+void noModemSleep() { WiFi.setSleep(false); }
+
 void begin() {
   if (gBegun) return;
   gBegun = true;
@@ -196,6 +201,8 @@ void begin() {
   Serial.printf("prov: device key %s\n", gKey.c_str());
 #endif
   WiFi.mode(WIFI_STA);
+  noModemSleep();
+  Serial.println("prov: Wi-Fi modem sleep off");
   gOfflineSince = millis();
   if (hasSavedCredentials()) {
     Serial.println("prov: saved credentials, connecting");
@@ -213,6 +220,7 @@ void loop(uint32_t now) {
   if (nowOnline && !gOnline) {
     Serial.printf("prov: online, ip %s\n", WiFi.localIP().toString().c_str());
     startMdns();
+    noModemSleep();
   }
   if (!nowOnline && gOnline) gOfflineSince = now;
   gOnline = nowOnline;
@@ -221,6 +229,7 @@ void loop(uint32_t now) {
   if (gHotspot && evEnd) {
     network_prov_mgr_deinit();
     if (WiFi.getMode() != WIFI_STA) WiFi.mode(WIFI_STA);
+    noModemSleep();
     gHotspot = false;
     gStopRequested = false;
     if (!gOnline) gOfflineSince = now;
