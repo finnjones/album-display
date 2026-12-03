@@ -47,10 +47,10 @@ class NsdDisplayFinder(context: Context) : DisplayFinder {
             override fun onServiceFound(s: NsdServiceInfo) {
                 launch {
                     val r = resolveLock.withLock { resolve(s) } ?: return@launch
-                    val ip = r.host?.hostAddress ?: return@launch
                     val txtName = r.attributes?.get("name")?.toString(Charsets.UTF_8)
                     val name = txtName?.takeIf { it.isNotEmpty() } ?: r.serviceName
-                    val host = if (r.port == 80 || r.port <= 0) ip else "$ip:${r.port}"
+                    val addrs = if (android.os.Build.VERSION.SDK_INT >= 34) r.hostAddresses else listOfNotNull(r.host)
+                    val host = formatHost(addrs, r.port) ?: return@launch
                     trySend(FoundDisplay(name, host))
                 }
             }
@@ -59,4 +59,12 @@ class NsdDisplayFinder(context: Context) : DisplayFinder {
         launch { delay(timeoutMs); close() }
         awaitClose { runCatching { nsd.stopServiceDiscovery(listener) } }
     }
+}
+
+/** "ip" or "ip:port" (port omitted when 80), preferring IPv4; IPv6 is bracketed and its zone id dropped. */
+fun formatHost(addrs: List<java.net.InetAddress>, port: Int): String? {
+    val a = addrs.firstOrNull { it is java.net.Inet4Address } ?: addrs.firstOrNull() ?: return null
+    val ip = (a.hostAddress ?: return null).substringBefore('%')
+    val h = if (ip.contains(':')) "[$ip]" else ip
+    return if (port == 80 || port <= 0) h else "$h:$port"
 }

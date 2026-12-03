@@ -53,18 +53,29 @@ enum class LinkOutcome { Linked, SaveFailed, NeedsRelink, Unauthorized, Timeout 
 suspend fun awaitLinked(api: DisplayApi, timeoutMs: Long = 15000): LinkOutcome =
     awaitLinked({ api.state() }, timeoutMs)
 
+/**
+ * `linked` succeeds at once. `needs_relink` and `spotify_link_save_failed` may be stale from before this
+ * link request, so they only count after [graceMs], or sooner if the state differs from the first poll.
+ */
 suspend fun awaitLinked(
     poll: suspend () -> ApiResult<DisplayState>,
     timeoutMs: Long = 15000,
     intervalMs: Long = 1000,
+    graceMs: Long = 5000,
 ): LinkOutcome {
     val polls = (timeoutMs / intervalMs).toInt() + 1
+    var first: Pair<String, String>? = null
     repeat(polls) { i ->
         when (val r = poll()) {
-            is ApiResult.Ok -> when {
-                r.value.lastError == "spotify_link_save_failed" -> return LinkOutcome.SaveFailed
-                r.value.spotify == "linked" -> return LinkOutcome.Linked
-                r.value.spotify == "needs_relink" -> return LinkOutcome.NeedsRelink
+            is ApiResult.Ok -> {
+                val st = r.value.spotify to r.value.lastError
+                if (first == null) first = st
+                if (r.value.spotify == "linked") return LinkOutcome.Linked
+                val trusted = i * intervalMs >= graceMs || st != first
+                if (trusted) when {
+                    r.value.lastError == "spotify_link_save_failed" -> return LinkOutcome.SaveFailed
+                    r.value.spotify == "needs_relink" -> return LinkOutcome.NeedsRelink
+                }
             }
             is ApiResult.Unauthorized -> return LinkOutcome.Unauthorized
             else -> {} // transient: keep polling

@@ -85,4 +85,23 @@ class LinkDisplayTest {
         server.enqueue(MockResponse().setBody("""{"power":{"on":true,"reason":"schedule","manualOnRemainingS":0,"nextChange":null},"brightness":60,"cover":null,"spotify":"linked","clockSynced":true,"lastError":""}"""))
         assertEquals(LinkOutcome.Linked, awaitLinked(api(), 15000))
     }
+
+    @Test fun awaitLinked_staleNeedsRelinkThenLinked() = runTest {
+        val seq = listOf(st("needs_relink"), st("needs_relink"), st("linked")).iterator()
+        assertEquals(LinkOutcome.Linked, awaitLinked({ seq.next() }, 15000))
+    }
+
+    @Test fun awaitLinked_stateChangeToSaveFailedCountsImmediately() = runTest {
+        val seq = listOf(st("not_linked"), st("not_linked", "spotify_link_save_failed")).iterator()
+        var polls = 0
+        assertEquals(LinkOutcome.SaveFailed, awaitLinked({ polls++; seq.next() }, 15000))
+        assertEquals(2, polls)
+    }
+
+    @Test fun awaitLinked_saveFailedAfterGraceCounts() = runTest {
+        var polls = 0
+        val r = awaitLinked({ polls++; st("not_linked", "spotify_link_save_failed") }, 15000)
+        assertEquals(LinkOutcome.SaveFailed, r)
+        assertEquals(6, polls)
+    }
 }
