@@ -36,7 +36,13 @@ enum class SetupMode { Full, WifiOnly }
 
 sealed interface SetupStep {
     /** Hotspot password and setup (proof-of-possession) code from the label. */
-    data class EnterLabel(val error: String? = null) : SetupStep
+    data class EnterLabel(
+        val error: String? = null,
+        /** Show the optional "Display network name" field (after a failed scan or a bad typed name). */
+        val showNameField: Boolean = false,
+        /** Location toggle is off: offer a button that opens the location settings. */
+        val locationOff: Boolean = false,
+    ) : SetupStep
     data object JoiningHotspot : SetupStep
     data class PickWifi(val networks: List<String>, val error: String? = null) : SetupStep
     data object SendingWifi : SetupStep
@@ -51,7 +57,9 @@ sealed interface SetupStep {
 object SetupMessages {
     const val JOIN_REFUSED = "Couldn't join the display's network. Check the password on the label."
     const val NO_HOTSPOT = "Couldn't find the display's network. Is the display in setup mode and close to the phone?"
-    const val PERMISSION = "Allow nearby Wi-Fi access so the app can find and join the display's network."
+    const val PERMISSION = "Allow location and nearby Wi-Fi access so the app can find the display's network."
+    const val LOCATION_OFF = "Turn on Location in your phone's settings so the app can find the display's network."
+    const val PREFIX_REQUIRED = "The display's network name starts with AlbumDisplay-."
     const val WRONG_POP = "That setup code didn't work."
     const val WRONG_WIFI_PASSWORD = "That Wi-Fi password didn't work. Try again."
     const val NETWORK_NOT_FOUND = "The display can't see that Wi-Fi network. Check the name and try again."
@@ -124,12 +132,28 @@ class SetupViewModel(
     /** The Spotify browser intent for the SignIn step. */
     fun signInIntent(): Intent = signIn.intent()
 
-    fun submitLabel(hotspotPassword: String, pop: String) {
+    /** [typedName] is the optional manually typed hotspot name; when given, the scan is skipped. */
+    fun submitLabel(hotspotPassword: String, pop: String, typedName: String = "") {
         if (_step.value !is SetupStep.EnterLabel) return
+        val typed = typedName.trim()
+        if (typed.isNotEmpty() && !typed.startsWith(HOTSPOT_PREFIX)) {
+            _step.value = SetupStep.EnterLabel(SetupMessages.PREFIX_REQUIRED, showNameField = true)
+            return
+        }
+        if (typed.isEmpty() && !provisioner.locationEnabled()) {
+            _step.value = SetupStep.EnterLabel(SetupMessages.LOCATION_OFF, locationOff = true)
+            return
+        }
         _step.value = SetupStep.JoiningHotspot
         run {
-            val ssid = (withTimeoutOrNull(scanTimeoutMs) { provisioner.scanHotspots() } ?: emptyList()).firstOrNull { it.startsWith(HOTSPOT_PREFIX) }
-            if (ssid == null) return@run backToLabel(SetupMessages.NO_HOTSPOT)
+            val ssid = typed.ifEmpty {
+                (withTimeoutOrNull(scanTimeoutMs) { provisioner.scanHotspots() } ?: emptyList()).firstOrNull { it.startsWith(HOTSPOT_PREFIX) }
+            }
+            if (ssid == null) {
+                provisioner.leaveHotspot()
+                _step.value = SetupStep.EnterLabel(SetupMessages.NO_HOTSPOT, showNameField = true)
+                return@run
+            }
             displayName = ssid
             if (!provisioner.joinHotspot(ssid, hotspotPassword)) return@run backToLabel(SetupMessages.JOIN_REFUSED)
             if (!provisioner.startSession(pop.trim())) return@run backToLabel(SetupMessages.WRONG_POP)

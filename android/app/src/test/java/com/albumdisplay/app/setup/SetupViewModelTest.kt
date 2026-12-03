@@ -53,6 +53,8 @@ private class FakeProvisioner : Provisioner {
     var key: String? = KEY
     var hangScan = false
     var throwOnJoin = false
+    var locationOn = true
+    override fun locationEnabled(): Boolean = locationOn
     override suspend fun scanHotspots(): List<String> { calls += "scanHotspots"; if (hangScan) awaitCancellation(); return hotspots }
     override suspend fun joinHotspot(ssid: String, password: String): Boolean { calls += "join:$ssid:$password"; if (throwOnJoin) throw SecurityException("no permission"); return join }
     override suspend fun startSession(pop: String): Boolean { calls += "session:$pop"; return session }
@@ -314,8 +316,52 @@ class SetupViewModelTest {
     }
 
     @Test fun permissions_by_sdk() {
-        assertEquals(listOf("android.permission.NEARBY_WIFI_DEVICES"), requiredSetupPermissions(34))
-        assertEquals(listOf("android.permission.ACCESS_FINE_LOCATION"), requiredSetupPermissions(30))
+        val loc = listOf("android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION")
+        assertEquals(loc + "android.permission.NEARBY_WIFI_DEVICES", requiredSetupPermissions(34))
+        assertEquals(loc + "android.permission.NEARBY_WIFI_DEVICES", requiredSetupPermissions(33))
+        assertEquals(loc, requiredSetupPermissions(32))
+        assertEquals(loc, requiredSetupPermissions(29))
+    }
+
+    @Test fun permission_text_mentions_location() {
+        assertEquals("Allow location and nearby Wi-Fi access so the app can find the display's network.", SetupMessages.PERMISSION)
+    }
+
+    @Test fun location_off_shows_message_and_does_not_scan() {
+        val prov = FakeProvisioner().apply { locationOn = false }
+        val vm = vm(prov = prov)
+        vm.submitLabel("pw", "pop")
+        val s = vm.await { it is SetupStep.EnterLabel && it.error != null } as SetupStep.EnterLabel
+        assertEquals("Turn on Location in your phone's settings so the app can find the display's network.", s.error)
+        assertTrue(s.locationOff)
+        assertTrue("scanHotspots" !in prov.calls)
+    }
+
+    @Test fun empty_scan_shows_no_hotspot_and_name_field() {
+        val vm = vm(prov = FakeProvisioner().apply { hotspots = emptyList() })
+        vm.submitLabel("pw", "pop")
+        val s = vm.await { it is SetupStep.EnterLabel && it.error != null } as SetupStep.EnterLabel
+        assertEquals(SetupMessages.NO_HOTSPOT, s.error)
+        assertTrue(s.showNameField)
+    }
+
+    @Test fun typed_name_joins_without_scanning() {
+        val prov = FakeProvisioner().apply { hotspots = emptyList(); locationOn = false }
+        val vm = vm(prov = prov)
+        vm.submitLabel("pw", "pop", "  AlbumDisplay-4254 ")
+        vm.await { it is SetupStep.PickWifi }
+        assertTrue("scanHotspots" !in prov.calls)
+        assertTrue("join:AlbumDisplay-4254:pw" in prov.calls)
+    }
+
+    @Test fun typed_name_with_wrong_prefix_does_not_join() {
+        val prov = FakeProvisioner()
+        val vm = vm(prov = prov)
+        vm.submitLabel("pw", "pop", "MyWifi")
+        val s = vm.await { it is SetupStep.EnterLabel && it.error != null } as SetupStep.EnterLabel
+        assertEquals("The display's network name starts with AlbumDisplay-.", s.error)
+        assertTrue(s.showNameField)
+        assertTrue(prov.calls.none { it.startsWith("join") || it == "scanHotspots" })
     }
 
     @Test fun provisioner_exception_ends_in_message_and_hotspot_left() {
@@ -339,7 +385,7 @@ class SetupViewModelTest {
         testScheduler.advanceTimeBy(14_000); testScheduler.runCurrent()
         assertEquals(SetupStep.JoiningHotspot, vm.step.value)
         testScheduler.advanceTimeBy(2_000); testScheduler.runCurrent()
-        assertEquals(SetupStep.EnterLabel(SetupMessages.NO_HOTSPOT), vm.step.value)
+        assertEquals(SetupStep.EnterLabel(SetupMessages.NO_HOTSPOT, showNameField = true), vm.step.value)
         assertTrue("leave" in prov.calls)
     }
 

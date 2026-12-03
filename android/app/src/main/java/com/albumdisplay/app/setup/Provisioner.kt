@@ -23,6 +23,8 @@ enum class ProvResult { Ok, WrongPassword, NetworkNotFound, Failed }
 
 /** Everything the setup flow needs from the display's SoftAP provisioning channel. Android specifics live behind this. */
 interface Provisioner {
+    /** True when the system Location toggle is on (Android returns no Wi-Fi scan results when it is off). */
+    fun locationEnabled(): Boolean
     /** SSIDs of nearby networks that start with the display's hotspot prefix, strongest first. */
     suspend fun scanHotspots(): List<String>
     /** Joins the display's WPA2 hotspot and binds this process to it. False if refused or the password is wrong. */
@@ -42,9 +44,10 @@ const val HOTSPOT_PREFIX = "AlbumDisplay-"
 const val DEVICE_KEY_ENDPOINT = "device-key"
 
 /** Runtime permissions needed before scanning for and joining the hotspot (C11). */
-fun requiredSetupPermissions(sdk: Int): List<String> = when {
-    sdk >= 33 -> listOf(Manifest.permission.NEARBY_WIFI_DEVICES)
-    else -> listOf(Manifest.permission.ACCESS_FINE_LOCATION) // minSdk 29
+fun requiredSetupPermissions(sdk: Int): List<String> {
+    // Wi-Fi scan results need fine location on every version (coarse is required alongside it on 12+).
+    val location = listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+    return if (sdk >= 33) location + Manifest.permission.NEARBY_WIFI_DEVICES else location // minSdk 29
 }
 
 private val KEY_RE = Regex("[0-9a-f]{64}")
@@ -66,6 +69,9 @@ class EspProvisioner(context: Context) : Provisioner {
     private val ctx = context.applicationContext
     private val manager = ESPProvisionManager.getInstance(ctx)
     private var device: ESPDevice? = null
+
+    override fun locationEnabled(): Boolean =
+        (ctx.getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager).isLocationEnabled
 
     override suspend fun scanHotspots(): List<String> = withTimeoutOrNull(SCAN_TIMEOUT_MS) { suspendCancellableCoroutine<List<String>> { c ->
         manager.searchWiFiEspDevices(HOTSPOT_PREFIX, object : WiFiScanListener {

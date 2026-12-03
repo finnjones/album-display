@@ -1,6 +1,8 @@
 package com.albumdisplay.app.setup
 
+import android.content.Intent
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +30,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.TextStyle
@@ -82,9 +85,11 @@ private fun Busy(text: String, onCancel: (() -> Unit)? = null) {
 private fun EnterLabelStep(s: SetupStep.EnterLabel, vm: SetupViewModel, onCancel: () -> Unit) {
     var hotspotPw by rememberSaveable { mutableStateOf("") }
     var pop by rememberSaveable { mutableStateOf("") }
+    var netName by rememberSaveable { mutableStateOf("") }
+    val context = LocalContext.current
     val permissions = { requiredSetupPermissions(Build.VERSION.SDK_INT).toTypedArray() }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
-        if (granted.values.all { it }) vm.submitLabel(hotspotPw, pop) else vm.onPermissionDenied()
+        if (granted.values.all { it }) vm.submitLabel(hotspotPw, pop, netName) else vm.onPermissionDenied()
     }
     Heading("Set up your display")
     Para("Plug in the display. Then type the two codes printed on its label.")
@@ -98,7 +103,20 @@ private fun EnterLabelStep(s: SetupStep.EnterLabel, vm: SetupViewModel, onCancel
         label = { Text("Setup code") }, textStyle = Body,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
     )
+    if (s.showNameField) {
+        OutlinedTextField(
+            netName, { netName = it }, Modifier.fillMaxWidth(), singleLine = true,
+            label = { Text("Display network name") }, textStyle = Body,
+            supportingText = { Text("Optional. Looks like AlbumDisplay-1234.") },
+        )
+    }
     Err(s.error)
+    if (s.locationOff) {
+        OutlinedButton(
+            { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
+            Modifier.fillMaxWidth(),
+        ) { Text("Open location settings", style = Body) }
+    }
     Button({ ask.launch(permissions()) }, Modifier.fillMaxWidth(), enabled = hotspotPw.isNotBlank() && pop.isNotBlank()) {
         Text("Connect to display", style = Body)
     }
