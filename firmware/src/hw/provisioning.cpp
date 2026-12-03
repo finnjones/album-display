@@ -198,7 +198,7 @@ void begin() {
   loadOrCreateKey();
   makeName();
 #ifdef DEV_LOG_KEY
-  Serial.printf("prov: device key %s\n", gKey.c_str());
+  devLogHw().printf("prov: device key %s\n", gKey.c_str());  // hardware UART only, never the Wi-Fi log
 #endif
   WiFi.mode(WIFI_STA);
   noModemSleep();

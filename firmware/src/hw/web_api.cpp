@@ -10,6 +10,7 @@
 #include "core/image.h"
 #include "core/schedule.h"
 #include "hw/cover_store.h"
+#include "hw/dev_log.h"
 #include "hw/nvs_store.h"
 #include "hw/provisioning.h"
 #include "hw/wallclock.h"
@@ -203,6 +204,26 @@ void handleReset() {
   gResetAtMs = millis() + RESET_DELAY_MS;
 }
 
+#ifdef DEV_LOG_KEY
+// Dev builds only. Streams the log ring in 512-byte chunks (chunked encoding, no heap copy);
+// ?clear=1 empties the ring afterwards.
+void handleLog() {
+  if (!authorized()) return;
+  const bool clearAfter = gServer.arg("clear") == "1";
+  char chunk[512];
+  uint32_t pos = devlog::oldestPos();
+  gServer.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  gServer.send(200, "text/plain", "");
+  for (int i = 0; i < 24; i++) {  // bounded: a chatty log cannot keep the loop here forever
+    size_t n = devlog::read(pos, chunk, sizeof chunk);
+    if (n == 0) break;
+    gServer.sendContent(chunk, n);
+  }
+  gServer.sendContent("");  // end of the chunked body
+  if (clearAfter) devlog::clear();
+}
+#endif
+
 void handleNotFound() { sendError(404, "not found"); }
 
 }  // namespace
@@ -222,6 +243,9 @@ void begin(SharedState& state) {
   gServer.on("/spotify", HTTP_POST, handleLinkSpotify);
   gServer.on("/spotify", HTTP_DELETE, handleUnlinkSpotify);
   gServer.on("/reset", HTTP_POST, handleReset);
+#ifdef DEV_LOG_KEY
+  gServer.on("/log", HTTP_GET, handleLog);
+#endif
   gServer.onNotFound(handleNotFound);
   gServer.begin();
 }

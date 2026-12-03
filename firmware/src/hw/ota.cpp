@@ -8,6 +8,7 @@
 
 #include "config.h"
 #include "core/ota_policy.h"
+#include "hw/dev_log.h"
 #include "hw/provisioning.h"
 #include "secrets.h"
 
@@ -54,8 +55,20 @@ void begin() {
     gUploading.store(true);
     Serial.println("ota: upload started, Spotify polling paused");
   });
-  ArduinoOTA.onError([](ota_error_t) {
+#ifdef DEV_LOG_KEY
+  ArduinoOTA.onProgress([](unsigned int done, unsigned int total) {
+    static unsigned int lastTenth = 0;
+    const unsigned int tenth = total ? (unsigned int)((uint64_t)done * 10 / total) : 0;
+    if (tenth < lastTenth) lastTenth = 0;  // a new upload
+    if (tenth > lastTenth) {
+      lastTenth = tenth;
+      DEV_LOGF("ota: progress %u%% (%u/%u B)\n", tenth * 10, done, total);
+    }
+  });
+#endif
+  ArduinoOTA.onError([](ota_error_t err) {
     gUploading.store(false);
+    DEV_LOGF("ota: error code %d\n", (int)err);
     Serial.println("ota: upload failed, Spotify polling resumes");
   });
 

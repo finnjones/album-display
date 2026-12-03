@@ -38,3 +38,17 @@ answers `401 {"error":"unauthorized"}`. Bad input gives `400 {"error":"<reason>"
 - `cover.title` is `""` for a cover restored from flash at boot until the first Spotify poll.
 - While the panel is off (schedule or manual), the display does not poll Spotify; it polls once
   as soon as it is on again.
+
+## Development builds only: `GET /log`
+
+> **Development builds only.** `/log` exists only in firmware built with `-DDEV_LOG_KEY` (the
+> current dev build in `platformio.ini`). Release builds do not have it and answer `404`. It is not
+> part of the app contract; the app must not use it.
+
+| Request | Response |
+|---|---|
+| `GET /log` | `200 text/plain`, the last 4 KB of the device's serial log, oldest first, each line prefixed `[millis] `. Needs `X-Device-Key` like every other route (`401` otherwise). Sent chunked. |
+| `GET /log?clear=1` | Same, then empties the log. |
+
+The key line printed at boot (`prov: device key ...`) is written to the hardware serial only and
+never appears in `/log`.

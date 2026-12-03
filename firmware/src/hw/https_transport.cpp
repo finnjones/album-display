@@ -6,6 +6,7 @@
 #include <esp_heap_caps.h>
 
 #include <utility>
+#include "hw/dev_log.h"
 #include "hw/ota.h"
 
 #include "core/http_body.h"
@@ -79,6 +80,10 @@ Exchange exchange(Method method, const std::string& url, const std::string& extr
                   Out& body) {
   Exchange ex;
   const uint32_t t0 = millis();
+#ifdef DEV_LOG_KEY
+  uint32_t tOpen = t0;
+#endif
+  DEV_LOGF("https: %s %s start\n", method == Method::Get ? "GET" : "POST", logPath(url).c_str());
   const Heap8 pre = heap8();
   // Low-water mark of 8-bit free heap over this request, handshake included (the handshake peak
   // is not visible in the point samples below). Sum of per-region minimums, so approximate.
@@ -113,6 +118,9 @@ Exchange exchange(Method method, const std::string& url, const std::string& extr
         code = http.POST((uint8_t*)extra.data(), extra.size());
       }
       open = heap8();  // response headers parsed, TLS session open
+#ifdef DEV_LOG_KEY
+      tOpen = millis();
+#endif
 
       if (code <= 0) {  // negative HTTPClient codes are transport errors
         errText = HTTPClient::errorToString(code);
@@ -139,6 +147,8 @@ Exchange exchange(Method method, const std::string& url, const std::string& extr
     heap_caps_monitor_local_minimum_free_size_stop();
   }
   if (!failure) ex.status = code;
+  DEV_LOGF("https: connect+TLS+headers %u ms, status %d, body %u ms\n", (unsigned)(tOpen - t0), code,
+           (unsigned)(millis() - tOpen));
   // stack = this task's lowest free stack so far, in bytes (sizing aid for a separate Spotify task).
   Serial.printf("https: %s %s -> %d%s%s, %d B, %u ms | heap8 free/largest pre %u/%u open %u/%u body %u/%u "
                 "closed %u/%u min %ld | stack %u\n",

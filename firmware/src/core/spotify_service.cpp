@@ -19,7 +19,7 @@ constexpr uint32_t MAX_LIFETIME_S = 86400;  // keeps the ms conversion from over
 
 // application/x-www-form-urlencoded value encoding.
 std::string formEncode(const std::string& s) {
-  static const char HEX[] = "0123456789ABCDEF";
+  static const char HEX_DIGITS[] = "0123456789ABCDEF";
   std::string out;
   for (unsigned char c : s) {
     const bool unreserved = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
@@ -31,8 +31,8 @@ std::string formEncode(const std::string& s) {
       out += '+';
     } else {
       out += '%';
-      out += HEX[c >> 4];
-      out += HEX[c & 0x0F];
+      out += HEX_DIGITS[c >> 4];
+      out += HEX_DIGITS[c & 0x0F];
     }
   }
   return out;

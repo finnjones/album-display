@@ -13,6 +13,7 @@
 #include "core/poll_policy.h"
 #include "core/spotify_service.h"
 #include "hw/cover_store.h"
+#include "hw/dev_log.h"
 #include "hw/https_transport.h"
 #include "hw/jpeg.h"
 #include "hw/nvs_store.h"
@@ -141,14 +142,20 @@ void fetchCover(const NowPlaying& np) {
   const uint8_t scale = jpegScaleFor(np.imageWidth);
   {
     std::vector<uint8_t> img;
-    if (!gTransport.download(np.imageUrl, img, MAX_JPEG_BYTES)) {  // TLS is closed on return
+    DEV_LOGF("cover: %s download start\n", np.coverId.c_str());
+    const bool downloaded = gTransport.download(np.imageUrl, img, MAX_JPEG_BYTES);
+    DEV_LOGF("cover: %s download %s, %u B, %u ms\n", np.coverId.c_str(), downloaded ? "done" : "FAILED", (unsigned)img.size(),
+             (unsigned)(millis() - t0));
+    if (!downloaded) {  // TLS is closed on return
       if (ota::uploading()) return;  // refused or cut short by an OTA upload: not a failure
       Serial.printf("cover: %s download failed; keeping the old cover\n", np.coverId.c_str());
       setError(ERR_DOWNLOAD);
       return;
     }
     std::vector<uint16_t> dec;
-    if (!jpeg::decode(img, scale, dec, w, h)) {
+    const bool decoded = jpeg::decode(img, scale, dec, w, h);
+    DEV_LOGF("cover: decode %s at %u ms\n", decoded ? "done" : "FAILED", (unsigned)(millis() - t0));
+    if (!decoded) {
       Serial.printf("cover: %s decode failed (%u B, scale %u; progressive?); keeping the old cover\n",
                     np.coverId.c_str(), (unsigned)img.size(), scale);
       gUndecodableId = np.coverId;
@@ -165,6 +172,7 @@ void fetchCover(const NowPlaying& np) {
   }
 
   showCover(px.data(), np.coverId, np.title);
+  DEV_LOGF("cover: draw done at %u ms\n", (unsigned)(millis() - t0));
   gShownId = np.coverId;
   gShownTitle = np.title;
   gUndecodableId.clear();
