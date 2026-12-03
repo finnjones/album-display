@@ -62,6 +62,27 @@ bool load(std::vector<uint8_t>& blob) {
   return true;
 }
 
+bool streamPixels(const std::function<void()>& onReady,
+                  const std::function<bool(const uint8_t*, size_t)>& onChunk) {
+  if (!mount()) return false;
+  File f = LittleFS.open(BIN_PATH, "r");
+  if (!f) return false;
+  if (f.size() != COVER_BLOB_BYTES || !f.seek(COVER_ID_BYTES)) {
+    f.close();
+    return false;
+  }
+  onReady();
+  uint8_t buf[1024];
+  size_t remaining = COVER_BLOB_BYTES - COVER_ID_BYTES;
+  while (remaining > 0) {
+    size_t n = f.read(buf, remaining < sizeof buf ? remaining : sizeof buf);
+    if (n == 0 || !onChunk(buf, n)) break;
+    remaining -= n;
+  }
+  f.close();
+  return true;
+}
+
 bool erase() {
   if (!mount()) return false;
   if (LittleFS.exists(BIN_PATH)) LittleFS.remove(BIN_PATH);
