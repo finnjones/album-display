@@ -1,0 +1,143 @@
+package com.albumdisplay.app.api
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+sealed interface ApiResult<out T> {
+    data class Ok<T>(val value: T) : ApiResult<T>
+    data object Unauthorized : ApiResult<Nothing>
+    data class BadRequest(val reason: String) : ApiResult<Nothing>
+    /** Any status the endpoint does not define (5xx, a wrong 2xx, stray 404). */
+    data class UnexpectedStatus(val code: Int) : ApiResult<Nothing>
+    /** Right status but the body did not parse or had the wrong size. */
+    data object Malformed : ApiResult<Nothing>
+    /** Network failure or timeout. */
+    data object Unreachable : ApiResult<Nothing>
+}
+
+@Serializable private data class PowerBody(val mode: String)
+@Serializable private data class SpotifyBody(val clientId: String, val refreshToken: String)
+@Serializable private data class ErrorBody(val error: String = "")
+
+class DisplayApi(
+    private val baseUrl: HttpUrl,
+    private val deviceKey: String?,
+    client: OkHttpClient,
+) {
+    private val http: OkHttpClient = client.newBuilder()
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .callTimeout(10, TimeUnit.SECONDS)
+        .build()
+
+    suspend fun info(): ApiResult<Info> = getJson("info", auth = false)
+    suspend fun state(): ApiResult<DisplayState> = getJson("state")
+    suspend fun getSettings(): ApiResult<Settings> = getJson("settings")
+
+    /** Ok(null) when the display has no cover (404). Otherwise 4096 ARGB pixels (64x64, row-major). */
+    suspend fun cover(): ApiResult<IntArray?> = call(build("cover.raw")) { r ->
+        when (r.code) {
+            200 -> {
+                val bytes = r.body?.bytes()
+                if (bytes == null || bytes.size != COVER_BYTES) ApiResult.Malformed
+                else ApiResult.Ok(rgb565LeToArgb(bytes))
+            }
+            404 -> ApiResult.Ok(null)
+            else -> null
+        }
+    }
+
+    suspend fun putSettings(s: Settings): ApiResult<Unit> =
+        send("PUT", "settings", ApiJson.encodeToString(s), 204)
+
+    /** mode: "on", "off" or "auto". */
+    suspend fun power(mode: String): ApiResult<Unit> =
+        send("POST", "power", ApiJson.encodeToString(PowerBody(mode)), 204)
+
+    /** The display applies the link after the 204; poll state() to see the result. The token is not retained. */
+    suspend fun linkSpotify(clientId: String, refreshToken: String): ApiResult<Unit> =
+        send("POST", "spotify", ApiJson.encodeToString(SpotifyBody(clientId, refreshToken)), 204)
+
+    suspend fun unlinkSpotify(): ApiResult<Unit> = send("DELETE", "spotify", null, 204)
+
+    suspend fun reset(): ApiResult<Unit> = send("POST", "reset", "", 202)
+
+    private fun build(path: String, auth: Boolean = true): Request.Builder {
+        val b = Request.Builder().url(baseUrl.newBuilder().addPathSegment(path).build())
+        if (auth && deviceKey != null) b.header("X-Device-Key", deviceKey)
+        return b
+    }
+
+    private fun json(body: String): RequestBody = body.toRequestBody(JSON)
+
+    private suspend inline fun <reified T> getJson(path: String, auth: Boolean = true): ApiResult<T> =
+        call(build(path, auth)) { r ->
+            if (r.code != 200) null
+            else try {
+                ApiResult.Ok(ApiJson.decodeFromString<T>(r.body?.string().orEmpty()))
+            } catch (e: Exception) {
+                ApiResult.Malformed
+            }
+        }
+
+    private suspend fun send(method: String, path: String, body: String?, okCode: Int): ApiResult<Unit> {
+        val b = build(path)
+        b.method(method, body?.let { json(it) })
+        return call(b) { r -> if (r.code == okCode) ApiResult.Ok(Unit) else null }
+    }
+
+    /** Runs the request off the main thread. [handle] returns null for "not my status"; common statuses are mapped here. */
+    private suspend fun <T> call(b: Request.Builder, handle: (Response) -> ApiResult<T>?): ApiResult<T> =
+        withContext(Dispatchers.IO) {
+            try {
+                http.newCall(b.build()).execute().use { r ->
+                    when {
+                        r.code == 401 -> ApiResult.Unauthorized
+                        r.code == 400 -> ApiResult.BadRequest(badReason(r))
+                        else -> handle(r) ?: ApiResult.UnexpectedStatus(r.code)
+                    }
+                }
+            } catch (e: IOException) {
+                ApiResult.Unreachable
+            } catch (e: Exception) {
+                ApiResult.Malformed
+            }
+        }
+
+    private fun badReason(r: Response): String = try {
+        ApiJson.decodeFromString<ErrorBody>(r.body?.string().orEmpty()).error
+    } catch (e: Exception) {
+        ""
+    }
+
+    companion object {
+        const val COVER_BYTES = 64 * 64 * 2
+        private val JSON = "application/json; charset=utf-8".toMediaType()
+
+        /** Accepts "host" (port 80) or "host:port". */
+        fun baseUrl(hostPort: String): HttpUrl = "http://$hostPort/".toHttpUrl()
+
+        fun rgb565LeToArgb(raw: ByteArray): IntArray = IntArray(raw.size / 2) { i ->
+            val v = (raw[2 * i].toInt() and 0xFF) or ((raw[2 * i + 1].toInt() and 0xFF) shl 8)
+            val r5 = (v shr 11) and 0x1F
+            val g6 = (v shr 5) and 0x3F
+            val b5 = v and 0x1F
+            val r = (r5 shl 3) or (r5 shr 2)
+            val g = (g6 shl 2) or (g6 shr 4)
+            val b = (b5 shl 3) or (b5 shr 2)
+            (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        }
+    }
+}
