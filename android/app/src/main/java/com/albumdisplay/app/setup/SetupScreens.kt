@@ -49,9 +49,9 @@ fun SetupScreen(vm: SetupViewModel, onFinished: () -> Unit, onCancel: () -> Unit
     ) {
         when (val s = step) {
             is SetupStep.EnterLabel -> EnterLabelStep(s, vm, onCancel)
-            SetupStep.JoiningHotspot -> Busy("Connecting to the display…")
+            SetupStep.JoiningHotspot -> Busy("Connecting to the display…", vm::cancel)
             is SetupStep.PickWifi -> PickWifiStep(s, vm)
-            SetupStep.SendingWifi -> Busy("Sending your Wi-Fi to the display…")
+            SetupStep.SendingWifi -> Busy("Sending your Wi-Fi to the display…", vm::cancel)
             is SetupStep.FindingDisplay -> FindingStep(s, vm)
             is SetupStep.SignIn -> SignInStep(s, vm)
             is SetupStep.ScheduleConfirm -> ScheduleStep(s, vm)
@@ -126,7 +126,7 @@ private fun PickWifiStep(s: SetupStep.PickWifi, vm: SetupViewModel) {
 @Composable
 private fun FindingStep(s: SetupStep.FindingDisplay, vm: SetupViewModel) {
     if (s.error == null) {
-        Busy("Looking for the display on your Wi-Fi…")
+        Busy("Looking for the display on your Wi-Fi…", vm::cancel)
     } else {
         Heading("Display not found")
         Err(s.error)
@@ -139,7 +139,7 @@ private fun SignInStep(s: SetupStep.SignIn, vm: SetupViewModel) {
     val launch = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { vm.onSignInResult(it.data) }
     Heading("Link Spotify")
     if (s.busy) {
-        Busy("Linking the display to Spotify…")
+        Busy("Linking the display to Spotify…", vm::cancel)
         return
     }
     Para("Sign in to Spotify so the display can show what is playing.")

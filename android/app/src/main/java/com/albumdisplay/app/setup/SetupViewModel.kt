@@ -112,8 +112,8 @@ class SetupViewModel(
         when (val s = _step.value) {
             is SetupStep.SignIn -> _step.value = SetupStep.SignIn(msg)
             is SetupStep.ScheduleConfirm -> _step.value = s.copy(error = msg, busy = false)
-            is SetupStep.FindingDisplay -> _step.value = SetupStep.FindingDisplay(SetupMessages.NOT_FOUND)
-            else -> { provisioner.leaveHotspot(); _step.value = SetupStep.EnterLabel(msg) }
+            is SetupStep.FindingDisplay -> _step.value = SetupStep.FindingDisplay(msg)
+            else -> { _step.value = SetupStep.EnterLabel(msg) }
         }
         if (_step.value is SetupStep.EnterLabel) provisioner.leaveHotspot()
     }
