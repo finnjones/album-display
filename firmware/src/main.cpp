@@ -62,6 +62,7 @@ Settings loadSettings() {
 // Power decision and what the panel shows. Runs every TICK_MS on core 1.
 void tick() {
   static bool lastOn = false, lastOnline = false, firstTick = true;
+  static PowerReason lastReason = PowerReason::ClockNotSynced;
   static bool lastSetup = false;
   static bool clockLogged = false;
   static uint32_t lastHeapLogMs = 0;
@@ -94,13 +95,14 @@ void tick() {
     Serial.printf("clock: synced, weekday %u %02u:%02u local\n", clock.weekday, clock.minuteOfDay / 60,
                   clock.minuteOfDay % 60);
   }
-  if (firstTick || pd.on != lastOn) {
+  if (firstTick || pd.on != lastOn || pd.reason != lastReason) {
     Serial.printf("power: %s (%s)\n", pd.on ? "ON" : "OFF", reasonName(pd.reason));
   }
   if (setupMode != lastSetup) Serial.printf("panel: setup pattern %s\n", setupMode ? "on" : "off");
   // Wake the Spotify task when its gate opens (panel on: poll at once; back online).
   if ((pd.on && !lastOn) || (online && !lastOnline)) wakeWorker(gState);
   lastOn = pd.on;
+  lastReason = pd.reason;
   lastOnline = online;
   lastSetup = setupMode;
   firstTick = false;
