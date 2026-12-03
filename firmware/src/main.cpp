@@ -1,6 +1,5 @@
 // TEMPORARY smoke test for Tasks 7-8 (panel check, Wi-Fi, OTA, clock, NVS, Spotify, HTTPS, cover pipeline).
 // Task 12 deletes this file. Never prints secrets.
-#include <ArduinoOTA.h>
 #include <Arduino.h>
 #include <WiFi.h>
 #include <esp_heap_caps.h>
@@ -13,6 +12,7 @@
 #include "hw/jpeg.h"
 #include "hw/https_transport.h"
 #include "hw/nvs_store.h"
+#include "hw/ota.h"
 #include "hw/panel.h"
 #include "hw/provisioning.h"
 #include "hw/wallclock.h"
@@ -22,15 +22,22 @@ static NvsStore store("album");
 static HttpsTransport transport;
 static SpotifyService spotify(transport, store);
 
-// Delay that keeps OTA responsive.
-static bool otaStarted = false;
 static bool smokeDone = false;
+
+// One service tick: provisioning, OTA, rollback decision. With -DOTA_TEST_NO_WIFI (rollback test build
+// only) Wi-Fi is never started, so the image never comes online and must roll back after 120 s.
+static void service() {
+#ifndef OTA_TEST_NO_WIFI
+  prov::loop(millis());
+#endif
+  ota::loop();
+  ota::markGoodIfReady(prov::online());
+}
 
 static void waitMs(uint32_t ms) {
   uint32_t start = millis();
   while (millis() - start < ms) {
-    prov::loop(millis());
-    if (otaStarted) ArduinoOTA.handle();
+    service();
     delay(10);
   }
 }
@@ -153,13 +160,6 @@ void setup() {
 static void onlineSmoke() {
   Serial.printf("wifi connected, ip %s\n", WiFi.localIP().toString().c_str());
 
-  ArduinoOTA.setHostname("albumdisplay");
-  ArduinoOTA.setPassword(OTA_PASS);
-  ArduinoOTA.setMdnsEnabled(false);  // prov owns mDNS (hostname albumdisplay)
-  ArduinoOTA.begin();
-  otaStarted = true;
-  Serial.println("OTA ready (albumdisplay.local)");
-
   wallclock::begin("AEST-10AEDT,M10.1.0,M4.1.0/3");
   uint32_t c0 = millis();
   while (!wallclock::now().synced && millis() - c0 < 30000) waitMs(250);
@@ -182,11 +182,10 @@ static void onlineSmoke() {
 }
 
 void loop() {
-  prov::loop(millis());
+  service();
   if (prov::online() && !smokeDone) {
     smokeDone = true;
     onlineSmoke();
   }
-  if (otaStarted) ArduinoOTA.handle();
   delay(10);
 }

@@ -1,0 +1,23 @@
+#pragma once
+#include <stdint.h>
+
+// Wi-Fi firmware updates (ArduinoOTA) with automatic rollback of images that never come online.
+//
+// Rollback model: the bootloader boots a freshly OTA-flashed image in "pending verify" state. This
+// module overrides the core's verifyRollbackLater() hook so the core does NOT auto-validate it;
+// markGoodIfReady() is the only place that cancels the rollback, and only once the image is online
+// with ArduinoOTA listening (so a later update can still be pushed). An image that is still pending
+// 120 s after boot and not online is invalidated and the previous slot is booted.
+// Images that are not pending (USB-flashed, already valid) are never touched.
+namespace ota {
+
+// Safe to call early (e.g. right after prov::begin()). Configures ArduinoOTA; the actual
+// ArduinoOTA.begin() is deferred to the first loop() where prov::online() is true, because the
+// UDP listener needs a network interface. Also prints one boot line (version, slot, OTA state).
+void begin();
+// Starts ArduinoOTA once online, then services it. Call frequently.
+void loop();
+// Call every loop iteration with prov::online().
+void markGoodIfReady(bool online);
+
+}  // namespace ota
