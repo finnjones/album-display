@@ -43,12 +43,15 @@ class PosixTzTest {
         assertEquals("STD1", posixTzFor(ZoneId.of("America/Nuuk"), Instant.parse("2027-07-15T00:00:00Z")))
     }
 
-    // Santiago: transitions at 00:00 on the Sunday on or after the 2nd, which no Mm.w.d rule with
-    // an hour in 0..23 can express. Fall back to the offset in force at `now`.
-    @Test fun santiagoInexactRuleFallsBackToFixedOffset() {
-        assertEquals("STD3", posixTzFor(ZoneId.of("America/Santiago"), Instant.parse("2027-01-15T00:00:00Z")))
-        assertEquals("STD4", posixTzFor(ZoneId.of("America/Santiago"), Instant.parse("2027-07-15T00:00:00Z")))
-    }
+    // Santiago: transitions at 00:00 on the Sunday on or after the 2nd, not a week boundary.
+    // Written as 24:00 on the Saturday on or after the 1st (the first Saturday).
+    @Test fun santiagoUsesPreviousDayAt24() =
+        assertEquals("STD4DST3,M9.1.6/24,M4.1.6/24", posixTzFor(ZoneId.of("America/Santiago")))
+
+    // Cairo: DST starts 00:00 on the last Friday of April and ends 24:00 on the last Thursday
+    // of October; the 24:00 is emitted as is.
+    @Test fun cairoEmitsHour24Unshifted() =
+        assertEquals("STD-2DST-3,M4.5.5/0,M10.5.4/24", posixTzFor(ZoneId.of("Africa/Cairo")))
 
     // Synthetic zone: start rule 01:00 UTC on Sunday>=26 March with std -2 is 23:00 on
     // Saturday>=25, i.e. the last Saturday of March: exact, so the day shifts.
@@ -63,8 +66,9 @@ class PosixTzTest {
         assertEquals("STD2DST1,M3.5.6/23,M10.5.0/0", posixTzFor(rules, Instant.EPOCH))
     }
 
-    // Synthetic zone: 24:00 on Sunday>=7 September is 00:00 on Monday>=8, the second Monday.
-    @Test fun endOfDayHourShiftsDayWhenExact() {
+    // Synthetic zone: 24:00 on Sunday>=1 March stays /24; 24:00 on Sunday>=7 September is not a
+    // week boundary, but 00:00 on Monday>=8 (the second Monday) is.
+    @Test fun endOfDayHourIs24OrShiftsDayWhenExact() {
         val std = ZoneOffset.ofHours(1)
         val dst = ZoneOffset.ofHours(2)
         val rules = rulesOf(
@@ -72,24 +76,31 @@ class PosixTzTest {
             ZoneOffsetTransitionRule.of(Month.MARCH, 1, DayOfWeek.SUNDAY, LocalTime.MIDNIGHT, true, TimeDefinition.WALL, std, dst, std),
             ZoneOffsetTransitionRule.of(Month.SEPTEMBER, 7, DayOfWeek.SUNDAY, LocalTime.MIDNIGHT, true, TimeDefinition.WALL, std, std, dst),
         )
-        // March: 24:00 on Sunday>=1 is Monday>=2, not an exact week, so the whole zone falls back.
-        assertEquals("STD-1", posixTzFor(rules, Instant.parse("2027-07-01T00:00:00Z")))
-        val rules2 = rulesOf(
-            std,
-            ZoneOffsetTransitionRule.of(Month.MARCH, -1, DayOfWeek.SUNDAY, LocalTime.of(2, 0), false, TimeDefinition.WALL, std, dst, std),
-            ZoneOffsetTransitionRule.of(Month.SEPTEMBER, 7, DayOfWeek.SUNDAY, LocalTime.MIDNIGHT, true, TimeDefinition.WALL, std, std, dst),
-        )
-        assertEquals("STD-1DST-2,M9.2.1/0,M3.5.0", posixTzFor(rules2, Instant.EPOCH))
+        assertEquals("STD-1DST-2,M9.2.1/0,M3.1.0/24", posixTzFor(rules, Instant.EPOCH))
     }
 
-    // Every emitted string uses only forms newlib parses, with rule hours in 0..23.
+    // Synthetic zone: 23:00 UTC with +2 before is 25:00 wall on Sunday>=1, i.e. 01:00 on
+    // Monday>=2: hour > 24 and no exact shifted form, so the zone falls back to `now`'s offset.
+    @Test fun hourOver24FallsBackWhenNotExact() {
+        val std = ZoneOffset.ofHours(1)
+        val dst = ZoneOffset.ofHours(2)
+        val rules = rulesOf(
+            std,
+            ZoneOffsetTransitionRule.of(Month.MARCH, -1, DayOfWeek.SUNDAY, LocalTime.of(2, 0), false, TimeDefinition.WALL, std, std, dst),
+            ZoneOffsetTransitionRule.of(Month.OCTOBER, 1, DayOfWeek.SUNDAY, LocalTime.of(23, 0), false, TimeDefinition.UTC, std, dst, std),
+        )
+        assertEquals("STD-1", posixTzFor(rules, Instant.parse("2027-01-15T00:00:00Z")))
+    }
+
+    // Every emitted string uses only forms newlib parses, with rule times in 0..24h.
     @Test fun everyZoneUsesNewlibForms() = ZoneId.getAvailableZoneIds().forEach { id ->
         val s = posixTzFor(ZoneId.of(id))
         val m = FULL.matchEntire(s)
         assertTrue("$id -> $s", m != null)
         RULE.findAll(s).forEach { r ->
             val hour = r.groupValues[4].ifEmpty { "2" }.toInt()
-            assertTrue("$id -> $s", hour in 0..23)
+            val rest = r.groupValues[5] + r.groupValues[6]
+            assertTrue("$id -> $s", hour in 0..23 || (hour == 24 && rest.isEmpty()))
         }
     }
 

@@ -12,15 +12,15 @@ import java.time.zone.ZoneRules
  * POSIX TZ string for [zone], in the forms newlib's `tzset()` on the display parses.
  *
  * - Zone with an exact yearly DST rule: `STD<std>DST<dst>,Mm.w.d[/h[:mm]],Mm.w.d[/h[:mm]]`
- *   (start rule first, then end rule; `/h` omitted when it is 2:00; `h` always 0..23).
+ *   (start rule first, then end rule; `/h` omitted when it is 2:00; `h` always 0..24).
  * - Otherwise: `STD<offset>`, the offset in force at [now].
  *
  * Names are always the literal `STD` and `DST` (newlib needs at least 3 letters; the firmware
  * ignores them). POSIX offsets are west-positive, so `+10:00` is written `-10`.
  *
  * [now] matters only when no DST rule is written: zones without transition rules, and zones
- * whose rules cannot be written exactly as `Mm.w.d/h` with `h` in 0..23 (e.g. America/Nuuk,
- * America/Santiago, Asia/Jerusalem), which fall back to the current fixed offset.
+ * whose rules cannot be written exactly as `Mm.w.d/h` with `h` in 0..24 (e.g. America/Nuuk,
+ * Asia/Jerusalem), which fall back to the current fixed offset.
  */
 fun posixTzFor(zone: ZoneId, now: Instant = Instant.now()): String = posixTzFor(zone.rules, now)
 
@@ -43,26 +43,36 @@ private fun dstString(rules: List<ZoneOffsetTransitionRule>): String? {
 
 /**
  * `Mm.w.d[/h[:mm[:ss]]]` for [rule], with the time as wall-clock time in the offset in force
- * before the transition. If that time falls outside 0..24h the rule's day is shifted, which is
- * only kept when the shifted rule is still an exact `Mm.w.d`. Returns null when not exact.
+ * before the transition, written with `h` in 0..24 (POSIX and newlib accept `/24`).
+ *
+ * Each way of writing the time in 0..24h is tried, unshifted first: a time outside that range
+ * moves the rule by whole days, and 00:00 may also be written as 24:00 on the previous day
+ * (Santiago: 00:00 on Sunday>=2 is `/24` on Saturday>=1, i.e. `M9.1.6/24`). A shifted rule is
+ * kept only when it is an exact `Mm.w.d`. Returns null when no form is exact.
  */
 private fun mRule(rule: ZoneOffsetTransitionRule): String? {
     val dow = rule.dayOfWeek ?: return null // fixed-date rules have no Mm.w.d form
-    var seconds = rule.localTime.toSecondOfDay() + if (rule.isMidnightEndOfDay) DAY else 0
-    seconds += when (rule.timeDefinition) {
+    val ruleSeconds = rule.localTime.toSecondOfDay() + if (rule.isMidnightEndOfDay) DAY else 0
+    val seconds = ruleSeconds + when (rule.timeDefinition) {
         TimeDefinition.WALL -> 0
         TimeDefinition.STANDARD -> rule.offsetBefore.totalSeconds - rule.standardOffset.totalSeconds
         TimeDefinition.UTC -> rule.offsetBefore.totalSeconds
         null -> return null
     }
-    val shiftDays = Math.floorDiv(seconds, DAY)
-    seconds -= shiftDays * DAY
-    val day = rule.dayOfMonthIndicator + shiftDays
-    val week = weekOf(rule.month, rule.dayOfMonthIndicator, day) ?: return null
-    // POSIX d: Sunday = 0. java DayOfWeek: Monday = 1 .. Sunday = 7.
-    val d = Math.floorMod(dow.value + shiftDays, 7)
-    val time = if (seconds == 2 * HOUR) "" else "/" + hms(seconds)
-    return "M${rule.month.value}.$week.$d$time"
+    // Day shifts k that put the time in 0..24h: one, or two when the time is a whole day
+    // multiple (k with /0, or k - 1 with /24). Prefer the smallest shift.
+    val k = Math.floorDiv(seconds, DAY)
+    val shifts = if (Math.floorMod(seconds, DAY) == 0) listOf(k, k - 1) else listOf(k)
+    for (shiftDays in shifts.sortedBy { Math.abs(it) }) {
+        val time = seconds - shiftDays * DAY
+        val day = rule.dayOfMonthIndicator + shiftDays
+        val week = weekOf(rule.month, rule.dayOfMonthIndicator, day) ?: continue
+        // POSIX d: Sunday = 0. java DayOfWeek: Monday = 1 .. Sunday = 7.
+        val d = Math.floorMod(dow.value + shiftDays, 7)
+        val suffix = if (time == 2 * HOUR) "" else "/" + hms(time)
+        return "M${rule.month.value}.$week.$d$suffix"
+    }
+    return null
 }
 
 /**
