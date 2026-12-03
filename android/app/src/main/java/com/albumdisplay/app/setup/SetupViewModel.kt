@@ -18,6 +18,7 @@ import com.albumdisplay.app.domain.defaultSchedule
 import com.albumdisplay.app.spotify.SignInResult
 import com.albumdisplay.app.spotify.SpotifySignIn
 import com.albumdisplay.app.time.posixTzFor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -60,6 +61,8 @@ object SetupMessages {
     const val SIGNIN_DIDNT_FINISH = "Sign-in didn't finish."
     const val LINK_UNREACHABLE = "Couldn't reach the display to finish linking Spotify. Sign in again to retry."
     const val LINK_FAILED = "The display didn't link to Spotify. Sign in again to retry."
+    const val NO_NETWORKS = "Couldn't find any Wi-Fi networks. Type your network name instead."
+    const val UNEXPECTED = "Something went wrong. Please try again."
     const val SCHEDULE_FAILED = "Couldn't save the schedule to the display. Try again."
 }
 
@@ -76,6 +79,7 @@ class SetupViewModel(
     private val apiFactory: (HttpUrl, String?) -> DisplayApi,
     private val zone: () -> ZoneId = { ZoneId.systemDefault() },
     private val findTimeoutMs: Long = 30_000,
+    private val scanTimeoutMs: Long = 15_000,
     private val awaitLink: suspend (DisplayApi) -> LinkOutcome = { awaitLinked(it) },
     scope: CoroutineScope? = null,
 ) : ViewModel() {
@@ -91,7 +95,27 @@ class SetupViewModel(
 
     private fun run(block: suspend () -> Unit) {
         job?.cancel()
-        job = scope.launch { block() }
+        job = scope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failed()
+            }
+        }
+    }
+
+    /** An unexpected exception (e.g. SecurityException): never leave the hotspot bound; stay on a step with a plain message. */
+    private fun failed() {
+        val msg = SetupMessages.UNEXPECTED
+        when (val s = _step.value) {
+            is SetupStep.SignIn -> _step.value = SetupStep.SignIn(msg)
+            is SetupStep.ScheduleConfirm -> _step.value = s.copy(error = msg, busy = false)
+            is SetupStep.FindingDisplay -> _step.value = SetupStep.FindingDisplay(SetupMessages.NOT_FOUND)
+            else -> { provisioner.leaveHotspot(); _step.value = SetupStep.EnterLabel(msg) }
+        }
+        if (_step.value is SetupStep.EnterLabel) provisioner.leaveHotspot()
     }
 
     /** Runtime permission request was refused. */
@@ -104,13 +128,13 @@ class SetupViewModel(
         if (_step.value !is SetupStep.EnterLabel) return
         _step.value = SetupStep.JoiningHotspot
         run {
-            val ssid = provisioner.scanHotspots().firstOrNull { it.startsWith(HOTSPOT_PREFIX) }
+            val ssid = (withTimeoutOrNull(scanTimeoutMs) { provisioner.scanHotspots() } ?: emptyList()).firstOrNull { it.startsWith(HOTSPOT_PREFIX) }
             if (ssid == null) return@run backToLabel(SetupMessages.NO_HOTSPOT)
             displayName = ssid
             if (!provisioner.joinHotspot(ssid, hotspotPassword)) return@run backToLabel(SetupMessages.JOIN_REFUSED)
             if (!provisioner.startSession(pop.trim())) return@run backToLabel(SetupMessages.WRONG_POP)
-            networks = provisioner.scanNetworks()
-            _step.value = SetupStep.PickWifi(networks)
+            networks = withTimeoutOrNull(scanTimeoutMs) { provisioner.scanNetworks() } ?: emptyList()
+            _step.value = SetupStep.PickWifi(networks, if (networks.isEmpty()) SetupMessages.NO_NETWORKS else null)
         }
     }
 

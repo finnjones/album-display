@@ -72,9 +72,10 @@ private fun Err(text: String?) {
 }
 
 @Composable
-private fun Busy(text: String) {
+private fun Busy(text: String, onCancel: (() -> Unit)? = null) {
     CircularProgressIndicator()
     Para(text)
+    if (onCancel != null) TextButton(onCancel, Modifier.fillMaxWidth()) { Text("Cancel", style = Body) }
 }
 
 @Composable

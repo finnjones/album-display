@@ -49,32 +49,32 @@ fun requiredSetupPermissions(sdk: Int): List<String> = when {
 
 private val KEY_RE = Regex("[0-9a-f]{64}")
 
+/** EventBus subscriber: the library posts connection results there. Must be public for EventBus's reflective invoke. */
+class ConnectionWatcher(val result: CompletableDeferred<Boolean>) {
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    fun onEvent(e: DeviceConnectionEvent) {
+        when (e.eventType) {
+            ESPConstants.EVENT_DEVICE_CONNECTED -> result.complete(true)
+            ESPConstants.EVENT_DEVICE_CONNECTION_FAILED -> result.complete(false)
+            ESPConstants.EVENT_DEVICE_DISCONNECTED -> result.complete(false)
+        }
+    }
+}
+
 /** Espressif SoftAP provisioning (lib-2.4.4): Security 1 with a PoP code, joined through WifiNetworkSpecifier. */
 class EspProvisioner(context: Context) : Provisioner {
     private val ctx = context.applicationContext
     private val manager = ESPProvisionManager.getInstance(ctx)
     private var device: ESPDevice? = null
 
-    /** The library posts connection results on the EventBus. */
-    private class ConnectionWatcher(val result: CompletableDeferred<Boolean>) {
-        @Subscribe(threadMode = ThreadMode.MAIN)
-        fun onEvent(e: DeviceConnectionEvent) {
-            when (e.eventType) {
-                ESPConstants.EVENT_DEVICE_CONNECTED -> result.complete(true)
-                ESPConstants.EVENT_DEVICE_CONNECTION_FAILED -> result.complete(false)
-                ESPConstants.EVENT_DEVICE_DISCONNECTED -> result.complete(false)
-            }
-        }
-    }
-
-    override suspend fun scanHotspots(): List<String> = suspendCancellableCoroutine { c ->
+    override suspend fun scanHotspots(): List<String> = withTimeoutOrNull(SCAN_TIMEOUT_MS) { suspendCancellableCoroutine<List<String>> { c ->
         manager.searchWiFiEspDevices(HOTSPOT_PREFIX, object : WiFiScanListener {
             override fun onWifiListReceived(list: ArrayList<WiFiAccessPoint>) {
                 if (c.isActive) c.resume(list.sortedByDescending { it.rssi }.map { it.wifiName }.distinct())
             }
             override fun onWiFiScanFailed(e: Exception) { if (c.isActive) c.resume(emptyList()) }
         })
-    }
+    } } ?: emptyList()
 
     override suspend fun joinHotspot(ssid: String, password: String): Boolean {
         leaveHotspot()
@@ -106,14 +106,14 @@ class EspProvisioner(context: Context) : Provisioner {
 
     override suspend fun scanNetworks(): List<String> {
         val d = device ?: return emptyList()
-        return suspendCancellableCoroutine { c ->
+        return withTimeoutOrNull(SCAN_TIMEOUT_MS) { suspendCancellableCoroutine<List<String>> { c ->
             d.scanNetworks(object : WiFiScanListener {
                 override fun onWifiListReceived(list: ArrayList<WiFiAccessPoint>) {
                     if (c.isActive) c.resume(list.sortedByDescending { it.rssi }.map { it.wifiName }.filter { it.isNotBlank() }.distinct())
                 }
                 override fun onWiFiScanFailed(e: Exception) { if (c.isActive) c.resume(emptyList()) }
             })
-        }
+        } } ?: emptyList()
     }
 
     override suspend fun sendWifi(ssid: String, password: String): ProvResult {
@@ -164,6 +164,7 @@ class EspProvisioner(context: Context) : Provisioner {
     }
 
     private companion object {
+        const val SCAN_TIMEOUT_MS = 15_000L
         const val JOIN_TIMEOUT_MS = 30_000L
         const val SESSION_TIMEOUT_MS = 10_000L
         const val PROVISION_TIMEOUT_MS = 60_000L

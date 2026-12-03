@@ -15,6 +15,11 @@ import com.albumdisplay.app.spotify.SpotifySignIn
 import com.albumdisplay.app.time.posixTzFor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -47,8 +52,10 @@ private class FakeProvisioner : Provisioner {
     var networks = listOf("Home", "Neighbour")
     val sendResults = ArrayDeque<ProvResult>(listOf(ProvResult.Ok))
     var key: String? = KEY
-    override suspend fun scanHotspots(): List<String> { calls += "scanHotspots"; return hotspots }
-    override suspend fun joinHotspot(ssid: String, password: String): Boolean { calls += "join:$ssid:$password"; return join }
+    var hangScan = false
+    var throwOnJoin = false
+    override suspend fun scanHotspots(): List<String> { calls += "scanHotspots"; if (hangScan) awaitCancellation(); return hotspots }
+    override suspend fun joinHotspot(ssid: String, password: String): Boolean { calls += "join:$ssid:$password"; if (throwOnJoin) throw SecurityException("no permission"); return join }
     override suspend fun startSession(pop: String): Boolean { calls += "session:$pop"; return session }
     override suspend fun scanNetworks(): List<String> { calls += "scan"; return networks }
     override suspend fun sendWifi(ssid: String, password: String): ProvResult {
@@ -271,7 +278,7 @@ class SetupViewModelTest {
         val finder = object : DisplayFinder { override fun find(timeoutMs: Long): Flow<FoundDisplay> = flowOf(*found.toTypedArray()) }
         val scope = CoroutineScope(Dispatchers.Default).also { scopes += it }
         val vm = SetupViewModel(SetupMode.Full, prov, finder, FakeStore(), FakeSignIn(SignInResult.Ok("R")),
-            { _, k -> DisplayApi(server.url("/"), k, OkHttpClient()) }, { ZONE }, 200, { LinkOutcome.Linked }, scope)
+            { _, k -> DisplayApi(server.url("/"), k, OkHttpClient()) }, { ZONE }, 200, 15_000, { LinkOutcome.Linked }, scope)
         vm.submitLabel("pw", "pop"); vm.await { it is SetupStep.PickWifi }
         vm.chooseWifi("Home", "pw")
         vm.await { it is SetupStep.FindingDisplay && it.error != null }
@@ -310,5 +317,40 @@ class SetupViewModelTest {
     @Test fun permissions_by_sdk() {
         assertEquals(listOf("android.permission.NEARBY_WIFI_DEVICES"), requiredSetupPermissions(34))
         assertEquals(listOf("android.permission.ACCESS_FINE_LOCATION"), requiredSetupPermissions(30))
+    }
+
+    @Test fun provisioner_exception_ends_in_message_and_hotspot_left() {
+        val prov = FakeProvisioner().apply { throwOnJoin = true }
+        val vm = vm(prov = prov)
+        vm.submitLabel("pw", "pop")
+        val s = vm.await { it is SetupStep.EnterLabel && it.error != null } as SetupStep.EnterLabel
+        assertEquals(SetupMessages.UNEXPECTED, s.error)
+        assertTrue("leave" in prov.calls)
+    }
+
+    @Test fun scan_timeout_returns_to_label_with_virtual_time() = runTest {
+        val prov = FakeProvisioner().apply { hangScan = true }
+        val scope = CoroutineScope(StandardTestDispatcher(testScheduler))
+        val vm = SetupViewModel(SetupMode.Full, prov, object : DisplayFinder { override fun find(timeoutMs: Long): Flow<FoundDisplay> = emptyFlow() },
+            FakeStore(), FakeSignIn(SignInResult.Cancelled), { _, k -> DisplayApi(server.url("/"), k, OkHttpClient()) },
+            { ZONE }, 300, 15_000, { LinkOutcome.Linked }, scope)
+        vm.submitLabel("pw", "pop")
+        testScheduler.runCurrent()
+        assertEquals(SetupStep.JoiningHotspot, vm.step.value)
+        testScheduler.advanceTimeBy(14_000); testScheduler.runCurrent()
+        assertEquals(SetupStep.JoiningHotspot, vm.step.value)
+        testScheduler.advanceTimeBy(2_000); testScheduler.runCurrent()
+        assertEquals(SetupStep.EnterLabel(SetupMessages.NO_HOTSPOT), vm.step.value)
+        assertTrue("leave" in prov.calls)
+    }
+
+    @Test fun cancel_from_busy_cleans_up() {
+        val prov = FakeProvisioner().apply { hangScan = true }
+        val vm = vm(prov = prov)
+        vm.submitLabel("pw", "pop")
+        vm.await { it == SetupStep.JoiningHotspot }
+        vm.cancel()
+        assertEquals(SetupStep.EnterLabel(), vm.step.value)
+        assertTrue("leave" in prov.calls)
     }
 }
