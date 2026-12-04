@@ -36,6 +36,9 @@ bool build() {
   bool ok = false;
   if (!text.empty()) {
     esp_qrcode_config_t cfg = {&copyModules, 10, ESP_QRCODE_ECC_LOW};
+    // NOTE: the upstream qrcode component logs the encoded text with ESP_LOGI. That is suppressed only because
+    // the prebuilt framework has CONFIG_LOG_MAXIMUM_LEVEL at ERROR. If the framework is ever rebuilt with INFO
+    // logging, this payload (the setup codes) would be logged.
     ok = esp_qrcode_generate(&cfg, text.c_str()) == ESP_OK && g_pending > 0;
   }
   if (!ok) {
