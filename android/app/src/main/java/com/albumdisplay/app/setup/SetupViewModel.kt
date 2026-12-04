@@ -59,6 +59,8 @@ sealed interface SetupStep {
 object SetupMessages {
     const val JOIN_REFUSED = "Couldn't join the display's network. Check the password on the label."
     const val NO_HOTSPOT = "Couldn't find the display's network. Is the display in setup mode and close to the phone?"
+    const val SCAN_JOIN_REFUSED = "Couldn't join the display's network. Scan the code again, or type the codes instead."
+    const val SCAN_PERMISSION = "Allow nearby Wi-Fi access so the app can connect to the display."
     const val PERMISSION = "Allow location and nearby Wi-Fi access so the app can find the display's network."
     const val LOCATION_OFF = "Turn on Location in your phone's settings so the app can find the display's network."
     const val PREFIX_REQUIRED = "The display's network name starts with AlbumDisplay-."
@@ -96,7 +98,10 @@ class SetupViewModel(
     scope: CoroutineScope? = null,
 ) : ViewModel() {
     private val scope: CoroutineScope = scope ?: viewModelScope
-    private val _step = MutableStateFlow<SetupStep>(SetupStep.EnterLabel())
+    /** Change Wi-Fi: the display is on its fallback hotspot and shows no QR code, so open on the typed codes. */
+    private val startsTyped = mode == SetupMode.WifiOnly
+    val isWifiOnly: Boolean get() = startsTyped
+    private val _step = MutableStateFlow<SetupStep>(SetupStep.EnterLabel(showTypedFields = startsTyped))
     val step: StateFlow<SetupStep> = _step.asStateFlow()
 
     private var job: Job? = null
@@ -107,7 +112,10 @@ class SetupViewModel(
     private var nameShown = false
 
     /** Once the typed fields have been opened they stay open. Showing the name field implies them. */
-    private var typedShown = false
+    private var typedShown = startsTyped
+
+    /** The current attempt began with a scan, so failures get scan-specific wording. */
+    private var viaScan = false
 
     private fun label(error: String? = null, locationOff: Boolean = false) =
         SetupStep.EnterLabel(error, showNameField = nameShown, locationOff = locationOff, showTypedFields = typedShown || nameShown)
@@ -139,7 +147,9 @@ class SetupViewModel(
     }
 
     /** Runtime permission request was refused. */
-    fun onPermissionDenied() { _step.value = label(SetupMessages.PERMISSION) }
+    fun onPermissionDenied(fromScan: Boolean = false) {
+        _step.value = label(if (fromScan) SetupMessages.SCAN_PERMISSION else SetupMessages.PERMISSION)
+    }
 
     /** The Spotify browser intent for the SignIn step. */
     fun signInIntent(): Intent = signIn.intent()
@@ -163,14 +173,17 @@ class SetupViewModel(
             is ScanResult.Code -> {
                 val codes = parseSetupQr(result.raw)
                 if (codes == null) _step.value = label(SetupMessages.NOT_OUR_CODE)
-                else submitLabel(codes.hotspotPassword, codes.setupCode, codes.networkName)
+                else {
+                    submitLabel(codes.hotspotPassword, codes.setupCode, codes.networkName, fromScan = true)
+                }
             }
         }
     }
 
     /** [typedName] is the optional manually typed hotspot name; when given, the scan is skipped. */
-    fun submitLabel(hotspotPassword: String, pop: String, typedName: String = "") {
+    fun submitLabel(hotspotPassword: String, pop: String, typedName: String = "", fromScan: Boolean = false) {
         if (_step.value !is SetupStep.EnterLabel) return
+        viaScan = fromScan
         val typed = typedName.trim()
         if (typed.isNotEmpty()) nameShown = true
         if (typed.isNotEmpty() && (!typed.startsWith(HOTSPOT_PREFIX) || typed.length == HOTSPOT_PREFIX.length)) {
@@ -193,7 +206,7 @@ class SetupViewModel(
                 return@run
             }
             displayName = ssid
-            if (!provisioner.joinHotspot(ssid, hotspotPassword)) return@run backToLabel(SetupMessages.JOIN_REFUSED)
+            if (!provisioner.joinHotspot(ssid, hotspotPassword)) return@run backToLabel(if (viaScan) SetupMessages.SCAN_JOIN_REFUSED else SetupMessages.JOIN_REFUSED)
             if (!provisioner.startSession(pop.trim())) return@run backToLabel(SetupMessages.WRONG_POP)
             networks = withTimeoutOrNull(scanTimeoutMs) { provisioner.scanNetworks() } ?: emptyList()
             _step.value = SetupStep.PickWifi(networks, if (networks.isEmpty()) SetupMessages.NO_NETWORKS else null)

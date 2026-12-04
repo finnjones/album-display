@@ -4,6 +4,7 @@ import androidx.compose.material3.Typography
 import androidx.compose.ui.text.font.DeviceFontFamilyName
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.googlefonts.Font as GoogleFontEntry
 import androidx.compose.ui.text.googlefonts.GoogleFont
 import com.albumdisplay.app.R
@@ -20,15 +21,16 @@ object VinylFonts {
         certificates = R.array.com_google_android_gms_fonts_certs,
     )
 
-    val heading: FontFamily = FontFamily(
-        GoogleFontEntry(GoogleFont("Fraunces"), provider),
-        Font(DeviceFontFamilyName("serif")),
+    private val weights = listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.Bold)
+
+    private fun family(name: String, fallback: String) = FontFamily(
+        weights.map { GoogleFontEntry(GoogleFont(name), provider, it) } +
+            weights.map { Font(DeviceFontFamilyName(fallback), it) },
     )
 
-    val body: FontFamily = FontFamily(
-        GoogleFontEntry(GoogleFont("Nunito"), provider),
-        Font(DeviceFontFamilyName("sans-serif")),
-    )
+    val heading: FontFamily = family("Fraunces", "serif")
+
+    val body: FontFamily = family("Nunito", "sans-serif")
 }
 
 internal fun vinylTypography(): Typography {

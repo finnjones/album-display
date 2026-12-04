@@ -47,6 +47,16 @@ fun VinylTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () ->
             onBackground = p.text, onSurface = p.text, onSurfaceVariant = p.secondaryText,
             primary = p.primary, onPrimary = p.onPrimary, secondary = p.teal,
             outline = p.track, error = p.error,
+            surfaceContainerLowest = p.containerLowest, surfaceContainerLow = p.containerLow,
+            surfaceContainerHigh = p.containerHigh, surfaceContainerHighest = p.containerHighest,
+            surfaceVariant = p.surfaceVariant, surfaceTint = p.primary,
+            primaryContainer = p.primaryContainer, onPrimaryContainer = p.onPrimaryContainer,
+            secondaryContainer = p.secondaryContainer, onSecondaryContainer = p.onSecondaryContainer,
+            onSecondary = p.onPrimary,
+            tertiary = p.tertiary, onTertiary = p.onTertiary,
+            tertiaryContainer = p.tertiaryContainer, onTertiaryContainer = p.onTertiaryContainer,
+            inverseSurface = p.inverseSurface, inverseOnSurface = p.inverseOnSurface,
+            inversePrimary = p.primary, outlineVariant = p.outlineVariant,
         )
     } else {
         lightColorScheme(
@@ -54,6 +64,16 @@ fun VinylTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () ->
             onBackground = p.text, onSurface = p.text, onSurfaceVariant = p.secondaryText,
             primary = p.primary, onPrimary = p.onPrimary, secondary = p.teal,
             outline = p.track, error = p.error,
+            surfaceContainerLowest = p.containerLowest, surfaceContainerLow = p.containerLow,
+            surfaceContainerHigh = p.containerHigh, surfaceContainerHighest = p.containerHighest,
+            surfaceVariant = p.surfaceVariant, surfaceTint = p.primary,
+            primaryContainer = p.primaryContainer, onPrimaryContainer = p.onPrimaryContainer,
+            secondaryContainer = p.secondaryContainer, onSecondaryContainer = p.onSecondaryContainer,
+            onSecondary = p.onPrimary,
+            tertiary = p.tertiary, onTertiary = p.onTertiary,
+            tertiaryContainer = p.tertiaryContainer, onTertiaryContainer = p.onTertiaryContainer,
+            inverseSurface = p.inverseSurface, inverseOnSurface = p.inverseOnSurface,
+            inversePrimary = p.primary, outlineVariant = p.outlineVariant,
         )
     }
     val extras = VinylExtras(p.decorativeOrange, p.mustard, p.teal, p.track, p.brownStripe)

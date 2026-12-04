@@ -17,7 +17,8 @@ class SetupSnapshotTest {
         paparazzi.snapshot { VinylTheme(dark = dark) { content() } }
 
     @Composable
-    private fun Label(s: SetupStep.EnterLabel) = EnterLabelContent(s, {}, {}, { _, _, _ -> }, {}, {})
+    private fun Label(s: SetupStep.EnterLabel, wifiOnly: Boolean = false) =
+        EnterLabelContent(s, {}, {}, { _, _, _ -> }, {}, {}, wifiOnly)
 
     private val typedWithError = SetupStep.EnterLabel(
         error = SetupMessages.JOIN_REFUSED,
@@ -38,6 +39,7 @@ class SetupSnapshotTest {
     @Test fun enterLabelTypedErrorDark() = shot(true) { Label(typedWithError) }
     @Test fun enterLabelLocationOffLight() = shot(false) { Label(locationOff) }
     @Test fun enterLabelLocationOffDark() = shot(true) { Label(locationOff) }
+    @Test fun enterLabelWifiOnlyLight() = shot(false) { Label(SetupStep.EnterLabel(showTypedFields = true), wifiOnly = true) }
     @Test fun pickWifiLight() = shot(false) { PickWifiContent(wifi) { _, _ -> } }
     @Test fun pickWifiDark() = shot(true) { PickWifiContent(wifi) { _, _ -> } }
     @Test fun findingErrorLight() = shot(false) { FindingDisplayContent(SetupStep.FindingDisplay(SetupMessages.NOT_FOUND), {}, {}) }

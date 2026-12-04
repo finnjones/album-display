@@ -55,7 +55,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -81,7 +84,7 @@ fun SetupScreen(vm: SetupViewModel, onFinished: () -> Unit, onCancel: () -> Unit
     val step by vm.step.collectAsStateWithLifecycle()
     LaunchedEffect(step) { if (step == SetupStep.Done) onFinished() }
     when (val s = step) {
-        is SetupStep.EnterLabel -> EnterLabelStep(s, vm, onCancel)
+        is SetupStep.EnterLabel -> EnterLabelStep(s, vm, vm.isWifiOnly, onCancel)
         SetupStep.JoiningHotspot -> BusyContent("Connecting to the display…", vm::cancel)
         is SetupStep.PickWifi -> PickWifiContent(s, onSend = vm::chooseWifi)
         SetupStep.SendingWifi -> BusyContent("Sending your Wi-Fi to the display…", vm::cancel)
@@ -95,7 +98,7 @@ fun SetupScreen(vm: SetupViewModel, onFinished: () -> Unit, onCancel: () -> Unit
 // ---- Wiring: permission launchers, the scanner and the Spotify sign-in stay here, outside the stateless contents.
 
 @Composable
-private fun EnterLabelStep(s: SetupStep.EnterLabel, vm: SetupViewModel, onCancel: () -> Unit) {
+private fun EnterLabelStep(s: SetupStep.EnterLabel, vm: SetupViewModel, wifiOnly: Boolean, onCancel: () -> Unit) {
     // The typed values waiting for the permission answer (the fields themselves live in EnterLabelContent).
     var pendingPw by rememberSaveable { mutableStateOf("") }
     var pendingPop by rememberSaveable { mutableStateOf("") }
@@ -109,7 +112,7 @@ private fun EnterLabelStep(s: SetupStep.EnterLabel, vm: SetupViewModel, onCancel
     val scope = rememberCoroutineScope()
     val startScan = { scope.launch { vm.onScanned(scanner.scan()) }; Unit }
     val askToScan = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
-        if (granted.values.all { it }) startScan() else vm.onPermissionDenied()
+        if (granted.values.all { it }) startScan() else vm.onPermissionDenied(fromScan = true)
     }
     EnterLabelContent(
         s,
@@ -128,6 +131,7 @@ private fun EnterLabelStep(s: SetupStep.EnterLabel, vm: SetupViewModel, onCancel
             context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         },
         onCancel = onCancel,
+        wifiOnly = wifiOnly,
     )
 }
 
@@ -151,6 +155,8 @@ fun EnterLabelContent(
     onConnect: (String, String, String) -> Unit,
     onOpenLocation: () -> Unit,
     onCancel: () -> Unit,
+    /** Change Wi-Fi: the display shows no QR code, so the scan option is hidden. */
+    wifiOnly: Boolean = false,
 ) {
     var hotspotPw by rememberSaveable { mutableStateOf("") }
     var pop by rememberSaveable { mutableStateOf("") }
@@ -158,7 +164,10 @@ fun EnterLabelContent(
     SetupPage {
         ScanArt()
         Heading("Set up your display")
-        Para("Scan the code on the display. It's on the display's screen while it waits to be set up.")
+        Para(
+            if (wifiOnly) "The display has no code on its screen right now. Type the two codes from the label on the display."
+            else "Scan the code on the display. It's on the display's screen while it waits to be set up.",
+        )
         if (!s.showTypedFields) {
             PrimaryPill("Scan the code on the display", onScan)
             Err(s.error)
@@ -167,8 +176,10 @@ fun EnterLabelContent(
             return@SetupPage
         }
         // Typing: the scan stays one tap away, but the form's own button leads.
-        OutlinePill("Scan the code on the display", onScan)
-        Para("Type the two codes from the display's label.")
+        if (!wifiOnly) {
+            OutlinePill("Scan the code on the display", onScan)
+            Para("Type the two codes from the display's label.")
+        }
         OutlinedTextField(
             hotspotPw, { hotspotPw = it }, Modifier.fillMaxWidth(), singleLine = true,
             label = { Text("Display Wi-Fi password") }, textStyle = fieldText(),

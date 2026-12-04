@@ -490,4 +490,32 @@ class SetupViewModelTest {
     @Test fun scanCodeToStringHidesRaw() {
         assertTrue("secret" !in ScanResult.Code("secret").toString())
     }
+
+    @Test fun wifiOnlyStartsWithTypedFields() {
+        val vm = vm(mode = SetupMode.WifiOnly)
+        assertEquals(SetupStep.EnterLabel(showTypedFields = true), vm.step.value)
+        vm.cancel()
+        assertTrue((vm.step.value as SetupStep.EnterLabel).showTypedFields)
+    }
+
+    @Test fun fullModeStartsWithScanFirst() {
+        assertEquals(SetupStep.EnterLabel(), vm().step.value)
+    }
+
+    @Test fun scanJoinRefusedUsesScanWording() {
+        val vm = vm(prov = FakeProvisioner().apply { join = false })
+        vm.onScanned(ScanResult.Code("AD1;3F2A;pop1;hotpw1"))
+        val s = vm.await { it is SetupStep.EnterLabel && it.error != null } as SetupStep.EnterLabel
+        assertEquals(SetupMessages.SCAN_JOIN_REFUSED, s.error)
+        // A later typed attempt goes back to the label wording.
+        vm.submitLabel("pw", "pop")
+        val t = vm.await { it is SetupStep.EnterLabel && it.error == SetupMessages.JOIN_REFUSED } as SetupStep.EnterLabel
+        assertEquals(SetupMessages.JOIN_REFUSED, t.error)
+    }
+
+    @Test fun scanPermissionDeniedUsesScanWording() {
+        val vm = vm()
+        vm.onPermissionDenied(fromScan = true)
+        assertEquals(SetupMessages.SCAN_PERMISSION, (vm.step.value as SetupStep.EnterLabel).error)
+    }
 }
