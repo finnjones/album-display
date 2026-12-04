@@ -40,6 +40,10 @@ void draw565(const uint16_t* px);
 // Draws a dim test/status pattern at the current brightness (then flips when double-buffered).
 void showPattern(Pattern p);
 
+// Draws the first-time setup QR (white code and quiet zone on black) from a row-major module bit
+// array (see core/setup_qr.h), then flips when double-buffered. Sets Shown::Setup.
+void showSetupQr(const uint8_t* bits, int modules);
+
 Shown shown();
 
 }  // namespace panel

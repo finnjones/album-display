@@ -8,6 +8,7 @@
 
 #include "config.h"
 #include "core/brightness.h"
+#include "core/setup_qr.h"
 
 static_assert(PANEL_COLOR_DEPTH_BITS >= 5 && PANEL_COLOR_DEPTH_BITS <= 8, "PANEL_COLOR_DEPTH_BITS must be 5..8");
 static_assert(PANEL_DOUBLE_BUFFER == 0 || PANEL_DOUBLE_BUFFER == 1, "PANEL_DOUBLE_BUFFER must be 0 or 1");
@@ -140,6 +141,20 @@ void showPattern(Pattern p) {
     fillRect(0, 2, 2, PANEL_H - 4, 0, 0, b);
     fillRect(PANEL_W - 2, 2, 2, PANEL_H - 4, 0, 0, b);
   }
+  present();
+}
+
+void showSetupQr(const uint8_t* bits, int modules) {
+  Lock lock;
+  g_shown = Shown::Setup;
+  if (!g_dma) return;
+  g_dma->clearScreen();
+  const setup_qr::Layout l = setup_qr::layout(modules);
+  for (int y = 0; y < PANEL_H; y++)
+    for (int x = 0; x < PANEL_W; x++) {
+      const uint8_t v = setup_qr::lit(l, bits, modules, x, y) ? 255 : 0;
+      g_dma->drawPixelRGB888(x, y, v, v, v);
+    }
   present();
 }
 

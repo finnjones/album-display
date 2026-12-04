@@ -20,6 +20,7 @@
 #include "hw/ota.h"
 #include "hw/panel.h"
 #include "hw/provisioning.h"
+#include "hw/setup_qr_hw.h"
 #include "hw/shared_state.h"
 #include "hw/spotify_task.h"
 #include "hw/wallclock.h"
@@ -112,7 +113,10 @@ void tick() {
   const panel::Shown shown = panel::shown();
   switch (t.content) {
     case PanelContent::Setup:
-      if (shown != panel::Shown::Setup) panel::showPattern(panel::Pattern::Setup);
+      if (shown != panel::Shown::Setup) {
+        if (setup_qr_hw::modules() > 0) panel::showSetupQr(setup_qr_hw::bits(), setup_qr_hw::modules());
+        else panel::showPattern(panel::Pattern::Setup);
+      }
       break;
     case PanelContent::Placeholder:
       if (!bootCoverDone) {
@@ -168,6 +172,7 @@ void setup() {
 #ifndef OTA_TEST_NO_WIFI
   prov::begin();
   Serial.printf("device name %s\n", prov::deviceName().c_str());
+  setup_qr_hw::build();
 #endif
   wallclock::begin(gState.settings.tz);
 #ifndef OTA_TEST_NO_WIFI
