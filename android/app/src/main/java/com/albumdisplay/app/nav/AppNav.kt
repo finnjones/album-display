@@ -1,16 +1,33 @@
 package com.albumdisplay.app.nav
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.dropUnlessResumed
 import androidx.navigation.NavController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -28,6 +45,7 @@ import com.albumdisplay.app.settings.SettingsViewModel
 import com.albumdisplay.app.setup.SetupMode
 import com.albumdisplay.app.setup.SetupScreen
 import com.albumdisplay.app.setup.SetupViewModel
+import com.albumdisplay.app.ui.vinyl.VinylRecord
 import kotlinx.coroutines.flow.first
 
 object Routes {
@@ -60,20 +78,24 @@ fun AppNav(graph: AppGraph, onExit: () -> Unit) {
         }
         composable(Routes.SCHEDULE) {
             val vm = viewModel { ScheduleViewModel(graph.repository) }
-            ScheduleScreen(vm, onDone = { nav.popBackStack() })
+            BackWithBar(onBack = dropUnlessResumed { nav.popBackStack() }) {
+                ScheduleScreen(vm, onDone = { nav.popBackStack() })
+            }
         }
         composable(
             Routes.SETTINGS,
             arguments = listOf(navArgument("relink") { type = NavType.BoolType; defaultValue = false }),
         ) { entry ->
             val vm = viewModel { SettingsViewModel(graph.repository, graph.store, graph.signIn) }
-            SettingsScreen(
-                vm,
-                startRelink = entry.arguments?.getBoolean("relink") == true,
-                onBack = { nav.popBackStack() },
-                onOpenSetup = { nav.navigate(Routes.setup(it)) },
-                onDisplayGone = { nav.restartSetup() },
-            )
+            BackWithBar(onBack = dropUnlessResumed { nav.popBackStack() }) {
+                SettingsScreen(
+                    vm,
+                    startRelink = entry.arguments?.getBoolean("relink") == true,
+                    onBack = { nav.popBackStack() },
+                    onOpenSetup = { nav.navigate(Routes.setup(it)) },
+                    onDisplayGone = { nav.restartSetup() },
+                )
+            }
         }
         composable(
             Routes.SETUP,
@@ -95,18 +117,68 @@ fun AppNav(graph: AppGraph, onExit: () -> Unit) {
 private fun NavController.restartSetup() =
     navigate(Routes.setup(SetupMode.Full)) { popUpTo(0) { inclusive = true } }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Home under the themed bar: a small record and "Album display" in Fraunces, then Schedule and Settings icons. */
 @Composable
-private fun HomeWithBar(onSchedule: () -> Unit, onSettings: () -> Unit, content: @Composable () -> Unit) {
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Album Display") },
+internal fun HomeWithBar(onSchedule: () -> Unit, onSettings: () -> Unit, content: @Composable () -> Unit) {
+    BarScaffold(
+        bar = {
+            VinylTopBar(
+                title = "Album display",
                 actions = {
-                    TextButton(onSchedule) { Text("Schedule") }
-                    TextButton(onSettings) { Text("Settings") }
+                    IconButton(onSchedule) { Icon(Icons.Filled.DateRange, contentDescription = "Schedule") }
+                    IconButton(onSettings) { Icon(Icons.Filled.Settings, contentDescription = "Settings") }
                 },
             )
         },
+        content = content,
+    )
+}
+
+/** Schedule and Settings under the same bar, with a back arrow. The screen below carries its own heading. */
+@Composable
+internal fun BackWithBar(onBack: () -> Unit, content: @Composable () -> Unit) {
+    BarScaffold(bar = { VinylTopBar(onBack = onBack) }, content = content)
+}
+
+@Composable
+private fun BarScaffold(bar: @Composable () -> Unit, content: @Composable () -> Unit) {
+    Scaffold(
+        topBar = bar,
+        containerColor = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
     ) { inner -> Box(Modifier.padding(inner)) { content() } }
+}
+
+/**
+ * The app bar on the background colour. With [onBack] it leads with a back arrow; with a [title] it leads with a
+ * small (still) record and the title in Fraunces. Pads itself below the status bar when the app draws edge to edge.
+ */
+@Composable
+internal fun VinylTopBar(
+    title: String? = null,
+    onBack: (() -> Unit)? = null,
+    actions: @Composable RowScope.() -> Unit = {},
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .height(64.dp)
+            .padding(start = if (onBack != null) 4.dp else 20.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (onBack != null) {
+            IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+        }
+        if (title != null) {
+            VinylRecord(spinning = false, modifier = Modifier.size(26.dp))
+            Text(
+                title,
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(start = 12.dp),
+            )
+        }
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End, content = actions)
+    }
 }
