@@ -36,6 +36,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -86,8 +87,8 @@ fun HomeScreen(vm: HomeViewModel, onRelink: () -> Unit) {
 private val CardShape = RoundedCornerShape(20.dp)
 private val SleeveShape = RoundedCornerShape(4.dp)
 
-/** How far the record sits to the right of the sleeve, as a share of the cover width. */
-private const val RECORD_OFFSET = 0.30f
+/** How far the record sits to the right of the sleeve, as a share of the cover width: about half out, so the label and its centre hole clear the sleeve. */
+private const val RECORD_OFFSET = 0.54f
 
 /** The record is a touch smaller than its sleeve, as a real one is. */
 private const val RECORD_SIZE = 0.96f
@@ -246,7 +247,8 @@ private fun BackToSchedule(onClick: () -> Unit, modifier: Modifier = Modifier) {
     val teal = LocalVinyl.current.teal
     OutlinedButton(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 36.dp),
+        // looks 36 dp tall beside the status pill; the touch target is still 48 dp
+        modifier = modifier.minimumInteractiveComponentSize().heightIn(min = 36.dp),
         border = BorderStroke(1.5.dp, teal),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = teal),
         contentPadding = ButtonDefaults.TextButtonContentPadding,
@@ -403,7 +405,7 @@ private fun NoticeCard(
                     color = tone,
                 )
                 if (action != null) {
-                    Button(onClick = onAction, modifier = Modifier.heightIn(min = 44.dp)) {
+                    Button(onClick = onAction, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text(action, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
                     }
                 }
