@@ -65,6 +65,7 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.appauth)
     implementation(libs.esp.provisioning)
+    implementation(libs.play.services.code.scanner)
     implementation("org.greenrobot:eventbus:3.3.1") // the Espressif library reports connection results on it
     debugImplementation(libs.compose.ui.tooling)
 

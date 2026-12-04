@@ -42,6 +42,8 @@ sealed interface SetupStep {
         val showNameField: Boolean = false,
         /** Location toggle is off: offer a button that opens the location settings. */
         val locationOff: Boolean = false,
+        /** Show the typed-codes fields (after "Type the codes instead", an unavailable scanner, or a failed name search). */
+        val showTypedFields: Boolean = false,
     ) : SetupStep
     data object JoiningHotspot : SetupStep
     data class PickWifi(val networks: List<String>, val error: String? = null) : SetupStep
@@ -70,6 +72,8 @@ object SetupMessages {
     const val LINK_UNREACHABLE = "Couldn't reach the display to finish linking Spotify. Sign in again to retry."
     const val LINK_FAILED = "The display didn't link to Spotify. Sign in again to retry."
     const val NO_NETWORKS = "Couldn't find any Wi-Fi networks. Type your network name instead."
+    const val NOT_OUR_CODE = "That's not a display setup code. Scan the code on the display's screen."
+    const val SCANNER_UNAVAILABLE = "Couldn't open the scanner. Type the codes instead."
     const val UNEXPECTED = "Something went wrong. Please try again."
     const val SCHEDULE_FAILED = "Couldn't save the schedule to the display. Try again."
 }
@@ -102,8 +106,11 @@ class SetupViewModel(
     /** Once the name field has been shown (or a name submitted) it stays visible, so a typed value is never sent while hidden. */
     private var nameShown = false
 
+    /** Once the typed fields have been opened they stay open. Showing the name field implies them. */
+    private var typedShown = false
+
     private fun label(error: String? = null, locationOff: Boolean = false) =
-        SetupStep.EnterLabel(error, showNameField = nameShown, locationOff = locationOff)
+        SetupStep.EnterLabel(error, showNameField = nameShown, locationOff = locationOff, showTypedFields = typedShown || nameShown)
     private var display: SavedDisplay? = null
 
     private fun run(block: suspend () -> Unit) {
@@ -136,6 +143,30 @@ class SetupViewModel(
 
     /** The Spotify browser intent for the SignIn step. */
     fun signInIntent(): Intent = signIn.intent()
+
+    /** The user chose "Type the codes instead". */
+    fun showTypedCodes() {
+        val cur = _step.value as? SetupStep.EnterLabel ?: return
+        typedShown = true
+        _step.value = cur.copy(showTypedFields = true)
+    }
+
+    /** A scan finished. Ignored unless setup is still on the first step. The raw value is never logged or kept. */
+    fun onScanned(result: ScanResult) {
+        if (_step.value !is SetupStep.EnterLabel) return
+        when (result) {
+            ScanResult.Cancelled -> Unit
+            ScanResult.Unavailable -> {
+                typedShown = true
+                _step.value = label(SetupMessages.SCANNER_UNAVAILABLE)
+            }
+            is ScanResult.Code -> {
+                val codes = parseSetupQr(result.raw)
+                if (codes == null) _step.value = label(SetupMessages.NOT_OUR_CODE)
+                else submitLabel(codes.hotspotPassword, codes.setupCode, codes.networkName)
+            }
+        }
+    }
 
     /** [typedName] is the optional manually typed hotspot name; when given, the scan is skipped. */
     fun submitLabel(hotspotPassword: String, pop: String, typedName: String = "") {

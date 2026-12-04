@@ -416,7 +416,7 @@ class SetupViewModelTest {
         testScheduler.advanceTimeBy(14_000); testScheduler.runCurrent()
         assertEquals(SetupStep.JoiningHotspot, vm.step.value)
         testScheduler.advanceTimeBy(2_000); testScheduler.runCurrent()
-        assertEquals(SetupStep.EnterLabel(SetupMessages.NO_HOTSPOT, showNameField = true), vm.step.value)
+        assertEquals(SetupStep.EnterLabel(SetupMessages.NO_HOTSPOT, showNameField = true, showTypedFields = true), vm.step.value)
         assertTrue("leave" in prov.calls)
     }
 
@@ -428,5 +428,66 @@ class SetupViewModelTest {
         vm.cancel()
         assertEquals(SetupStep.EnterLabel(), vm.step.value)
         assertTrue("leave" in prov.calls)
+    }
+
+    @Test fun scanJoinsNamedHotspotWithoutSearch() {
+        val prov = FakeProvisioner().apply { locationOn = false }
+        val vm = vm(prov = prov)
+        vm.onScanned(ScanResult.Code("AD1;3F2A;pop1;hotpw1"))
+        vm.await { it is SetupStep.PickWifi }
+        assertEquals(listOf("join:AlbumDisplay-3F2A:hotpw1", "session:pop1"), prov.calls.take(2))
+        assertTrue("scanHotspots" !in prov.calls)
+    }
+
+    @Test fun scanOfForeignCodeShowsMessage() {
+        val prov = FakeProvisioner()
+        val vm = vm(prov = prov)
+        vm.onScanned(ScanResult.Code("hello"))
+        assertEquals(SetupStep.EnterLabel(error = SetupMessages.NOT_OUR_CODE), vm.step.value)
+        assertTrue(prov.calls.isEmpty())
+    }
+
+    @Test fun scanCancelledChangesNothing() {
+        val vm = vm()
+        vm.onScanned(ScanResult.Cancelled)
+        assertEquals(SetupStep.EnterLabel(), vm.step.value)
+    }
+
+    @Test fun scannerUnavailableOpensTypedFields() {
+        val vm = vm()
+        vm.onScanned(ScanResult.Unavailable)
+        assertEquals(SetupStep.EnterLabel(error = SetupMessages.SCANNER_UNAVAILABLE, showTypedFields = true), vm.step.value)
+    }
+
+    @Test fun typedFieldsStayOpen() {
+        val vm = vm(prov = FakeProvisioner().apply { join = false })
+        vm.showTypedCodes()
+        assertTrue((vm.step.value as SetupStep.EnterLabel).showTypedFields)
+        vm.submitLabel("pw", "pop")
+        val s = vm.await { it is SetupStep.EnterLabel && it.error != null } as SetupStep.EnterLabel
+        assertTrue(s.showTypedFields)
+    }
+
+    @Test fun nameFieldImpliesTypedFields() {
+        val vm = vm(prov = FakeProvisioner().apply { hotspots = emptyList() })
+        vm.submitLabel("pw", "pop")
+        val s = vm.await { it is SetupStep.EnterLabel && it.error != null } as SetupStep.EnterLabel
+        assertTrue(s.showNameField)
+        assertTrue(s.showTypedFields)
+    }
+
+    @Test fun scanIgnoredWhenNotOnFirstStep() {
+        val prov = FakeProvisioner()
+        val vm = vm(prov = prov)
+        vm.onScanned(ScanResult.Code("AD1;3F2A;pop1;hotpw1"))
+        vm.await { it is SetupStep.PickWifi }
+        val before = prov.calls.toList()
+        vm.onScanned(ScanResult.Code("AD1;AAAA;x;y"))
+        assertTrue(vm.step.value is SetupStep.PickWifi)
+        assertEquals(before, prov.calls.toList())
+    }
+
+    @Test fun scanCodeToStringHidesRaw() {
+        assertTrue("secret" !in ScanResult.Code("secret").toString())
     }
 }

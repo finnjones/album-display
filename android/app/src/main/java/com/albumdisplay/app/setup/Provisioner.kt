@@ -50,6 +50,13 @@ fun requiredSetupPermissions(sdk: Int): List<String> {
     return if (sdk >= 33) location + Manifest.permission.NEARBY_WIFI_DEVICES else location // minSdk 29
 }
 
+/**
+ * The scan path names the hotspot from the QR code, so it never searches for it: ESPDevice.connectWiFiDevice joins through
+ * WifiNetworkSpecifier on API 29+ with no location check, so only NEARBY_WIFI_DEVICES (API 33+) is asked for.
+ */
+fun scanSetupPermissions(sdk: Int): List<String> =
+    if (sdk >= 33) listOf(Manifest.permission.NEARBY_WIFI_DEVICES) else emptyList()
+
 private val KEY_RE = Regex("[0-9a-f]{64}")
 
 /** EventBus subscriber: the library posts connection results there. Must be public for EventBus's reflective invoke. */

@@ -26,6 +26,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -38,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.albumdisplay.app.api.Schedule
+import kotlinx.coroutines.launch
 
 private val Body = TextStyle(fontSize = 16.sp)
 
@@ -91,8 +94,25 @@ private fun EnterLabelStep(s: SetupStep.EnterLabel, vm: SetupViewModel, onCancel
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         if (granted.values.all { it }) vm.submitLabel(hotspotPw, pop, netName) else vm.onPermissionDenied()
     }
+    val scanner = remember { PlayServicesQrScanner(context) }
+    val scope = rememberCoroutineScope()
+    val startScan = { scope.launch { vm.onScanned(scanner.scan()) }; Unit }
+    val askToScan = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        if (granted.values.all { it }) startScan() else vm.onPermissionDenied()
+    }
     Heading("Set up your display")
-    Para("Plug in the display. Then type the two codes printed on its label.")
+    Para("Scan the code on the display. It's on the display's screen while it waits to be set up.")
+    Button({
+        val needed = scanSetupPermissions(Build.VERSION.SDK_INT)
+        if (needed.isEmpty()) startScan() else askToScan.launch(needed.toTypedArray())
+    }, Modifier.fillMaxWidth()) { Text("Scan the code on the display", style = Body) }
+    if (!s.showTypedFields) {
+        Err(s.error)
+        TextButton({ vm.showTypedCodes() }, Modifier.fillMaxWidth()) { Text("Type the codes instead", style = Body) }
+        TextButton(onCancel, Modifier.fillMaxWidth()) { Text("Cancel", style = Body) }
+        return
+    }
+    Para("Type the two codes from the display's label.")
     OutlinedTextField(
         hotspotPw, { hotspotPw = it }, Modifier.fillMaxWidth(), singleLine = true,
         label = { Text("Display Wi-Fi password") }, textStyle = Body,
