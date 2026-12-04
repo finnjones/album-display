@@ -67,7 +67,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.albumdisplay.app.api.Schedule
 import com.albumdisplay.app.ui.theme.LocalVinyl
 import com.albumdisplay.app.ui.vinyl.SpinningRecord
+import com.albumdisplay.app.ui.vinyl.OutlinePill
+import com.albumdisplay.app.ui.vinyl.PrimaryPill
+import com.albumdisplay.app.ui.vinyl.QuietAction
 import com.albumdisplay.app.ui.vinyl.StripeBand
+import com.albumdisplay.app.ui.vinyl.actionText
 import com.albumdisplay.app.ui.vinyl.recordRim
 import kotlinx.coroutines.launch
 
@@ -353,40 +357,7 @@ private fun Err(text: String?) {
 }
 
 @Composable
-private fun actionText(): TextStyle =
-    MaterialTheme.typography.labelLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold)
-
-@Composable
 private fun fieldText(): TextStyle = MaterialTheme.typography.bodyLarge
-
-@Composable
-private fun PrimaryPill(text: String, onClick: () -> Unit, enabled: Boolean = true) {
-    Button(onClick, Modifier.fillMaxWidth().heightIn(min = 56.dp), enabled = enabled) {
-        Text(text, style = actionText())
-    }
-}
-
-/** A secondary full-width pill: outlined in teal (meets 3:1 as a boundary and 4.5:1 as text). */
-@Composable
-private fun OutlinePill(text: String, onClick: () -> Unit) {
-    val teal = LocalVinyl.current.teal
-    OutlinedButton(
-        onClick,
-        Modifier.fillMaxWidth().heightIn(min = 56.dp),
-        border = BorderStroke(1.5.dp, teal),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = teal),
-    ) { Text(text, style = actionText()) }
-}
-
-/** A text-only action. [color] is teal or secondary text: never primary, which is under 4.5:1 on the background. */
-@Composable
-private fun QuietAction(text: String, onClick: () -> Unit, color: Color) {
-    TextButton(
-        onClick,
-        Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        colors = ButtonDefaults.textButtonColors(contentColor = color),
-    ) { Text(text, style = actionText()) }
-}
 
 /** Field outlines in secondary text (Track would be under 3:1); focused in the text colour. */
 @Composable

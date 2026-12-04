@@ -10,9 +10,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -25,7 +25,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.albumdisplay.app.api.Info
 import com.albumdisplay.app.setup.SetupMode
+import com.albumdisplay.app.ui.theme.LocalVinyl
+import com.albumdisplay.app.ui.vinyl.DestructivePill
+import com.albumdisplay.app.ui.vinyl.OutlinePill
+import com.albumdisplay.app.ui.vinyl.PrimaryPill
+import com.albumdisplay.app.ui.vinyl.StripeBand
+import com.albumdisplay.app.ui.vinyl.VinylCard
+import com.albumdisplay.app.ui.vinyl.actionText
 
 /** [startRelink] opens the Spotify sign-in once on arrival (Home's "Link Spotify" button). */
 @Composable
@@ -58,34 +66,95 @@ fun SettingsScreen(
         }
     }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text("Settings", style = MaterialTheme.typography.headlineSmall)
-        info?.let {
-            Text(it.name, style = MaterialTheme.typography.titleMedium)
-            Text("Firmware ${it.firmware}", style = MaterialTheme.typography.bodySmall)
-        }
-        if (ui.spotify.isNotEmpty()) Text("Spotify: ${spotifyLabel(ui.spotify)}")
-        ui.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        ui.notice?.let { Text(it) }
+    SettingsContent(
+        ui,
+        info,
+        confirmReset,
+        busyDisabled = ui.busy,
+        onRelinkSpotify = { signIn.launch(vm.signInIntent()) },
+        onUnlink = vm::unlinkSpotify,
+        onChangeWifi = vm::changeWifi,
+        onAskReset = { confirmReset = true },
+        onForget = vm::forgetDisplay,
+        onCancelReset = { confirmReset = false },
+        onConfirmReset = { confirmReset = false; vm.resetDisplay() },
+    )
+}
 
-        Button({ signIn.launch(vm.signInIntent()) }, Modifier.fillMaxWidth(), enabled = !ui.busy) { Text("Re-link Spotify") }
-        OutlinedButton(vm::unlinkSpotify, Modifier.fillMaxWidth(), enabled = !ui.busy) { Text("Unlink Spotify") }
-        OutlinedButton(vm::changeWifi, Modifier.fillMaxWidth(), enabled = !ui.busy) { Text("Change Wi-Fi") }
-        OutlinedButton({ confirmReset = true }, Modifier.fillMaxWidth(), enabled = !ui.busy) { Text("Reset display") }
-        OutlinedButton(vm::forgetDisplay, Modifier.fillMaxWidth(), enabled = !ui.busy) { Text("Forget this display") }
-        TextButton(onBack, Modifier.fillMaxWidth()) { Text("Back") }
+@Composable
+fun SettingsContent(
+    ui: SettingsUi,
+    info: Info?,
+    confirmReset: Boolean,
+    busyDisabled: Boolean,
+    onRelinkSpotify: () -> Unit,
+    onUnlink: () -> Unit,
+    onChangeWifi: () -> Unit,
+    onAskReset: () -> Unit,
+    onForget: () -> Unit,
+    onCancelReset: () -> Unit,
+    onConfirmReset: () -> Unit,
+) {
+    val enabled = !busyDisabled
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            StripeBand()
+            Column(
+                Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                Text("Settings", style = MaterialTheme.typography.headlineMedium)
+                if (info != null || ui.spotify.isNotEmpty()) {
+                    VinylCard(spacing = 6.dp) {
+                        info?.let {
+                            Text(it.name, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Firmware ${it.firmware}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (ui.spotify.isNotEmpty()) {
+                            Text(
+                                "Spotify: ${spotifyLabel(ui.spotify)}",
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.padding(top = if (info != null) 6.dp else 0.dp),
+                            )
+                        }
+                    }
+                }
+                ui.error?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error) }
+                ui.notice?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
+
+                VinylCard {
+                    PrimaryPill("Re-link Spotify", onRelinkSpotify, enabled)
+                    DestructivePill("Unlink Spotify", onUnlink, enabled)
+                }
+                VinylCard {
+                    OutlinePill("Change Wi-Fi", onChangeWifi, enabled)
+                    DestructivePill("Reset display", onAskReset, enabled)
+                    DestructivePill("Forget this display", onForget, enabled)
+                }
+            }
+        }
     }
 
     if (confirmReset) {
+        val teal = LocalVinyl.current.teal
         AlertDialog(
-            onDismissRequest = { confirmReset = false },
+            onDismissRequest = onCancelReset,
             title = { Text("Reset the display?") },
             text = { Text("This erases the display's Wi-Fi and Spotify details. You will need to set it up again.") },
-            confirmButton = { TextButton({ confirmReset = false; vm.resetDisplay() }) { Text("Reset") } },
-            dismissButton = { TextButton({ confirmReset = false }) { Text("Cancel") } },
+            confirmButton = {
+                TextButton(onConfirmReset, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+                    Text("Reset", style = actionText())
+                }
+            },
+            dismissButton = {
+                TextButton(onCancelReset, colors = ButtonDefaults.textButtonColors(contentColor = teal)) {
+                    Text("Cancel", style = actionText())
+                }
+            },
         )
     }
 }
