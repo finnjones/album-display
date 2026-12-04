@@ -3,7 +3,6 @@ package com.albumdisplay.app.ui.vinyl
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,7 +18,10 @@ import org.junit.Test
 
 class VinylPiecesSnapshotTest {
     @get:Rule
-    val paparazzi = Paparazzi(deviceConfig = DeviceConfig.PIXEL_5.copy(screenHeight = 480))
+    val paparazzi = Paparazzi(
+        deviceConfig = DeviceConfig.PIXEL_5.copy(screenHeight = 690),
+        renderingMode = com.android.ide.common.rendering.api.SessionParams.RenderingMode.SHRINK,
+    )
 
     @Composable
     private fun Pieces() {
@@ -28,7 +30,7 @@ class VinylPiecesSnapshotTest {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             StripeBand()
-            Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 VinylRecord(spinning = false, modifier = Modifier.size(160.dp))
                 SpinningRecord()
             }

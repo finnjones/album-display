@@ -9,9 +9,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -30,18 +30,17 @@ private val Hole = Color(0xFFF3E6CC)
 fun VinylRecord(spinning: Boolean, modifier: Modifier = Modifier) {
     val label = LocalVinyl.current.decorativeOrange
     val turning = spinning && animationsEnabled()
-    val angle = if (turning) {
-        val t = rememberInfiniteTransition(label = "record")
-        val a by t.animateFloat(
+    val angle: State<Float>? = if (turning) {
+        rememberInfiniteTransition(label = "record").animateFloat(
             initialValue = 0f,
             targetValue = 360f,
             animationSpec = infiniteRepeatable(tween(RECORD_TURN_MS, easing = LinearEasing), RepeatMode.Restart),
             label = "angle",
         )
-        a
-    } else 0f
+    } else null
 
-    Canvas(modifier.rotate(angle)) {
+    // the angle is read in the graphics layer (draw phase), so no recomposition per frame
+    Canvas(modifier.graphicsLayer { rotationZ = angle?.value ?: 0f }) {
         val r = size.minDimension / 2f
         val c = Offset(size.width / 2f, size.height / 2f)
         drawCircle(Disc, r, c)
