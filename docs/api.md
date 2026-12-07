@@ -59,13 +59,15 @@ the new image the one it boots. A bad file never replaces the running one.
 | --- | --- | --- |
 | `200` | - | Installed: `{"ok":true,"build":<n>}`. The display restarts about half a second later. |
 | `400` | `bad_request` | `Content-Length` missing, not a number, or the signature header is missing or malformed |
-| `400` | `size_mismatch` | Fewer bytes arrived than `Content-Length` announced |
 | `401` | `unauthorized` | Wrong or missing `X-Device-Key` |
-| `408` | `timeout` | No body bytes for 15 s. Usually the display just drops the connection instead (it gives up after 5 s of silence), so treat a dropped connection during the upload the same way |
 | `409` | `busy` | The setup hotspot is up, or another update is running or about to restart |
 | `413` | `too_large` | The file is empty or larger than the spare slot (1,966,080 bytes) |
 | `422` | `bad_signature` | The signature does not match the file |
 | `500` | `write_failed` | Flash write failed, or the written image was rejected |
+
+If no body data arrives for 15 s, or the connection drops before the whole file is in, the display
+drops the connection after 15 s without data and discards the partial file; there is no HTTP answer
+to read, so send again.
 
 After any non-`200` result the running firmware is untouched and the display is back to normal
 (Spotify polling resumes, the picture is redrawn); a new `POST /update` is accepted at once. While

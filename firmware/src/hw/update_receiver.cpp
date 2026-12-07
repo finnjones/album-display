@@ -45,6 +45,17 @@ void releaseResources() {
   }
 }
 
+// After a failed or abandoned update (handle already released): make the spare slot unbootable by
+// erasing its first sector, so a complete but unsigned image cannot be picked up by the bootloader's
+// fallback. Never the running slot, at most once per update (gPart is cleared), never after a commit.
+void invalidateSlot() {
+  const esp_partition_t* part = gPart;
+  gPart = nullptr;
+  if (!part || part == esp_ota_get_running_partition()) return;
+  const esp_err_t rc = esp_partition_erase_range(part, 0, 4096);
+  if (rc != ESP_OK) Serial.printf("update: could not erase the spare slot header (%d)\n", (int)rc);
+}
+
 void fail(Finish f) {
   if (!gFailed) {
     gFailed = true;
@@ -171,8 +182,13 @@ update_policy::Verdict finish() {
     }
   }
 
-  if (f != Finish::Ok) releaseResources();
-  else gCommitted = true;
+  if (f != Finish::Ok) {
+    releaseResources();
+    invalidateSlot();
+  } else {
+    gCommitted = true;
+    gPart = nullptr;
+  }
   gActive = false;
   return update_policy::verdict(f);
 }
@@ -180,6 +196,7 @@ update_policy::Verdict finish() {
 void abort() {
   if (!gActive) return;
   releaseResources();
+  invalidateSlot();
   gActive = false;
 }
 

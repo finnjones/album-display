@@ -272,6 +272,9 @@ void startUpdate() {
   gUpd.accepted = true;
   gUpd.total = rq.contentLength;
   gUpd.lastByteMs = millis();
+  // The body loop waits this long for each byte (Stream::setTimeout, milliseconds); handleClient()
+  // sets it back to 5 s for the next request. Flash erases can stall Wi-Fi for seconds.
+  gServer.client().setTimeout(update_policy::STALL_MS);
   ota::setUploading(true);
   panel::showUpdateProgress(0);
   Serial.printf("update: receiving %u bytes\n", (unsigned)gUpd.total);
@@ -313,6 +316,7 @@ void handleUpdate() {
   const UpdateRequest req = gUpd;
   gUpd = UpdateRequest();
   if (!req.seen) {  // no raw body reached us (e.g. a multipart request)
+    if (!authorized()) return;
     sendError(400, "bad_request");
     return;
   }
