@@ -108,6 +108,22 @@ class SetupViewModel(
     private var networks: List<String> = emptyList()
     private var displayName: String = ""
     private var deviceKey: String? = null
+
+    /**
+     * The first join's hotspot password and setup code, held only so a failed Wi-Fi attempt can re-make the hotspot
+     * connection. Private fields only (never in a step, a log or saved state); cleared by [clearJoinSecrets].
+     */
+    private var hotspotPassword: String? = null
+    private var setupCode: String? = null
+
+    /** The library drops the hotspot link after every failed Wi-Fi attempt, so the next one must rejoin first. */
+    private var needsRejoin = false
+
+    private fun clearJoinSecrets() {
+        hotspotPassword = null
+        setupCode = null
+        needsRejoin = false
+    }
     /** Once the name field has been shown (or a name submitted) it stays visible, so a typed value is never sent while hidden. */
     private var nameShown = false
 
@@ -143,7 +159,7 @@ class SetupViewModel(
             is SetupStep.FindingDisplay -> _step.value = SetupStep.FindingDisplay(msg)
             else -> { _step.value = label(msg) }
         }
-        if (_step.value is SetupStep.EnterLabel) provisioner.leaveHotspot()
+        if (_step.value is SetupStep.EnterLabel) { clearJoinSecrets(); provisioner.leaveHotspot() }
     }
 
     /** Runtime permission request was refused. */
@@ -206,6 +222,9 @@ class SetupViewModel(
                 return@run
             }
             displayName = ssid
+            this.hotspotPassword = hotspotPassword
+            setupCode = pop.trim()
+            needsRejoin = false
             if (!provisioner.joinHotspot(ssid, hotspotPassword)) return@run backToLabel(if (viaScan) SetupMessages.SCAN_JOIN_REFUSED else SetupMessages.JOIN_REFUSED)
             if (!provisioner.startSession(pop.trim())) return@run backToLabel(SetupMessages.WRONG_POP)
             // Read the key now, inside the secure session: once the display reports Wi-Fi connected the library
@@ -218,6 +237,7 @@ class SetupViewModel(
     }
 
     private fun backToLabel(error: String) {
+        clearJoinSecrets()
         provisioner.leaveHotspot()
         _step.value = label(error)
     }
@@ -226,7 +246,17 @@ class SetupViewModel(
         if (_step.value !is SetupStep.PickWifi) return
         _step.value = SetupStep.SendingWifi
         run {
-            when (provisioner.sendWifi(ssid, password)) {
+            if (needsRejoin) {
+                val pw = hotspotPassword
+                val pop = setupCode
+                if (pw == null || pop == null) return@run backToLabel(SetupMessages.UNEXPECTED)
+                if (!provisioner.joinHotspot(displayName, pw)) return@run backToLabel(if (viaScan) SetupMessages.SCAN_JOIN_REFUSED else SetupMessages.JOIN_REFUSED)
+                if (!provisioner.startSession(pop)) return@run backToLabel(SetupMessages.WRONG_POP)
+                needsRejoin = false
+            }
+            val result = provisioner.sendWifi(ssid, password)
+            if (result != ProvResult.Ok) needsRejoin = true
+            when (result) {
                 ProvResult.WrongPassword -> _step.value = SetupStep.PickWifi(networks, SetupMessages.WRONG_WIFI_PASSWORD)
                 ProvResult.NetworkNotFound -> _step.value = SetupStep.PickWifi(networks, SetupMessages.NETWORK_NOT_FOUND)
                 ProvResult.Failed -> _step.value = SetupStep.PickWifi(networks, SetupMessages.WIFI_FAILED)
@@ -243,6 +273,7 @@ class SetupViewModel(
     private suspend fun afterWifiAccepted() {
         val saved = if (mode == SetupMode.WifiOnly) store.saved.first() else null
         val key = deviceKey ?: saved?.deviceKey
+        clearJoinSecrets()
         provisioner.leaveHotspot()
         if (key == null) return backToLabel(SetupMessages.NO_KEY)
         deviceKey = key
@@ -320,11 +351,13 @@ class SetupViewModel(
     /** Back out of the flow: closes any hotspot link. */
     fun cancel() {
         job?.cancel()
+        clearJoinSecrets()
         provisioner.leaveHotspot()
         _step.value = label()
     }
 
     override fun onCleared() {
+        clearJoinSecrets()
         provisioner.leaveHotspot()
         super.onCleared()
     }

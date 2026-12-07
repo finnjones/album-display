@@ -56,14 +56,19 @@ private class FakeProvisioner : Provisioner {
     var locationOn = true
     override fun locationEnabled(): Boolean = locationOn
     override suspend fun scanHotspots(): List<String> { calls += "scanHotspots"; if (hangScan) awaitCancellation(); return hotspots }
-    override suspend fun joinHotspot(ssid: String, password: String): Boolean { calls += "join:$ssid:$password"; if (throwOnJoin) throw SecurityException("no permission"); return join }
-    override suspend fun startSession(pop: String): Boolean { calls += "session:$pop"; return session }
+    override suspend fun joinHotspot(ssid: String, password: String): Boolean { calls += "join:$ssid:$password"; if (throwOnJoin) throw SecurityException("no permission"); linkUp = join; return join }
+    override suspend fun startSession(pop: String): Boolean { calls += "session:$pop"; return session && linkUp }
     override suspend fun scanNetworks(): List<String> { calls += "scan"; return networks }
     override suspend fun sendWifi(ssid: String, password: String): ProvResult {
         calls += "send:$ssid:$password"
         wifiSent = true
-        return if (sendResults.size > 1) sendResults.removeFirst() else sendResults.first()
+        if (!linkUp) return ProvResult.Failed
+        val r = if (sendResults.size > 1) sendResults.removeFirst() else sendResults.first()
+        // The library drops the hotspot link on every failure result as well as on success.
+        if (r != ProvResult.Ok) linkUp = false
+        return r
     }
+    var linkUp = false
     /** Faithful to the library: once Wi-Fi has been sent the session and hotspot link are gone, so the read fails. */
     var wifiSent = false
     override suspend fun readDeviceKey(): String? { calls += "readKey"; return if (wifiSent) null else key }
@@ -192,6 +197,66 @@ class SetupViewModelTest {
         vm.chooseWifi("Home", "good")
         vm.await { it is SetupStep.SignIn }
         assertTrue(prov.calls.contains("send:Home:good"))
+    }
+
+    @Test fun retry_after_failed_wifi_rejoins_hotspot_and_reopens_session_first() {
+        val prov = FakeProvisioner().apply { sendResults.clear(); sendResults += ProvResult.WrongPassword; sendResults += ProvResult.Ok }
+        val vm = vm(prov = prov).toPickWifi()
+        vm.chooseWifi("Home", "bad")
+        vm.await { it is SetupStep.PickWifi && it.error != null }
+        vm.chooseWifi("Home", "good")
+        vm.await { it is SetupStep.SignIn }
+        assertEquals(
+            listOf(
+                "scanHotspots", "join:$SSID:hotspotpw", "session:pop123", "readKey", "scan", "send:Home:bad",
+                "join:$SSID:hotspotpw", "session:pop123", "send:Home:good", "leave",
+            ),
+            prov.calls,
+        )
+    }
+
+    @Test fun rejoin_refused_on_retry_returns_to_label() {
+        val prov = FakeProvisioner().apply { sendResults.clear(); sendResults += ProvResult.WrongPassword }
+        val vm = vm(prov = prov).toPickWifi()
+        vm.chooseWifi("Home", "bad")
+        vm.await { it is SetupStep.PickWifi && it.error != null }
+        prov.join = false
+        vm.chooseWifi("Home", "good")
+        val s = vm.await { it is SetupStep.EnterLabel && it.error != null } as SetupStep.EnterLabel
+        assertEquals(SetupMessages.JOIN_REFUSED, s.error)
+        assertEquals(1, prov.calls.count { it.startsWith("send") })
+    }
+
+    @Test fun rejoin_refused_after_scan_uses_scan_wording() {
+        val prov = FakeProvisioner().apply { sendResults.clear(); sendResults += ProvResult.Failed }
+        val vm = vm(prov = prov)
+        vm.onScanned(ScanResult.Code("AD1;3F2A;pop1;hotpw1"))
+        vm.await { it is SetupStep.PickWifi }
+        vm.chooseWifi("Home", "x")
+        vm.await { it is SetupStep.PickWifi && it.error != null }
+        prov.join = false
+        vm.chooseWifi("Home", "x")
+        assertEquals(SetupMessages.SCAN_JOIN_REFUSED, (vm.await { it is SetupStep.EnterLabel && it.error != null } as SetupStep.EnterLabel).error)
+    }
+
+    @Test fun rejoin_wrong_setup_code_on_retry_returns_to_label() {
+        val prov = FakeProvisioner().apply { sendResults.clear(); sendResults += ProvResult.NetworkNotFound }
+        val vm = vm(prov = prov).toPickWifi()
+        vm.chooseWifi("Nope", "x")
+        vm.await { it is SetupStep.PickWifi && it.error != null }
+        prov.session = false
+        vm.chooseWifi("Home", "x")
+        assertEquals(SetupMessages.WRONG_POP, (vm.await { it is SetupStep.EnterLabel && it.error != null } as SetupStep.EnterLabel).error)
+    }
+
+    @Test fun nothing_is_rejoined_after_cancel() {
+        val prov = FakeProvisioner().apply { sendResults.clear(); sendResults += ProvResult.WrongPassword }
+        val vm = vm(prov = prov).toPickWifi()
+        vm.chooseWifi("Home", "bad")
+        vm.await { it is SetupStep.PickWifi && it.error != null }
+        vm.cancel()
+        vm.chooseWifi("Home", "x")
+        assertEquals(1, prov.calls.count { it.startsWith("join") })
     }
 
     @Test fun network_not_found_and_failed_have_plain_messages() {
