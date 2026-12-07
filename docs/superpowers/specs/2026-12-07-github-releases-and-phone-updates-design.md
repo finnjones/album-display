@@ -1,6 +1,8 @@
 # Public GitHub repo, app self-update, and display updates from the phone — design
 
-Date: 2026-12-07. Status: **draft, waiting for the owner's approval.**
+Date: 2026-12-07. Status: **approved by the owner on 2026-12-07** ("Yes, approve"), including: publish as
+`finnjones/album-display`; keep the full history; merge `android-app` into `master`; install the
+GitHub CLI with the owner signing in themselves.
 Builds on: `docs/superpowers/specs/2026-12-04-qr-setup-and-vinyl-lounge-design.md`, `docs/api.md`,
 `docs/acceptance-qr-setup.md`.
 
