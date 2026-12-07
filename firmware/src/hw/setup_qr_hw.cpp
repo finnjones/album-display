@@ -7,7 +7,6 @@
 
 #include "core/setup_qr.h"
 #include "hw/provisioning.h"
-#include "secrets.h"
 
 namespace setup_qr_hw {
 
@@ -32,7 +31,7 @@ void copyModules(esp_qrcode_handle_t qr) {
 bool build() {
   g_modules = 0;
   g_pending = 0;
-  const std::string text = setup_qr::payload(prov::deviceName(), PROV_POP, PROV_AP_PASS);
+  const std::string text = setup_qr::payload(prov::deviceName(), prov::setupCode(), prov::apPassword());
   bool ok = false;
   if (!text.empty()) {
     esp_qrcode_config_t cfg = {&copyModules, 10, ESP_QRCODE_ECC_LOW};

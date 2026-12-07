@@ -3,8 +3,7 @@
 
 #define DEV_WIFI_SSID "your-wifi-ssid"
 #define DEV_WIFI_PASS "your-wifi-password"
-#define PROV_POP "change-me-provisioning-pop"
-#define PROV_AP_PASS "change-me-provisioning-ap-pass"
+// No setup code or hotspot password here: each display makes its own and shows them in its setup QR.
 #define OTA_PASS "change-me-ota-pass"
 
 // Dev smoke test only (Task 7 main.cpp, removed in Task 12): Spotify link from tools/spotify_pkce_check.py

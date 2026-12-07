@@ -25,6 +25,10 @@ void setBeforeHotspot(void (*fn)());
 const std::string& deviceKey();
 // "AlbumDisplay-XXXX" from the last two bytes of the STA MAC (uppercase hex).
 const std::string& deviceName();
+// Per-display setup code (8 chars) and hotspot password (10 chars), made on first boot and kept in
+// NVS ("album"/"setup_code", "ap_pass"). Valid after begin(); shown only in the setup QR.
+const std::string& setupCode();
+const std::string& apPassword();
 
 // Erases Wi-Fi credentials, the "album" NVS namespace and the cached cover, then restarts.
 void factoryReset();

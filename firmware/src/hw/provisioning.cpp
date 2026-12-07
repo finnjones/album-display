@@ -14,8 +14,8 @@
 #include <atomic>
 
 #include "hw/cover_store.h"
+#include "core/setup_secrets.h"
 #include "hw/nvs_store.h"
-#include "secrets.h"
 
 // Uses ESP-IDF's network_provisioning component (the Arduino WiFiProv wrapper uses the same one):
 // the wrapper cannot register a custom endpoint, reset after a failed attempt, or stop on our timer.
@@ -37,6 +37,7 @@ constexpr const char* KEY_ENDPOINT = "device-key";
 NvsStore store("album");
 std::string gKey;
 std::string gName;
+setup_secrets::Secrets gSecrets;  // never logged; shown only in the setup QR
 
 // Written by event/handler tasks, read by loop().
 std::atomic<bool> evEnd{false};
@@ -79,6 +80,10 @@ void loadOrCreateKey() {
   gKey = toHex(raw, sizeof(raw));
   if (!store.putString("dev_key", gKey)) Serial.println("prov: WARNING could not persist device key");
 }
+
+void fillRandom(uint8_t* out, size_t n) { esp_fill_random(out, n); }
+
+void loadOrCreateSecrets() { gSecrets = setup_secrets::loadOrCreate(store, fillRandom); }
 
 void makeName() {
   uint8_t mac[6] = {0};
@@ -157,7 +162,8 @@ void startHotspot(uint32_t now) {
 
   bool ok = network_prov_mgr_disable_auto_stop(1000) == ESP_OK &&
             network_prov_mgr_endpoint_create(KEY_ENDPOINT) == ESP_OK &&
-            network_prov_mgr_start_provisioning(NETWORK_PROV_SECURITY_1, PROV_POP, gName.c_str(), PROV_AP_PASS) == ESP_OK &&
+            network_prov_mgr_start_provisioning(NETWORK_PROV_SECURITY_1, gSecrets.setupCode.c_str(), gName.c_str(),
+                                                   gSecrets.apPassword.c_str()) == ESP_OK &&
             network_prov_mgr_endpoint_register(KEY_ENDPOINT, keyHandler, nullptr) == ESP_OK;
   if (!ok) {
     Serial.println("prov: hotspot start failed");
@@ -186,6 +192,8 @@ void startMdns() {
 
 const std::string& deviceKey() { return gKey; }
 const std::string& deviceName() { return gName; }
+const std::string& setupCode() { return gSecrets.setupCode; }
+const std::string& apPassword() { return gSecrets.apPassword; }
 bool online() { return gOnline; }
 bool hotspotUp() { return gHotspot; }
 bool hasSavedWifi() { return hasSavedCredentials(); }
@@ -200,6 +208,7 @@ void begin() {
   if (gBegun) return;
   gBegun = true;
   loadOrCreateKey();
+  loadOrCreateSecrets();
   makeName();
 #ifdef DEV_LOG_KEY
   devLogHw().printf("prov: device key %s\n", gKey.c_str());  // hardware UART only, never the Wi-Fi log
@@ -275,6 +284,8 @@ void loop(uint32_t now) {
   }
 }
 
+// Clears the "album" namespace, which holds the setup code and hotspot password, so the display
+// makes new ones on the next boot (the QR then shows the new pair).
 void factoryReset() {
   Serial.println("prov: factory reset");
   if (gHotspot) network_prov_mgr_stop_provisioning();
