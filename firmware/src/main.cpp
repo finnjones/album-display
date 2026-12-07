@@ -23,6 +23,7 @@
 #include "hw/setup_qr_hw.h"
 #include "hw/shared_state.h"
 #include "hw/spotify_task.h"
+#include "hw/update_receiver.h"
 #include "hw/wallclock.h"
 #include "hw/web_api.h"
 
@@ -110,6 +111,10 @@ void tick() {
 
   PanelTarget t = panelTarget(setupMode, pd.on, hasCover, brightness);
   uint8_t pct = t.brightnessPct;
+  if (update_receiver::active()) {  // an update owns the panel: keep its brightness following power, draw nothing else
+    panel::setBrightnessPct(pct);
+    return;
+  }
   const panel::Shown shown = panel::shown();
   switch (t.content) {
     case PanelContent::Setup:

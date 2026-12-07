@@ -36,6 +36,11 @@ Verdict verdict(Finish f);
 // True once STALL_MS have passed since lastByteMs; safe across the 32-bit wrap.
 bool stalled(uint32_t lastByteMs, uint32_t nowMs);
 
+// A Content-Length header value: digits only, fits in uint32_t. False on anything else (out is
+// then unspecified). The web server's own parser reads a signed int and accepts junk, so the
+// display parses the header itself.
+bool parseContentLength(const std::string& value, uint32_t& out);
+
 // 0..100, clamped; total 0 gives 0.
 int percent(uint32_t done, uint32_t total);
 

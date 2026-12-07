@@ -158,6 +158,24 @@ void showSetupQr(const uint8_t* bits, int modules) {
   present();
 }
 
+void showUpdateProgress(int pct) {
+  Lock lock;
+  if (!g_dma || g_brightnessPct <= 0) return;
+  if (pct < 0) pct = 0;
+  if (pct > 100) pct = 100;
+  constexpr int W = 48, H = 6;
+  constexpr int X = (PANEL_W - W) / 2, Y = 29;
+  g_shown = Shown::Nothing;
+  g_dma->clearScreen();
+  const uint8_t edge = 96;  // the frame stays distinct from the white fill at every colour depth
+  fillRect(X, Y, W, 1, edge, edge, edge);
+  fillRect(X, Y + H - 1, W, 1, edge, edge, edge);
+  fillRect(X, Y + 1, 1, H - 2, edge, edge, edge);
+  fillRect(X + W - 1, Y + 1, 1, H - 2, edge, edge, edge);
+  fillRect(X + 1, Y + 1, (W - 2) * pct / 100, H - 2, 255, 255, 255);
+  present();
+}
+
 Shown shown() {
   Lock lock;
   return g_shown;

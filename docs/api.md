@@ -16,6 +16,7 @@ answers `401 {"error":"unauthorized"}`. Bad input gives `400 {"error":"<reason>"
 | `POST /spotify` | `{"clientId":"…","refreshToken":"…"}` | `204` |
 | `DELETE /spotify` | - | `204` |
 | `POST /reset` | - | `202`, then factory reset and reboot into setup |
+| `POST /update` | raw firmware file, see below | `200 {"ok":true,"build":<n>}`, then the display restarts |
 
 ## Notes
 
@@ -40,6 +41,39 @@ answers `401 {"error":"unauthorized"}`. Bad input gives `400 {"error":"<reason>"
 - While the panel is off (schedule or manual), the display does not poll Spotify; it polls once
   as soon as it is on again.
 
+## `POST /update`
+
+Installs a new display firmware. Headers (all required):
+
+- `X-Device-Key: <64 hex>` as for every route.
+- `Content-Type: application/octet-stream` (anything but `multipart/*`).
+- `Content-Length: <bytes>`: the exact size of the file. Chunked bodies are refused.
+- `X-Update-Signature: <88 characters>`: standard base64 with padding of the 64-byte raw `r||s`
+  ECDSA P-256 signature over the SHA-256 of the whole file. No spaces or line breaks.
+
+The body is the raw firmware file. The display writes it to the spare slot as it arrives, checks the
+byte count and then the signature (against a public key built into the display) and only then makes
+the new image the one it boots. A bad file never replaces the running one.
+
+| Status | `error` | Meaning |
+| --- | --- | --- |
+| `200` | - | Installed: `{"ok":true,"build":<n>}`. The display restarts about half a second later. |
+| `400` | `bad_request` | `Content-Length` missing, not a number, or the signature header is missing or malformed |
+| `400` | `size_mismatch` | Fewer bytes arrived than `Content-Length` announced |
+| `401` | `unauthorized` | Wrong or missing `X-Device-Key` |
+| `408` | `timeout` | No body bytes for 15 s. Usually the display just drops the connection instead (it gives up after 5 s of silence), so treat a dropped connection during the upload the same way |
+| `409` | `busy` | The setup hotspot is up, or another update is running or about to restart |
+| `413` | `too_large` | The file is empty or larger than the spare slot (1,966,080 bytes) |
+| `422` | `bad_signature` | The signature does not match the file |
+| `500` | `write_failed` | Flash write failed, or the written image was rejected |
+
+After any non-`200` result the running firmware is untouched and the display is back to normal
+(Spotify polling resumes, the picture is redrawn); a new `POST /update` is accepted at once. While
+an update is running Spotify polling pauses and the panel shows a progress bar (not shown while the
+panel is off). After `200`, poll `GET /info` until it answers again and compare `build`: a new
+image that does not come online within two minutes is rolled back by the display, and `build`
+stays at the old number.
+
 ## Development builds only: `GET /log`
 
 > **Development builds only.** `/log` exists only in firmware built with `-DDEV_LOG_KEY` (the
@@ -53,3 +87,8 @@ answers `401 {"error":"unauthorized"}`. Bad input gives `400 {"error":"<reason>"
 
 The key line printed at boot (`prov: device key ...`) is written to the hardware serial only and
 never appears in `/log`.
+
+## Development builds only: ArduinoOTA
+
+Development builds (`-e esp32dev`) also run ArduinoOTA for bench flashing over the network. Release
+builds do not include it; they are updated only through `POST /update`.

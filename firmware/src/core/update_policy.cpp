@@ -65,6 +65,18 @@ bool stalled(uint32_t lastByteMs, uint32_t nowMs) {
   return static_cast<uint32_t>(nowMs - lastByteMs) >= STALL_MS;
 }
 
+bool parseContentLength(const std::string& value, uint32_t& out) {
+  if (value.empty()) return false;
+  uint64_t n = 0;
+  for (char c : value) {
+    if (c < '0' || c > '9') return false;
+    n = n * 10 + static_cast<uint64_t>(c - '0');
+    if (n > 0xFFFFFFFFull) return false;
+  }
+  out = static_cast<uint32_t>(n);
+  return true;
+}
+
 int percent(uint32_t done, uint32_t total) {
   if (total == 0) return 0;
   if (done >= total) return 100;

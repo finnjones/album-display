@@ -203,6 +203,32 @@ void test_percent_large_values_do_not_overflow() {
   TEST_ASSERT_EQUAL(100, percent(4000000000u, 4000000000u));
 }
 
+void test_parse_content_length() {
+  uint32_t v = 99;
+  TEST_ASSERT_TRUE(parseContentLength("1", v));
+  TEST_ASSERT_EQUAL_UINT32(1, v);
+  TEST_ASSERT_TRUE(parseContentLength("1234567", v));
+  TEST_ASSERT_EQUAL_UINT32(1234567, v);
+  TEST_ASSERT_TRUE(parseContentLength("0", v));
+  TEST_ASSERT_EQUAL_UINT32(0, v);
+  TEST_ASSERT_TRUE(parseContentLength("4294967295", v));
+  TEST_ASSERT_EQUAL_UINT32(4294967295u, v);
+}
+
+void test_parse_content_length_rejects_what_does_not_fit_or_is_not_a_number() {
+  uint32_t v = 7;
+  TEST_ASSERT_FALSE(parseContentLength("", v));
+  TEST_ASSERT_FALSE(parseContentLength("4294967296", v));
+  TEST_ASSERT_FALSE(parseContentLength("99999999999999999999", v));
+  TEST_ASSERT_FALSE(parseContentLength("-1", v));
+  TEST_ASSERT_FALSE(parseContentLength("+5", v));
+  TEST_ASSERT_FALSE(parseContentLength("12a", v));
+  TEST_ASSERT_FALSE(parseContentLength(" 12", v));
+  TEST_ASSERT_FALSE(parseContentLength("12 ", v));
+  TEST_ASSERT_FALSE(parseContentLength("1.5", v));
+  TEST_ASSERT_FALSE(parseContentLength("0x10", v));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_admit_accepts_a_good_request);
@@ -229,5 +255,7 @@ int main() {
   RUN_TEST(test_stalled_across_wrap);
   RUN_TEST(test_percent);
   RUN_TEST(test_percent_large_values_do_not_overflow);
+  RUN_TEST(test_parse_content_length);
+  RUN_TEST(test_parse_content_length_rejects_what_does_not_fit_or_is_not_a_number);
   return UNITY_END();
 }

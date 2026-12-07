@@ -46,4 +46,10 @@ void showSetupQr(const uint8_t* bits, int modules);
 
 Shown shown();
 
+// Firmware update progress: a black frame with a 48x6 px outlined bar centred at y=29, filled left to
+// right in white to pct (0-100) at the current brightness. Does nothing while the panel is dark
+// (powered off or brightness 0). Afterwards shown() is Nothing, so the main loop's next tick repaints
+// whatever belongs on the panel.
+void showUpdateProgress(int pct);
+
 }  // namespace panel

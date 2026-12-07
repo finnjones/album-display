@@ -3,22 +3,29 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <WebServer.h>
+#include <esp_system.h>
 
 #include <string>
 
+#include "config.h"
 #include "core/api_json.h"
 #include "core/image.h"
 #include "core/schedule.h"
+#include "core/update_policy.h"
 #include "hw/cover_store.h"
 #include "hw/dev_log.h"
 #include "hw/nvs_store.h"
+#include "hw/ota.h"
+#include "hw/panel.h"
 #include "hw/provisioning.h"
+#include "hw/update_receiver.h"
 #include "hw/wallclock.h"
 
 namespace {
 
 constexpr size_t MAX_BODY_BYTES = 2048;
 constexpr uint32_t RESET_DELAY_MS = 500;
+constexpr uint32_t RESTART_DELAY_MS = 500;  // after the 200 of a committed update
 
 // WebServer::begin() returns silently when bind/listen fails (e.g. the provisioning hotspot's
 // server holds port 80), so read the listening flag of the protected NetworkServer member.
@@ -35,6 +42,21 @@ SharedState* gState = nullptr;
 NvsStore gStore("album");
 bool gResetPending = false;
 uint32_t gResetAtMs = 0;
+bool gRestartPending = false;  // an update committed; the display restarts shortly
+uint32_t gRestartAtMs = 0;
+
+// One POST /update, from the raw handler (headers, then body chunks) to the completion handler.
+// Lives only inside one handleClient() call; web_api::loop() clears it afterwards.
+struct UpdateRequest {
+  bool seen = false;      // the raw handler ran for this request
+  bool accepted = false;  // update_receiver::begin() succeeded
+  update_policy::Verdict verdict{0, ""};  // why it was refused (when !accepted)
+  uint32_t total = 0;     // announced size
+  uint32_t received = 0;
+  int lastPct = 0;
+  uint32_t lastByteMs = 0;
+};
+UpdateRequest gUpd;
 
 void sendError(int code, const char* reason) {
   JsonDocument doc;
@@ -214,6 +236,103 @@ void handleReset() {
   gResetAtMs = millis() + RESET_DELAY_MS;
 }
 
+// Ends a failed or abandoned update: frees the receiver and lets Spotify polling and the normal
+// tick (which repaints the panel) carry on.
+void endFailedUpdate() {
+  update_receiver::abort();
+  ota::setUploading(false);
+}
+
+// First call of a POST /update, with the headers in: decide, and if accepted open the spare slot.
+void startUpdate() {
+  gUpd = UpdateRequest();
+  gUpd.seen = true;
+
+  update_policy::Request rq;
+  const String key = gServer.header("X-Device-Key");
+  rq.keyOk = keyMatches(std::string_view(key.c_str(), key.length()), prov::deviceKey());
+  const String len = gServer.header("Content-Length");
+  rq.contentLength = 0;
+  rq.hasLength = update_policy::parseContentLength(std::string(len.c_str(), len.length()), rq.contentLength);
+  const String sig = gServer.header("X-Update-Signature");  // the server has already trimmed it
+  rq.signatureB64.assign(sig.c_str(), sig.length());
+  rq.hotspotUp = prov::hotspotUp();
+  rq.updateRunning = update_receiver::active() || gRestartPending;
+
+  update_policy::Verdict v = update_policy::admit(rq, update_receiver::slotBytes());
+  uint8_t sigBytes[update_policy::SIG_LEN];
+  if (v.status == 0 && !update_policy::decodeSignature(rq.signatureB64, sigBytes)) v = {400, "bad_request"};
+  if (v.status == 0) v = update_receiver::begin(rq.contentLength, sigBytes);
+  if (v.status != 0) {
+    gUpd.verdict = v;  // the body that follows is read and dropped
+    Serial.printf("update: refused (%d %s)\n", v.status, v.reason);
+    return;
+  }
+
+  gUpd.accepted = true;
+  gUpd.total = rq.contentLength;
+  gUpd.lastByteMs = millis();
+  ota::setUploading(true);
+  panel::showUpdateProgress(0);
+  Serial.printf("update: receiving %u bytes\n", (unsigned)gUpd.total);
+}
+
+void onUpdateChunk(const uint8_t* data, size_t n) {
+  gUpd.lastByteMs = millis();
+  gUpd.received += static_cast<uint32_t>(n);
+  update_receiver::write(data, n);  // a failure is remembered by the receiver; finish() reports it
+  const int pct = update_policy::percent(gUpd.received, gUpd.total);
+  if (pct != gUpd.lastPct) {
+    gUpd.lastPct = pct;
+    panel::showUpdateProgress(pct);
+  }
+}
+
+// Called by the server for the body of POST /update, in pieces (see WebServer Parsing.cpp).
+void handleUpdateRaw() {
+  if (!gServer.hasRaw()) return;  // a multipart body arrives as an upload instead: not ours
+  const HTTPRaw& raw = gServer.raw();
+  switch (raw.status) {
+    case RAW_START: startUpdate(); break;
+    case RAW_WRITE:
+      if (gUpd.accepted) onUpdateChunk(raw.buf, raw.currentSize);
+      break;
+    case RAW_END: break;
+    case RAW_ABORTED:  // the client stopped sending for 5 s or went away; no response is possible
+      if (gUpd.accepted) {
+        Serial.println("update: body cut short, aborted");
+        endFailedUpdate();
+      }
+      gUpd = UpdateRequest();
+      break;
+  }
+}
+
+// After the whole body has been read.
+void handleUpdate() {
+  const UpdateRequest req = gUpd;
+  gUpd = UpdateRequest();
+  if (!req.seen) {  // no raw body reached us (e.g. a multipart request)
+    sendError(400, "bad_request");
+    return;
+  }
+  if (!req.accepted) {
+    sendError(req.verdict.status, req.verdict.reason);
+    return;
+  }
+  const update_policy::Verdict v = update_receiver::finish();
+  if (v.status == 200) {  // committed: Spotify stays paused until the restart
+    sendJson(200, "{\"ok\":true,\"build\":" + std::to_string(FIRMWARE_BUILD) + "}");
+    gRestartPending = true;
+    gRestartAtMs = millis() + RESTART_DELAY_MS;
+    Serial.println("update: committed, restarting");
+    return;
+  }
+  Serial.printf("update: failed (%d %s)\n", v.status, v.reason);
+  endFailedUpdate();
+  sendError(v.status, v.reason);
+}
+
 #ifdef DEV_LOG_KEY
 // Dev builds only. Streams the log ring in 512-byte chunks (chunked encoding, no heap copy);
 // ?clear=1 empties the ring afterwards.
@@ -242,8 +361,8 @@ namespace web_api {
 
 void begin(SharedState& state) {
   gState = &state;
-  const char* keys[] = {"X-Device-Key"};
-  gServer.collectHeaders(keys, 1);
+  const char* keys[] = {"X-Device-Key", "X-Update-Signature", "Content-Length"};
+  gServer.collectHeaders(keys, 3);
   gServer.on("/info", HTTP_GET, handleInfo);
   gServer.on("/state", HTTP_GET, handleState);
   gServer.on("/cover.raw", HTTP_GET, handleCover);
@@ -253,6 +372,7 @@ void begin(SharedState& state) {
   gServer.on("/spotify", HTTP_POST, handleLinkSpotify);
   gServer.on("/spotify", HTTP_DELETE, handleUnlinkSpotify);
   gServer.on("/reset", HTTP_POST, handleReset);
+  gServer.on("/update", HTTP_POST, handleUpdate, handleUpdateRaw);
 #ifdef DEV_LOG_KEY
   gServer.on("/log", HTTP_GET, handleLog);
 #endif
@@ -285,10 +405,26 @@ void setListening(bool on) {
 bool listening() { return gListening; }
 
 void loop() {
-  if (gListening) gServer.handleClient();
+  if (gListening) {
+    gServer.handleClient();
+    // handleClient() reads a whole request, body included, before it returns, so an update still
+    // open here was abandoned (it never reached finish()): close it, whatever the reason.
+    if (update_receiver::active()) {
+      Serial.println(update_policy::stalled(gUpd.lastByteMs, millis()) ? "update: stalled, aborted"
+                                                                       : "update: abandoned, aborted");
+      endFailedUpdate();
+    }
+    gUpd = UpdateRequest();
+  }
   if (gResetPending && static_cast<int32_t>(millis() - gResetAtMs) >= 0) {
     gResetPending = false;
     prov::factoryReset();
+  }
+  if (gRestartPending && static_cast<int32_t>(millis() - gRestartAtMs) >= 0) {
+    gRestartPending = false;
+    Serial.println("update: restarting into the new image");
+    Serial.flush();
+    esp_restart();
   }
 }
 
