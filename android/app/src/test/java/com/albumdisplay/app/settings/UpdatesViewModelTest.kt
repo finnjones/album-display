@@ -114,6 +114,12 @@ class UpdatesViewModelTest {
                             "busy" -> MockResponse().setResponseCode(409).setBody("""{"error":"busy"}""")
                             "refused" -> MockResponse().setResponseCode(422).setBody("""{"error":"bad_signature"}""")
                             "drop" -> MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+                            // The display took the file and restarted into it, but the reply never arrived.
+                            "drop_applied" -> {
+                                displayBuild = 3; displayFirmware = "0.3.0"
+                                MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+                            }
+                            "unauthorized" -> MockResponse().setResponseCode(401).setBody("""{"error":"unauthorized"}""")
                             else -> MockResponse().setResponseCode(200)
                         }
                     }
@@ -145,7 +151,7 @@ class UpdatesViewModelTest {
         val api = DisplayApi(DisplayApi.baseUrl("${display.hostName}:${display.port}"), "k", client)
         return UpdatesViewModel(
             checker, downloader, installer, { if (savedDisplay) api else null },
-            appVersionCode = 2, appVersionName = "0.2.0", dispatcher = Dispatchers.Default, await = await, sendRetries = 2,
+            appVersionCode = 2, appVersionName = "0.2.0", dispatcher = Dispatchers.Default, await = await, sendRetries = 2, retryDelayMs = 0,
             openReleasePage = { pagesOpened.incrementAndGet() },
         ).also { created += it; vmRef = it }
     }
@@ -284,6 +290,28 @@ class UpdatesViewModelTest {
         assertEquals("0.3.0", ui.displayVersion)
         assertEquals(3, uploads())
         assertEquals(UpdatePhase.Idle, ui.phase)
+    }
+
+    @Test fun lost_reply_then_info_shows_the_new_build_stops_without_sending_again() {
+        val ui = sendWithLostReplies(UpdateOutcome.Updated, script = listOf("drop_applied"))
+        assertEquals(UpdateMessages.DISPLAY_UPDATED, ui.message)
+        assertNull(ui.error)
+        assertEquals(1, uploads())
+    }
+
+    @Test fun lost_reply_and_info_still_old_sends_again() {
+        val ui = sendWithLostReplies(UpdateOutcome.Updated, script = listOf("drop", "ok"))
+        assertEquals(UpdateMessages.DISPLAY_UPDATED, ui.message)
+        assertEquals(2, uploads())
+    }
+
+    @Test fun rejected_key_while_sending_says_so_and_is_not_retried() {
+        updateReply = "unauthorized"
+        val v = vm()
+        v.refreshed()
+        v.updateDisplay()
+        assertEquals(UpdateMessages.DISPLAY_KEY_REJECTED, v.finished().error)
+        assertEquals(1, uploads())
     }
 
     @Test fun busy_on_a_retry_after_a_lost_reply_waits_and_succeeds() {

@@ -57,7 +57,7 @@ the new image the one it boots. A bad file never replaces the running one.
 
 | Status | `error` | Meaning |
 | --- | --- | --- |
-| `200` | - | Installed: `{"ok":true,"build":<n>}`. The display restarts about half a second later. |
+| `200` | - | Installed: `{"ok":true,"build":<n>}`, where `build` is the build that answered (the old one); the new build shows in `/info` after the restart. The display restarts about half a second later. |
 | `400` | `bad_request` | `Content-Length` missing, not a number, or the signature header is missing or malformed |
 | `401` | `unauthorized` | Wrong or missing `X-Device-Key` |
 | `409` | `busy` | The setup hotspot is up, or another update is running or about to restart |

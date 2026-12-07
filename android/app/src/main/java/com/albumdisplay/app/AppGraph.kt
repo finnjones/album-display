@@ -51,10 +51,6 @@ class AppGraph(context: Context) {
     val downloader: Downloader by lazy { Downloader(client, File(app.cacheDir, "updates")) }
     val apkInstaller: ApkInstaller by lazy { AndroidApkInstaller(app) }
 
-    /**
-     * True when the latest known release has an update for the app or for the display. Uses the stored manifest
-     * (the network only when it is older than 6 h) and the display's /info when it answers.
-     */
     /** Opens the latest release's page in the browser; does nothing when there is no browser. */
     fun openReleasePage() {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/${BuildConfig.UPDATE_REPO}/releases/latest"))
@@ -65,6 +61,10 @@ class AppGraph(context: Context) {
         }
     }
 
+    /**
+     * True when the latest known release has an update for the app or for the display. Uses the stored manifest
+     * (the network only when it is older than 6 h) and the display's /info when it answers.
+     */
     suspend fun updateAvailable(): Boolean {
         val ready = when (val r = updateChecker.check(false)) {
             is CheckResult.Ready -> r

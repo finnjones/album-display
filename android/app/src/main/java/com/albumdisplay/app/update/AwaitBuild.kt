@@ -12,7 +12,8 @@ enum class UpdateOutcome { Updated, RolledBack, NoAnswer }
  * time (including the time each poll takes), and a hung poll is cut off at the timeout. The display may still
  * answer with the [previous] build for a moment before it restarts, so that only counts as a rollback once
  * [graceMs] has passed. An answer without a build number counts as the old build.
- * [clock] returns milliseconds and exists so tests can run on virtual time.
+ * [clock] returns milliseconds and exists so tests can run on virtual time; the default is monotonic, so a change
+ * of the phone's clock cannot shorten or lengthen the wait.
  */
 suspend fun awaitBuild(
     poll: suspend () -> ApiResult<Info>,
@@ -21,7 +22,7 @@ suspend fun awaitBuild(
     timeoutMs: Long = 90_000,
     intervalMs: Long = 2_000,
     graceMs: Long = 10_000,
-    clock: () -> Long = System::currentTimeMillis,
+    clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ): UpdateOutcome {
     val start = clock()
     while (true) {

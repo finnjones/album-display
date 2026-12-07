@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,6 +41,7 @@ object UpdateMessages {
     const val DISPLAY_NO_ANSWER = "The display hasn't come back yet. Check that it is on, then check again."
     const val DISPLAY_REFUSED = "The display refused the update"   // + " (<reason>)."
     const val SEND_FAILED = "Sending the update was interrupted. Try again."
+    const val DISPLAY_KEY_REJECTED = "The display no longer recognises this phone. Set the display up again."
     const val NEEDS_CABLE = "This display needs its first update by cable."
     const val OPENED_RELEASE_PAGE = "Download the newest app from the page that just opened, then open the file to install it."
 }
@@ -89,6 +91,7 @@ class UpdatesViewModel(
     private val await: suspend (suspend () -> ApiResult<Info>, Int, Int) -> UpdateOutcome = ::awaitBuild,
     private val sendRetries: Int = 2,
     private val openReleasePage: () -> Unit = {},
+    private val retryDelayMs: Long = 3_000,
 ) : ViewModel() {
 
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -193,11 +196,17 @@ class UpdatesViewModel(
                 when (sent) {
                     is ApiResult.Ok -> break
                     // Safe to retry: the display refuses a second upload while one is active and commits nothing incomplete.
-                    is ApiResult.Unreachable -> if (attempt++ >= sendRetries) { uncertain = true; break }
+                    // After a lost reply the display may already run the new build, so look before sending the file again.
+                    is ApiResult.Unreachable -> {
+                        if (attempt++ >= sendRetries) { uncertain = true; break }
+                        delay(retryDelayMs)
+                        if (((api.info() as? ApiResult.Ok)?.value?.build) == m.firmware.build) { uncertain = true; break }
+                    }
                     // 409 after a lost reply means the earlier upload got through and the display is committing or restarting.
                     is ApiResult.Refused ->
                         if (sent.code == 409 && attempt > 0) { uncertain = true; break }
                         else return@launchBusy fail("${UpdateMessages.DISPLAY_REFUSED} (${sent.reason}).")
+                    is ApiResult.Unauthorized -> return@launchBusy fail(UpdateMessages.DISPLAY_KEY_REJECTED)
                     else -> return@launchBusy fail(UpdateMessages.SEND_FAILED)
                 }
                 _ui.update { it.copy(phase = UpdatePhase.Sending(0f)) }

@@ -108,3 +108,15 @@ dependencies {
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.turbine)
 }
+
+// A release app without a Spotify client id cannot link Spotify, so refuse to build one. Debug builds, unit tests
+// and Paparazzi do not depend on preReleaseBuild and keep working without an id.
+tasks.configureEach {
+    if (name == "preReleaseBuild") {
+        doFirst {
+            if (spotifyClientId.isBlank()) {
+                throw GradleException("SPOTIFY_CLIENT_ID is blank in local.properties; a release app could not link Spotify. Set it and build again.")
+            }
+        }
+    }
+}
