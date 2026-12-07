@@ -7,6 +7,7 @@ import com.albumdisplay.app.api.DisplayState
 import com.albumdisplay.app.api.Settings
 import com.albumdisplay.app.data.DisplayRepository
 import com.albumdisplay.app.domain.statusText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +56,7 @@ class HomeUi(
     val overrideActive: Boolean = false,
     val spotify: String = "",
     val lastError: String = "",
+    val updateAvailable: Boolean = false,
 ) {
     fun copy(
         loading: Boolean = this.loading,
@@ -68,13 +70,14 @@ class HomeUi(
         overrideActive: Boolean = this.overrideActive,
         spotify: String = this.spotify,
         lastError: String = this.lastError,
+        updateAvailable: Boolean = this.updateAvailable,
     ) = HomeUi(
         loading, unreachable, status, on, brightness, coverPixels, coverTitle,
-        needsRelink, overrideActive, spotify, lastError,
+        needsRelink, overrideActive, spotify, lastError, updateAvailable,
     )
 
     private fun fields(): List<Any?> = listOf(
-        loading, unreachable, status, on, brightness, coverTitle, needsRelink, overrideActive, spotify, lastError,
+        loading, unreachable, status, on, brightness, coverTitle, needsRelink, overrideActive, spotify, lastError, updateAvailable,
     )
 
     override fun equals(other: Any?): Boolean =
@@ -94,9 +97,12 @@ class HomeViewModel(
     private val apiProvider: suspend () -> HomeApi?,
     dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Whether a newer app or display version exists. May take seconds; any failure counts as false. */
+    private val updateAvailable: suspend () -> Boolean = { false },
 ) : ViewModel() {
 
-    constructor(repo: DisplayRepository) : this({ repo.api()?.asHomeApi() })
+    constructor(repo: DisplayRepository, updateAvailable: suspend () -> Boolean = { false }) :
+        this({ repo.api()?.asHomeApi() }, updateAvailable = updateAvailable)
 
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val _ui = MutableStateFlow(HomeUi())
@@ -105,6 +111,7 @@ class HomeViewModel(
     private var api: HomeApi? = null
     private val refreshLock = Mutex()
     private var pollJob: Job? = null
+    private var updateJob: Job? = null
     private var coverId: String? = null
 
     // Brightness: one sender coroutine keeps at most one PUT in flight and always sends the newest value.
@@ -124,11 +131,25 @@ class HomeViewModel(
                 delay(POLL_MS)
             }
         }
+        // Its own coroutine: the look-up can take seconds and must never hold up the first state read.
+        updateJob?.cancel()
+        updateJob = scope.launch {
+            val found = try {
+                updateAvailable()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+            _ui.update { it.copy(updateAvailable = found) }
+        }
     }
 
     fun stop() {
         pollJob?.cancel()
         pollJob = null
+        updateJob?.cancel()
+        updateJob = null
     }
 
     fun refresh() { scope.launch { refreshNow() } }

@@ -82,6 +82,49 @@ class HomeViewModelTest {
         clock = { testScheduler.currentTime },
     )
 
+    @Test fun updateAvailableIsReadOnceOnStartAndShown() = runTest {
+        var reads = 0
+        val vm = HomeViewModel(
+            apiProvider = { FakeApi() },
+            dispatcher = StandardTestDispatcher(testScheduler),
+            clock = { testScheduler.currentTime },
+            updateAvailable = { reads++; true },
+        )
+        assertFalse(vm.ui.value.updateAvailable)
+        vm.start()
+        vm.start()
+        advanceTimeBy(12_000)
+        assertEquals(1, reads)
+        assertTrue(vm.ui.value.updateAvailable)
+        vm.stop()
+    }
+
+    @Test fun slowOrFailingUpdateLookupNeverBlocksHome() = runTest {
+        val slow = HomeViewModel(
+            apiProvider = { FakeApi() },
+            dispatcher = StandardTestDispatcher(testScheduler),
+            clock = { testScheduler.currentTime },
+            updateAvailable = { delay(60_000); true },
+        )
+        slow.start()
+        advanceTimeBy(1_000)
+        assertFalse(slow.ui.value.loading)
+        assertFalse(slow.ui.value.updateAvailable)
+        slow.stop()
+
+        val failing = HomeViewModel(
+            apiProvider = { FakeApi() },
+            dispatcher = StandardTestDispatcher(testScheduler),
+            clock = { testScheduler.currentTime },
+            updateAvailable = { error("boom") },
+        )
+        failing.start()
+        advanceTimeBy(1_000)
+        assertFalse(failing.ui.value.loading)
+        assertFalse(failing.ui.value.updateAvailable)
+        failing.stop()
+    }
+
     @Test fun needsRelinkBanner() = runTest {
         val api = FakeApi().apply { stateResult = ApiResult.Ok(st(spotify = "needs_relink")) }
         val vm = vm(api)

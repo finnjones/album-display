@@ -67,9 +67,9 @@ import com.albumdisplay.app.ui.vinyl.StripeBand
 import com.albumdisplay.app.ui.vinyl.recordRim
 import com.albumdisplay.app.ui.vinyl.VinylRecord
 
-/** Polls only while the screen is started (visible). [onRelink] opens the Spotify sign-in. */
+/** Polls only while the screen is started (visible). [onRelink] opens the Spotify sign-in, [onUpdate] opens Settings. */
 @Composable
-fun HomeScreen(vm: HomeViewModel, onRelink: () -> Unit) {
+fun HomeScreen(vm: HomeViewModel, onRelink: () -> Unit, onUpdate: () -> Unit) {
     LifecycleStartEffect(vm) {
         vm.start()
         onStopOrDispose { vm.stop() }
@@ -83,6 +83,7 @@ fun HomeScreen(vm: HomeViewModel, onRelink: () -> Unit) {
         onBrightnessDrag = vm::onBrightnessDrag,
         onBrightnessRelease = vm::onBrightnessRelease,
         onRelink = onRelink,
+        onUpdate = onUpdate,
     )
 }
 
@@ -106,6 +107,7 @@ fun HomeContent(
     onBrightnessDrag: (Int) -> Unit,
     onBrightnessRelease: () -> Unit,
     onRelink: () -> Unit,
+    onUpdate: () -> Unit,
 ) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -136,6 +138,14 @@ fun HomeContent(
                         tone = MaterialTheme.colorScheme.error,
                         action = "Link Spotify",
                         onAction = onRelink,
+                    )
+                }
+                if (ui.updateAvailable) {
+                    NoticeCard(
+                        text = "An update is available.",
+                        tone = LocalVinyl.current.teal,
+                        action = "Open Settings",
+                        onAction = onUpdate,
                     )
                 }
                 Sleeve(ui.coverPixels, spinning = ui.on)

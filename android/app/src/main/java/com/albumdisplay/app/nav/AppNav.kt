@@ -36,12 +36,14 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.albumdisplay.app.AppGraph
+import com.albumdisplay.app.BuildConfig
 import com.albumdisplay.app.home.HomeScreen
 import com.albumdisplay.app.home.HomeViewModel
 import com.albumdisplay.app.schedule.ScheduleScreen
 import com.albumdisplay.app.schedule.ScheduleViewModel
 import com.albumdisplay.app.settings.SettingsScreen
 import com.albumdisplay.app.settings.SettingsViewModel
+import com.albumdisplay.app.settings.UpdatesViewModel
 import com.albumdisplay.app.setup.SetupMode
 import com.albumdisplay.app.setup.SetupScreen
 import com.albumdisplay.app.setup.SetupViewModel
@@ -70,11 +72,17 @@ fun AppNav(graph: AppGraph, onExit: () -> Unit) {
     val nav = rememberNavController()
     NavHost(nav, startDestination = start) {
         composable(Routes.HOME) {
-            val vm = viewModel { HomeViewModel(graph.repository) }
+            val vm = viewModel { HomeViewModel(graph.repository, graph::updateAvailable) }
             HomeWithBar(
                 onSchedule = { nav.navigate(Routes.SCHEDULE) },
                 onSettings = { nav.navigate(Routes.settings()) },
-            ) { HomeScreen(vm, onRelink = { nav.navigate(Routes.settings(relink = true)) }) }
+            ) {
+                HomeScreen(
+                    vm,
+                    onRelink = { nav.navigate(Routes.settings(relink = true)) },
+                    onUpdate = { nav.navigate(Routes.settings()) },
+                )
+            }
         }
         composable(Routes.SCHEDULE) {
             val vm = viewModel { ScheduleViewModel(graph.repository) }
@@ -87,9 +95,16 @@ fun AppNav(graph: AppGraph, onExit: () -> Unit) {
             arguments = listOf(navArgument("relink") { type = NavType.BoolType; defaultValue = false }),
         ) { entry ->
             val vm = viewModel { SettingsViewModel(graph.repository, graph.store, graph.signIn) }
+            val updates = viewModel {
+                UpdatesViewModel(
+                    graph.updateChecker, graph.downloader, graph.apkInstaller, { graph.repository.api() },
+                    BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME, openReleasePage = graph::openReleasePage,
+                )
+            }
             BackWithBar(onBack = dropUnlessResumed { nav.popBackStack() }) {
                 SettingsScreen(
                     vm,
+                    updates,
                     startRelink = entry.arguments?.getBoolean("relink") == true,
                     onBack = { nav.popBackStack() },
                     onOpenSetup = { nav.navigate(Routes.setup(it)) },

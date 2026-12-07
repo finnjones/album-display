@@ -1,5 +1,9 @@
 package com.albumdisplay.app.settings
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -16,16 +20,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.albumdisplay.app.api.Info
+import kotlinx.coroutines.delay
 import com.albumdisplay.app.setup.SetupMode
 import com.albumdisplay.app.ui.theme.LocalVinyl
 import com.albumdisplay.app.ui.vinyl.DestructivePill
@@ -39,6 +47,7 @@ import com.albumdisplay.app.ui.vinyl.actionText
 @Composable
 fun SettingsScreen(
     vm: SettingsViewModel,
+    updates: UpdatesViewModel,
     startRelink: Boolean,
     onBack: () -> Unit,
     onOpenSetup: (SetupMode) -> Unit,
@@ -46,11 +55,20 @@ fun SettingsScreen(
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val info by vm.info.collectAsStateWithLifecycle()
+    val updatesUi by updates.ui.collectAsStateWithLifecycle()
+    val nowMs by produceState(System.currentTimeMillis()) {
+        while (true) {
+            delay(30_000)
+            value = System.currentTimeMillis()
+        }
+    }
     var confirmReset by remember { mutableStateOf(false) }
     var autoStarted by rememberSaveable { mutableStateOf(false) }
     val signIn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { vm.onSignInResult(it.data) }
 
     LaunchedEffect(vm) { vm.refresh() }
+    LaunchedEffect(updates) { updates.refresh() }
+    KeepScreenOn(updatesUi.busy)
     LaunchedEffect(vm) {
         vm.events.collect {
             when (it) {
@@ -69,8 +87,13 @@ fun SettingsScreen(
     SettingsContent(
         ui,
         info,
+        updatesUi,
+        nowMs,
         confirmReset,
         busyDisabled = ui.busy,
+        onUpdateApp = updates::updateApp,
+        onUpdateDisplay = updates::updateDisplay,
+        onCheck = { updates.refresh(force = true) },
         onRelinkSpotify = { signIn.launch(vm.signInIntent()) },
         onUnlink = vm::unlinkSpotify,
         onChangeWifi = vm::changeWifi,
@@ -85,8 +108,13 @@ fun SettingsScreen(
 fun SettingsContent(
     ui: SettingsUi,
     info: Info?,
+    updates: UpdatesUi,
+    nowMs: Long,
     confirmReset: Boolean,
     busyDisabled: Boolean,
+    onUpdateApp: () -> Unit,
+    onUpdateDisplay: () -> Unit,
+    onCheck: () -> Unit,
     onRelinkSpotify: () -> Unit,
     onUnlink: () -> Unit,
     onChangeWifi: () -> Unit,
@@ -123,6 +151,7 @@ fun SettingsContent(
                         }
                     }
                 }
+                UpdatesCard(updates, nowMs, onUpdateApp, onUpdateDisplay, onCheck)
                 ui.error?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error) }
                 ui.notice?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
 
@@ -157,6 +186,23 @@ fun SettingsContent(
             },
         )
     }
+}
+
+/** Holds the screen on while an update runs, and lets go when it ends or this screen leaves. */
+@Composable
+private fun KeepScreenOn(on: Boolean) {
+    val context = LocalContext.current
+    DisposableEffect(on) {
+        val window = context.findActivity()?.window
+        if (on) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 private fun spotifyLabel(s: String) = when (s) {

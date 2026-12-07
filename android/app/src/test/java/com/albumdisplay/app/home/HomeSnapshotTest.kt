@@ -28,9 +28,10 @@ class HomeSnapshotTest {
     private val unreachable = HomeUi(loading = false, unreachable = true)
     private val needsRelink = on.copy(needsRelink = true)
     private val loading = HomeUi()
+    private val update = on.copy(updateAvailable = true)
 
     @Composable
-    private fun Home(ui: HomeUi) = HomeContent(ui, {}, {}, {}, {}, {}, {})
+    private fun Home(ui: HomeUi) = HomeContent(ui, {}, {}, {}, {}, {}, {}, {})
 
     private fun shot(dark: Boolean, ui: HomeUi) = paparazzi.snapshot { VinylTheme(dark = dark) { Home(ui) } }
 
@@ -44,6 +45,8 @@ class HomeSnapshotTest {
     @Test fun unreachableDark() = shot(true, unreachable)
     @Test fun needsRelinkLight() = shot(false, needsRelink)
     @Test fun needsRelinkDark() = shot(true, needsRelink)
+    @Test fun updateLight() = shot(false, update)
+    @Test fun updateDark() = shot(true, update)
     @Test fun loadingLight() = shot(false, loading)
     @Test fun loadingDark() = shot(true, loading)
 
