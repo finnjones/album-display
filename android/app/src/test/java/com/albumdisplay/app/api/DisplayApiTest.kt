@@ -213,11 +213,32 @@ class DisplayApiTest {
     @Test fun updateFirmware_serverClosingMidUploadIsUnreachable() = runTest {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_DURING_REQUEST_BODY))
         assertEquals(ApiResult.Unreachable, api().updateFirmware(firmwareFile(2_000_000), "s") {})
+        assertEquals(1, server.requestCount) // no silent second upload
     }
 
     @Test fun updateFirmware_slowResponseDoesNotTimeOut() = runTest {
         server.enqueue(MockResponse().setBody("""{"ok":true,"build":3}""").setHeadersDelay(12, java.util.concurrent.TimeUnit.SECONDS))
         assertEquals(ApiResult.Ok(Unit), api().updateFirmware(firmwareFile(1000), "s") {})
+    }
+
+    // OkHttp 4.12 (HTTP/1.1) throws from execute() when the body write fails, so a reply sent before the body
+    // was fully read is not visible: the answer is Unreachable, without a retry. Pinned so a change is noticed.
+    @Test fun updateFirmware_earlyRefusalOnLargeBodyIsUnreachableAndNotRetried() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(409).setBody("""{"error":"busy"}""")
+                .setSocketPolicy(SocketPolicy.DO_NOT_READ_REQUEST_BODY),
+        )
+        val r = api().updateFirmware(firmwareFile(20_000_000), "s") {}
+        assertEquals(ApiResult.Unreachable, r)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test fun updateFirmware_earlyUnauthorizedOnLargeBodyIsUnreachable() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(401).setBody("""{"error":"unauthorized"}""")
+                .setSocketPolicy(SocketPolicy.DO_NOT_READ_REQUEST_BODY),
+        )
+        assertEquals(ApiResult.Unreachable, api().updateFirmware(firmwareFile(20_000_000), "s") {})
     }
 
     @Test fun state_timesOutWhenTheServerStalls() = runTest {

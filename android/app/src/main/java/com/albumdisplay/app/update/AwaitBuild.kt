@@ -3,13 +3,16 @@ package com.albumdisplay.app.update
 import com.albumdisplay.app.api.ApiResult
 import com.albumdisplay.app.api.Info
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class UpdateOutcome { Updated, RolledBack, NoAnswer }
 
 /**
- * Polls /info after a firmware upload until the display reports [target]. The display may still answer with
- * the [previous] build for a moment before it restarts, so that only counts as a rollback after [graceMs].
- * An answer without a build number counts as the old build.
+ * Polls /info after a firmware upload until the display reports [target]. [timeoutMs] and [graceMs] are elapsed
+ * time (including the time each poll takes), and a hung poll is cut off at the timeout. The display may still
+ * answer with the [previous] build for a moment before it restarts, so that only counts as a rollback once
+ * [graceMs] has passed. An answer without a build number counts as the old build.
+ * [clock] returns milliseconds and exists so tests can run on virtual time.
  */
 suspend fun awaitBuild(
     poll: suspend () -> ApiResult<Info>,
@@ -18,17 +21,21 @@ suspend fun awaitBuild(
     timeoutMs: Long = 90_000,
     intervalMs: Long = 2_000,
     graceMs: Long = 10_000,
+    clock: () -> Long = System::currentTimeMillis,
 ): UpdateOutcome {
-    val polls = (timeoutMs / intervalMs).toInt() + 1
-    repeat(polls) { i ->
-        val r = poll()
+    val start = clock()
+    while (true) {
+        val remaining = timeoutMs - (clock() - start)
+        if (remaining <= 0) return UpdateOutcome.NoAnswer
+        val r = withTimeoutOrNull(remaining) { poll() } ?: return UpdateOutcome.NoAnswer
+        val elapsed = clock() - start
         if (r is ApiResult.Ok) {
             val build = r.value.build
             if (build == target) return UpdateOutcome.Updated
-            val old = build == null || build == previous
-            if (old && i * intervalMs >= graceMs) return UpdateOutcome.RolledBack
+            if ((build == null || build == previous) && elapsed >= graceMs) return UpdateOutcome.RolledBack
         }
-        if (i < polls - 1) delay(intervalMs)
+        val left = timeoutMs - elapsed
+        if (left <= 0) return UpdateOutcome.NoAnswer
+        delay(minOf(intervalMs, left))
     }
-    return UpdateOutcome.NoAnswer
 }

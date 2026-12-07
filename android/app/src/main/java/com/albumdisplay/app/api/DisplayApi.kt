@@ -82,6 +82,8 @@ class DisplayApi(
      * POST /update: streams [file] as a fixed-length body and reports progress 0..1 on the calling thread of
      * the IO dispatcher. Uses its own limits (the display writes flash while it reads, so replies can be slow).
      * A 400 with an error body comes back as [ApiResult.Refused] like every other refusal.
+     * A reply sent before the whole body was read cannot be read back (OkHttp 4.12 on HTTP/1.1 fails the call
+     * when the write fails), so that case is [ApiResult.Unreachable]; the display reads the whole body first.
      */
     suspend fun updateFirmware(file: File, signature: String, onProgress: (Float) -> Unit): ApiResult<Unit> {
         val b = build("update").header("X-Update-Signature", signature)
