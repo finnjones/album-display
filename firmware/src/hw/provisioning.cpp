@@ -30,7 +30,8 @@ namespace {
 constexpr uint32_t OFFLINE_BEFORE_HOTSPOT_MS = 300000;
 constexpr uint32_t STA_RETRY_MS = 60000;
 constexpr uint32_t SUCCESS_STOP_MS = 30000;   // stop provisioning this long after credentials succeed
-constexpr uint32_t KEY_READ_STOP_MS = 2000;   // ...or this long after the app has read device-key
+constexpr uint32_t KEY_READ_STOP_MS = 2000;   // ...or this long after the app read device-key (when that read was after success)
+constexpr uint32_t SUCCESS_AFTER_KEY_STOP_MS = 12000;  // ...or this long after success when the app read device-key before success (the phone polls status every 5 s)
 constexpr const char* KEY_ENDPOINT = "device-key";
 
 NvsStore store("album");
@@ -257,7 +258,8 @@ void loop(uint32_t now) {
       } else if (evOk) {
         uint32_t okAt = evOkMs, kr = keyReadMs;
         if (now - okAt >= SUCCESS_STOP_MS) stop = true;
-        if (kr && (int32_t)(kr - okAt) >= 0 && now - kr >= KEY_READ_STOP_MS) stop = true;  // app has its key and is leaving
+        if (kr && (int32_t)(kr - okAt) >= 0 && now - kr >= KEY_READ_STOP_MS) stop = true;  // key read after success: app has its key and is leaving
+        if (kr && (int32_t)(kr - okAt) < 0 && now - okAt >= SUCCESS_AFTER_KEY_STOP_MS) stop = true;  // key read before success: linger for the status poll
       }
       if (stop) {
         gStopRequested = true;
