@@ -170,6 +170,7 @@ void setup() {
   gState.settings = loadSettings();
 
 #ifndef OTA_TEST_NO_WIFI
+  prov::setBeforeHotspot([] { web_api::setListening(false); });  // the hotspot's server needs port 80
   prov::begin();
   Serial.printf("device name %s\n", prov::deviceName().c_str());
   setup_qr_hw::build();
@@ -189,6 +190,7 @@ void loop() {
   static uint32_t lastTick = 0;
 #ifndef OTA_TEST_NO_WIFI
   prov::loop(millis());
+  web_api::setListening(!prov::hotspotUp());
   web_api::loop();
 #endif
   ota::loop();

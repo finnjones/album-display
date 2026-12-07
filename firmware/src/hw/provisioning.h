@@ -17,6 +17,10 @@ bool hotspotUp();
 // Station credentials are stored (false on a fresh device: first-time setup).
 bool hasSavedWifi();
 
+// Called on the main task right before the provisioning hotspot starts, so the owner of port 80
+// can release it. Set it before begin(). Null (the default) means no call.
+void setBeforeHotspot(void (*fn)());
+
 // 64 lowercase hex chars; created on first boot and kept in NVS ("album"/"dev_key").
 const std::string& deviceKey();
 // "AlbumDisplay-XXXX" from the last two bytes of the STA MAC (uppercase hex).

@@ -20,7 +20,17 @@ namespace {
 constexpr size_t MAX_BODY_BYTES = 2048;
 constexpr uint32_t RESET_DELAY_MS = 500;
 
-WebServer gServer(80);
+// WebServer::begin() returns silently when bind/listen fails (e.g. the provisioning hotspot's
+// server holds port 80), so read the listening flag of the protected NetworkServer member.
+class ApiServer : public WebServer {
+ public:
+  using WebServer::WebServer;
+  bool listening() { return static_cast<bool>(_server); }
+};
+
+ApiServer gServer(80);
+bool gListening = false;
+bool gBusyLogged = false;
 SharedState* gState = nullptr;
 NvsStore gStore("album");
 bool gResetPending = false;
@@ -247,11 +257,33 @@ void begin(SharedState& state) {
   gServer.on("/log", HTTP_GET, handleLog);
 #endif
   gServer.onNotFound(handleNotFound);
-  gServer.begin();
+}
+
+void setListening(bool on) {
+  if (on && !gListening) {
+    gServer.begin();
+    if (gServer.listening()) {
+      gListening = true;
+      gBusyLogged = false;
+      Serial.println("api: listening on port 80");
+    } else if (!gBusyLogged) {
+      gBusyLogged = true;
+      Serial.println("api: port 80 busy, will retry");
+    }
+  } else if (!on) {
+    if (gListening) {
+      gServer.stop();
+      gListening = false;
+      Serial.println("api: stopped (setup hotspot has port 80)");
+    } else if (gBusyLogged) {
+      gServer.stop();  // release the socket of the failed begin()
+    }
+    gBusyLogged = false;
+  }
 }
 
 void loop() {
-  gServer.handleClient();
+  if (gListening) gServer.handleClient();
   if (gResetPending && static_cast<int32_t>(millis() - gResetAtMs) >= 0) {
     gResetPending = false;
     prov::factoryReset();

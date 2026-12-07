@@ -55,6 +55,7 @@ uint32_t gOfflineSince = 0;
 uint32_t gLastRetry = 0;
 wifi_config_t gOldCfg = {};  // saved STA config taken when the hotspot starts
 bool gHaveOldCfg = false;
+void (*gBeforeHotspot)() = nullptr;
 
 std::string toHex(const uint8_t* b, size_t n) {
   static const char* d = "0123456789abcdef";
@@ -133,6 +134,7 @@ esp_err_t keyHandler(uint32_t, const uint8_t*, ssize_t, uint8_t** outbuf, ssize_
 
 void startHotspot(uint32_t now) {
   if (gHotspot) return;
+  if (gBeforeHotspot) gBeforeHotspot();
   gHaveOldCfg = hasSavedCredentials() && esp_wifi_get_config(WIFI_IF_STA, &gOldCfg) == ESP_OK;
   network_prov_mgr_config_t cfg = {};
   cfg.scheme = network_prov_scheme_softap;
@@ -186,6 +188,7 @@ const std::string& deviceName() { return gName; }
 bool online() { return gOnline; }
 bool hotspotUp() { return gHotspot; }
 bool hasSavedWifi() { return hasSavedCredentials(); }
+void setBeforeHotspot(void (*fn)()) { gBeforeHotspot = fn; }
 
 // Modem sleep (the default) made pings and OTA uploads time out; the device is mains-powered.
 // Re-applied after every WiFi.mode() change and when the station gets an IP, since the
