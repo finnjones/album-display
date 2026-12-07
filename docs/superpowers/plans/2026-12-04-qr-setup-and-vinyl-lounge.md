@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Firmware tasks (1–2) commit to `master` in `C:\Users\finnw\Claude Code\Album cover project`. App tasks (3–7) commit to `android-app` in `C:\Users\finnw\album-android`. Never push, merge, stash, reset or switch branches.
+- Firmware tasks (1–2) commit to `master` in `<repo>`. App tasks (3–7) commit to `android-app` in `<worktree>`. Never push, merge, stash, reset or switch branches.
 - `firmware/include/secrets.h` is git-ignored and never committed. The setup code (`PROV_POP`), display Wi-Fi password (`PROV_AP_PASS`) and the QR payload are never printed or logged (Serial, Wi-Fi dev log, logcat), and never appear in commit messages or reports.
 - Payload format, exactly: `AD1;<suffix>;<setup code>;<display Wi-Fi password>`, suffix = the 4 characters after `AlbumDisplay-`.
 - QR: error correction LOW, max version 10, our own display function (never `esp_qrcode_print_console` / `ESP_QRCODE_CONFIG_DEFAULT()`'s printer).
@@ -26,9 +26,9 @@
 - Record spin: one turn per 1800 ms while the display is on; none when the phone's animator duration scale is 0.
 - All existing tests keep passing (firmware native suite; app JVM suite, 143 tests at start).
 - Commands:
-  - firmware native tests, from `firmware/`: `"/c/Users/finnw/.platformio/penv/Scripts/pio.exe" test -e native`
-  - firmware device build (Git Bash): `MSYS_NO_PATHCONV=1 wsl -d Debian -- bash "/mnt/c/Users/finnw/Claude Code/Album cover project/tools/wsl_build.sh"` (several minutes; run in the background)
-  - app tests, from `C:\Users\finnw\album-android\android`: `JAVA_HOME="/c/Program Files/Android/Android Studio/jbr" ./gradlew :app:testDebugUnitTest`
+  - firmware native tests, from `firmware/`: `"~/.platformio/penv/Scripts/pio.exe" test -e native`
+  - firmware device build (Git Bash): `MSYS_NO_PATHCONV=1 wsl -d Debian -- bash "/mnt/c/<repo>/tools/wsl_build.sh"` (several minutes; run in the background)
+  - app tests, from `<worktree>\android`: `JAVA_HOME="/c/Program Files/Android/Android Studio/jbr" ./gradlew :app:testDebugUnitTest`
   - app debug build: same JAVA_HOME, `./gradlew :app:assembleDebug`
 - Commit trailer: your own model's `Co-Authored-By` line.
 

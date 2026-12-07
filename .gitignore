@@ -4,3 +4,10 @@ tools/.spotify_tokens.json
 android/local.properties
 android/.gradle/
 **/build/
+apk/
+.superpowers/
+*.jks
+*.keystore
+keystore.properties
+release-out/
+android/.kotlin/

@@ -1,7 +1,7 @@
 # QR setup and the Vinyl lounge look — design
 
 Date: 2026-12-04. Builds on `2026-12-03-album-display-software-design.md` (firmware on `master`, Android app on
-branch `android-app`, worktree `C:\Users\finnw\album-android`).
+branch `android-app`, worktree `<worktree>`).
 
 ## Intent
 
@@ -185,7 +185,7 @@ AGP/Kotlin version, the builder reports it and we review on the phone instead.
   (`tools/wsl_build.sh`); `secrets.h` is never committed; codes never printed.
 - App: existing 143 JVM tests keep passing; behaviour outside setup unchanged; debug APK only.
 - Firmware work commits to `master` in the main checkout; app work commits to `android-app` in
-  `C:\Users\finnw\album-android`. Nothing is pushed or merged without the owner.
+  `<worktree>`. Nothing is pushed or merged without the owner.
 
 ## What's left to the builder
 

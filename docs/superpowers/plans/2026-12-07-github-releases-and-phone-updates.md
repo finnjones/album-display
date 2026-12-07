@@ -12,8 +12,9 @@
 
 ## Global Constraints
 
-- Repo: `finnjones/album-display`, public. Work happens on `master` in the main checkout `C:\Users\finnw\Claude Code\Album cover project` (shared with other sessions): commit only files you changed; never push, stash, reset or switch branches; leave `docs/superpowers/specs/2026-12-04-esp32-panel-carrier-pcb-design.md` (untracked, another session's) alone.
-- Never open, print, grep or commit `firmware/include/secrets.h`, `android/local.properties`, or anything under `C:\Users\finnw\album-display-keys\`. Never print a password, token, key or the device key. Scripts that must read those files do so without echoing values.
+- Placeholders: `<repo>` is the main checkout on the owner's PC, `<keys>` is the key folder outside the repo, `~/.platformio` is the PlatformIO home. The controller gives real paths in each task brief.
+- Repo: `finnjones/album-display`, public. Work happens on `master` in the main checkout `<repo>` (shared with other sessions): commit only files you changed; never push, stash, reset or switch branches; leave `docs/superpowers/specs/2026-12-04-esp32-panel-carrier-pcb-design.md` (untracked, another session's) alone.
+- Never open, print, grep or commit `firmware/include/secrets.h`, `android/local.properties`, or anything under `<keys>/`. Never print a password, token, key or the device key. Scripts that must read those files do so without echoing values.
 - Published files must contain no secret: release firmware includes no `secrets.h`, no `DEV_LOG_KEY` code, no ArduinoOTA.
 - Normal operation must not get slower or use more heap at rest: no new always-on tasks, buffers or TLS sessions on the display. Picture quality and cover-change speed are untouched.
 - Firmware `core/` is pure C++17 (no Arduino/ESP-IDF headers) and test-first with Unity; `hw/` has no host tests.
@@ -21,7 +22,7 @@
 - Nothing installs or flashes without a tap by the owner.
 - Versions for release 1: app `versionCode = 2`, `versionName = "0.2.0"`; firmware `FIRMWARE_VERSION = "0.2.0"`, `FIRMWARE_BUILD = 2`.
 - Signature format everywhere: ECDSA P-256 over SHA-256 of the whole firmware file, **raw `r||s` (64 bytes), standard base64 with padding (88 characters)**. Public key in firmware: uncompressed point, 65 bytes (`0x04||X||Y`).
-- Commands. Firmware tests, from `firmware/`: `"/c/Users/finnw/.platformio/penv/Scripts/pio.exe" test -e native`. Device build (minutes; run in background): `MSYS_NO_PATHCONV=1 wsl -d Debian -- bash "/mnt/c/Users/finnw/Claude Code/Album cover project/tools/wsl_build.sh" [run -e <env>]`. App, from `android/`: `JAVA_HOME="/c/Program Files/Android/Android Studio/jbr" ./gradlew :app:testDebugUnitTest :app:verifyPaparazziDebug :app:assembleDebug`. Do **not** flash, upload or OTA anything; the controller does device work with the owner.
+- Commands. Firmware tests, from `firmware/`: `"~/.platformio/penv/Scripts/pio.exe" test -e native`. Device build (minutes; run in background): `MSYS_NO_PATHCONV=1 wsl -d Debian -- bash "/mnt/c/<repo>/tools/wsl_build.sh" [run -e <env>]`. App, from `android/`: `JAVA_HOME="/c/Program Files/Android/Android Studio/jbr" ./gradlew :app:testDebugUnitTest :app:verifyPaparazziDebug :app:assembleDebug`. Do **not** flash, upload or OTA anything; the controller does device work with the owner.
 - Commit messages follow the repo's style (`feat(fw): …`, `feat(app): …`, `chore: …`, `docs: …`) and end with the implementing model's `Co-Authored-By` line. Implementers do not dispatch subagents.
 
 ## Review Focus
@@ -54,7 +55,7 @@ Controller task (git merge in the shared checkout; owner approved the merge).
 **Files:** Modify `.gitignore`, `docs/superpowers/plans/2026-12-04-qr-setup-and-vinyl-lounge.md`, `docs/superpowers/specs/2026-12-04-qr-setup-and-vinyl-lounge-design.md`.
 
 - [ ] **Step 1:** On `master`: `git merge --no-ff android-app -m "merge: bring the Android app into master"` (dry run was conflict-free). Root now has `firmware/ android/ docs/ tools/`.
-- [ ] **Step 2:** Copy `C:\Users\finnw\album-android\android\local.properties` to `android/local.properties` without displaying it; confirm `git status` does not list it.
+- [ ] **Step 2:** Copy `<worktree>\android\local.properties` to `android/local.properties` without displaying it; confirm `git status` does not list it.
 - [ ] **Step 3:** `.gitignore`: add `apk/`, `.superpowers/`, `*.jks`, `*.keystore`, `keystore.properties`, `release-out/`.
 - [ ] **Step 4:** In the two docs above replace every Windows home path with placeholders: the repo path → `<repo>`, the `album-android` worktree path → `<worktree>`, `/c/Users/<name>/.platformio/...` → `~/.platformio/...`, `/mnt/c/Users/<name>/...` → `/mnt/c/<repo>/...`. Verify: `git grep -n -i "users[\\/]" -- docs` returns nothing that names a person.
 - [ ] **Step 5:** Run the app command from `android/` in the main checkout (path with spaces). Expected: 223 tests pass, snapshots verify, APK assembles. If Gradle or Paparazzi cannot work from this path, record it in the ledger and keep building the app from a space-free clean copy made by `git worktree add --detach`.
@@ -62,7 +63,7 @@ Controller task (git merge in the shared checkout; owner approved the merge).
 
 ### Task 2: Per-display setup code and hotspot password
 
-**Files:** Create `firmware/src/core/setup_secrets.{h,cpp}`, `firmware/test/test_setup_secrets/test_main.cpp`. Modify `firmware/src/hw/provisioning.{h,cpp}`, `firmware/src/hw/setup_qr_hw.cpp`, `firmware/include/secrets.example.h`, `firmware/test/test_setup_qr/test_main.cpp`.
+**Files:** Create `firmware/src/core/setup_secrets.{h,cpp}`, `firmware/test/test_setup_secrets/test_main.cpp`. Modify `firmware/src/hw/provisioning.{h,cpp}`, `firmware/src/hw/setup_qr_hw.cpp`, `firmware/include/secrets.example.h`.
 
 **Interfaces — Produces:**
 ```cpp
@@ -88,7 +89,7 @@ namespace prov { const std::string& setupCode(); const std::string& apPassword()
 - [ ] **Step 2:** Run native tests; the new suite fails to compile/link.
 - [ ] **Step 3:** Implement `setup_secrets`. A failed store write still returns the generated pair (same policy as the device key).
 - [ ] **Step 4:** `provisioning.cpp`: in `begin()` after `loadOrCreateKey()` call `setup_secrets::loadOrCreate(store, esp_fill_random-adapter)` into file-scope `gSecrets`; add the two accessors; `startHotspot` passes `gSecrets.setupCode.c_str()` / `gSecrets.apPassword.c_str()`; remove `#include "secrets.h"`. `setup_qr_hw.cpp`: use `prov::setupCode()` / `prov::apPassword()`, remove `#include "secrets.h"`. `factoryReset()` already clears namespace `album`, so new codes appear after a reset — add a comment saying so. Never log either value.
-- [ ] **Step 5:** `secrets.example.h`: delete `PROV_POP` and `PROV_AP_PASS` and say in a comment that the display makes its own. `test_setup_qr`: rename the real-looking name `AlbumDisplay-4254` to `AlbumDisplay-4F2A` throughout (expected payload `AD1;4F2A;code1234;pass567890`).
+- [ ] **Step 5:** `secrets.example.h`: delete `PROV_POP` and `PROV_AP_PASS` and say in a comment that the display makes its own.
 - [ ] **Step 6:** Native tests pass; device build `run -e esp32dev` succeeds (report RAM/Flash lines). Commit: `feat(fw): each display makes its own setup code and hotspot password`.
 
 ### Task 3: Build number, release environment, rollback rule without ArduinoOTA
@@ -127,7 +128,7 @@ namespace prov { const std::string& setupCode(); const std::string& apPassword()
 
 - [ ] **Step 1: Failing tests** (`python -m unittest tools/test_release_tools.py`, temp dir, real openssl): `der_to_raw` pads a 31-byte `r` and strips a leading `0x00`; `raw_to_der(der_to_raw(x))` verifies with `openssl dgst -verify`; sign → `--verify` passes; flipping one byte of the file fails verification; the header output parses to 65 bytes starting `0x04` and equals `openssl ec -pubout` DER's last 65 bytes.
 - [ ] **Step 2:** Run: fails. **Step 3:** Implement. **Step 4:** Tests pass. `bash -n tools/make_keys.sh` passes; run `make_keys.sh` against a **temp** directory to prove it creates three files, prints no password, and refuses a second run.
-- [ ] **Step 5 (controller, not the implementer):** run `tools/make_keys.sh "C:/Users/finnw/album-display-keys"`, generate `firmware/include/update_pubkey.h`, add `RELEASE_KEYSTORE_PROPS=C:/Users/finnw/album-display-keys/keystore.properties` to `android/local.properties`.
+- [ ] **Step 5 (controller, not the implementer):** run `tools/make_keys.sh "<keys>"`, generate `firmware/include/update_pubkey.h`, add `RELEASE_KEYSTORE_PROPS=<keys>/keystore.properties` to `android/local.properties`.
 - [ ] **Step 6:** Commit: `feat(tools): make signing keys outside the repo and sign firmware`.
 
 ### Task 5: Update rules (pure)
@@ -172,7 +173,7 @@ namespace panel { void showUpdateProgress(int pct); }   // plain bar; no-op whil
 ```
 Route `POST /update` as in the spec §4.
 
-- [ ] **Step 1:** Read the framework's raw-body support before writing anything: `C:\Users\finnw\.platformio\packages\framework-arduinoespressif32\libraries\WebServer\src\` (`WebServer.h`, `Parsing.cpp`: `HTTPRaw`, `RAW_START/RAW_WRITE/RAW_END/RAW_ABORTED`, `clientContentLength()`, how `on(uri, method, fn, ufn)` routes a non-form body). If a raw body cannot reach an upload callback for `Content-Type: application/octet-stream`, stop and report NEEDS_CONTEXT with what the source shows.
+- [ ] **Step 1:** Read the framework's raw-body support before writing anything: `~/.platformio\packages\framework-arduinoespressif32\libraries\WebServer\src\` (`WebServer.h`, `Parsing.cpp`: `HTTPRaw`, `RAW_START/RAW_WRITE/RAW_END/RAW_ABORTED`, `clientContentLength()`, how `on(uri, method, fn, ufn)` routes a non-form body). If a raw body cannot reach an upload callback for `Content-Type: application/octet-stream`, stop and report NEEDS_CONTEXT with what the source shows.
 - [ ] **Step 2:** `update_receiver`: `esp_ota_get_next_update_partition` → `esp_ota_begin` with `OTA_WITH_SEQUENTIAL_WRITES` (no multi-second erase before the first byte), `mbedtls_sha256` running hash, `esp_ota_write` per chunk. `finish()`: byte count must equal `size` (`SizeMismatch`); verify the signature over the digest with mbedTLS ECDSA on SECP256R1 using `UPDATE_PUBKEY` (`BadSignature`) **before** `esp_ota_end` + `esp_ota_set_boot_partition`; any ESP error → `WriteFailed`. Every non-Ok path calls `esp_ota_abort`, frees contexts and leaves `active() == false`. No buffer larger than the incoming chunk is allocated.
 - [ ] **Step 3:** `web_api.cpp`: collect `X-Update-Signature` alongside `X-Device-Key`. Register `/update` with a completion handler and a raw handler. At `RAW_START` build `update_policy::Request` (`keyOk` via the existing constant-time `keyMatches`, **not** `authorized()`, which sends a response) and call `admit`; if rejected remember the verdict and discard the body; if accepted call `update_receiver::begin`, then `ota::setUploading(true)` and `panel::showUpdateProgress(0)`. `RAW_WRITE` → `write` and redraw when `update_policy::percent` changes. `RAW_ABORTED` → `abort()`. The completion handler sends the remembered verdict, or `finish()`'s: `200 {"ok":true,"build":<FIRMWARE_BUILD of the running image>}` then a restart 500 ms later using the same deferred pattern as `/reset`; otherwise `sendError(status, reason)`. On every non-Ok ending: `ota::setUploading(false)` and let the normal `tick()` repaint. In `web_api::loop()`, if `active()` and `update_policy::stalled(lastByteMs, millis())` → `abort()` and clean up the same way.
 - [ ] **Step 4:** `panel.cpp`: `showUpdateProgress(pct)` — black frame, a 48×6 px outlined bar centred at y≈29 filled left to right in white at the current brightness; takes `panel::Lock`. `main.cpp` `tick()`: return before the panel-content decision while `update_receiver::active()`; power-off still wins (bar is not drawn while off).
@@ -334,4 +335,4 @@ Not for a subagent. Nothing here is marked done without the owner.
 - [ ] With the owner's yes: `winget install GitHub.cli`; the owner runs `gh auth login`; `gh repo create finnjones/album-display --public --source . --remote origin`; `tools/release.sh publish` (r1).
 - [ ] Changeover exactly as spec §9 (reset from the old app → cable-flash release firmware → set up with the **old** app → reset → uninstall → install the new app from the release page → set up).
 - [ ] Bump both versions (0.2.1, code 3 / build 3) with one visible change, publish r2, and the owner taps **Update app** and **Update display**.
-- [ ] Record results in `docs/acceptance-updates.md`; remind the owner to back up `C:\Users\finnw\album-display-keys\`.
+- [ ] Record results in `docs/acceptance-updates.md`; remind the owner to back up `<keys>/`.

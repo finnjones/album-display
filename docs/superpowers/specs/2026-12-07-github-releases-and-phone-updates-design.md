@@ -237,7 +237,7 @@ and offers only the app update.
 ### 6. The app
 
 - **Signing.** A `release` build type signed with one permanent key. The keystore and its
-  passwords live outside the repo in `C:\Users\finnw\album-display-keys\` (with the firmware
+  passwords live outside the repo in `<keys>/` (with the firmware
   signing key); Gradle is pointed at them by a git-ignored setting, and debug builds and tests work
   without them. Debug builds get the application id suffix `.debug` so a test build and the real
   app can sit on one phone without uninstalling either.
