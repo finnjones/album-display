@@ -61,9 +61,12 @@ private class FakeProvisioner : Provisioner {
     override suspend fun scanNetworks(): List<String> { calls += "scan"; return networks }
     override suspend fun sendWifi(ssid: String, password: String): ProvResult {
         calls += "send:$ssid:$password"
+        wifiSent = true
         return if (sendResults.size > 1) sendResults.removeFirst() else sendResults.first()
     }
-    override suspend fun readDeviceKey(): String? { calls += "readKey"; return key }
+    /** Faithful to the library: once Wi-Fi has been sent the session and hotspot link are gone, so the read fails. */
+    var wifiSent = false
+    override suspend fun readDeviceKey(): String? { calls += "readKey"; return if (wifiSent) null else key }
     override fun leaveHotspot() { calls += "leave" }
 }
 
@@ -153,9 +156,9 @@ class SetupViewModelTest {
         assertEquals(KEY, put.getHeader("X-Device-Key"))
         val body = ApiJson.decodeFromString<Settings>(put.body.readUtf8())
         assertEquals(Settings(42, posixTzFor(ZONE), defaultSchedule()), body)
-        // wi-fi first, then key, then leave the hotspot (C9 revised)
+        // the key is read inside the secure session, before Wi-Fi is sent (the library drops the link on success)
         assertEquals(
-            listOf("scanHotspots", "join:$SSID:hotspotpw", "session:pop123", "scan", "send:Home:homepw", "readKey", "leave"),
+            listOf("scanHotspots", "join:$SSID:hotspotpw", "session:pop123", "readKey", "scan", "send:Home:homepw", "leave"),
             prov.calls,
         )
     }
@@ -307,12 +310,33 @@ class SetupViewModelTest {
         assertEquals(KEY2, store.flow.value?.deviceKey)
     }
 
-    @Test fun key_unreadable_returns_to_label_in_full_mode() {
+    @Test fun key_unreadable_returns_to_label_in_full_mode_before_wifi_is_sent() {
         val prov = FakeProvisioner().apply { key = null }
-        val vm = vm(prov = prov).toPickWifi()
-        vm.chooseWifi("Home", "pw")
+        val vm = vm(prov = prov)
+        vm.submitLabel("pw", "pop")
         val s = vm.await { it is SetupStep.EnterLabel && it.error != null } as SetupStep.EnterLabel
         assertEquals(SetupMessages.NO_KEY, s.error)
+        assertEquals(2, prov.calls.count { it == "readKey" })
+        assertTrue(prov.calls.none { it.startsWith("send") })
+        assertTrue("leave" in prov.calls)
+    }
+
+    @Test fun key_is_never_read_after_wifi_is_sent() {
+        val prov = FakeProvisioner()
+        vm(prov = prov).toSignIn()
+        val i = prov.calls.indexOfFirst { it.startsWith("send") }
+        assertTrue(prov.calls.indexOf("readKey") in 0 until i)
+        assertTrue(prov.calls.drop(i).none { it == "readKey" })
+    }
+
+    @Test fun wifiOnly_key_unreadable_completes_with_saved_key() {
+        val store = FakeStore(SavedDisplay(SSID, "10.0.0.1", KEY))
+        val prov = FakeProvisioner().apply { key = null }
+        val vm = vm(mode = SetupMode.WifiOnly, store = store, prov = prov)
+        vm.submitLabel("pw", "pop"); vm.await { it is SetupStep.PickWifi }
+        vm.chooseWifi("Home", "pw")
+        vm.await { it == SetupStep.Done }
+        assertEquals(SavedDisplay(SSID, "10.0.0.7", KEY), store.flow.value)
     }
 
     @Test fun permissions_by_sdk() {

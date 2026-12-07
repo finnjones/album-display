@@ -208,6 +208,10 @@ class SetupViewModel(
             displayName = ssid
             if (!provisioner.joinHotspot(ssid, hotspotPassword)) return@run backToLabel(if (viaScan) SetupMessages.SCAN_JOIN_REFUSED else SetupMessages.JOIN_REFUSED)
             if (!provisioner.startSession(pop.trim())) return@run backToLabel(SetupMessages.WRONG_POP)
+            // Read the key now, inside the secure session: once the display reports Wi-Fi connected the library
+            // drops the session and the phone's hotspot link, so nothing can be read afterwards.
+            deviceKey = provisioner.readDeviceKey() ?: provisioner.readDeviceKey()
+            if (deviceKey == null && mode == SetupMode.Full) return@run backToLabel(SetupMessages.NO_KEY)
             networks = withTimeoutOrNull(scanTimeoutMs) { provisioner.scanNetworks() } ?: emptyList()
             _step.value = SetupStep.PickWifi(networks, if (networks.isEmpty()) SetupMessages.NO_NETWORKS else null)
         }
@@ -231,10 +235,14 @@ class SetupViewModel(
         }
     }
 
-    /** Within the firmware's 30 s window: read the key, then leave the hotspot (the display closes it ~2 s after the read). */
+    /**
+     * The display accepted the Wi-Fi, so the library has already dropped the session and the hotspot link: nothing
+     * more can be read from the display. Uses the key read before Wi-Fi was sent (Change Wi-Fi falls back to the
+     * saved display's key), then leaves the hotspot and looks for the display on the home network.
+     */
     private suspend fun afterWifiAccepted() {
         val saved = if (mode == SetupMode.WifiOnly) store.saved.first() else null
-        val key = provisioner.readDeviceKey() ?: provisioner.readDeviceKey() ?: saved?.deviceKey
+        val key = deviceKey ?: saved?.deviceKey
         provisioner.leaveHotspot()
         if (key == null) return backToLabel(SetupMessages.NO_KEY)
         deviceKey = key
