@@ -8,3 +8,7 @@
 // https, host exactly i.scdn.co (lowercase), no port, no userinfo. Anything else returns "" and
 // must be fetched as given.
 std::string plainCoverUrl(const std::string& url);
+
+// True only for the exact plain-HTTP URL plainCoverUrl produces ("http://i.scdn.co/<path>", same
+// restrictions). The transport fetches nothing else over plain HTTP.
+bool plainFetchAllowed(const std::string& url);

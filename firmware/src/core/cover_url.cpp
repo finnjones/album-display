@@ -11,3 +11,8 @@ std::string plainCoverUrl(const std::string& url) {
   }
   return "http://" + url.substr(8);
 }
+
+bool plainFetchAllowed(const std::string& url) {
+  if (url.compare(0, 7, "http://") != 0) return false;
+  return plainCoverUrl("https://" + url.substr(7)) == url;
+}

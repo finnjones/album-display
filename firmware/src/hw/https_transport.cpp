@@ -10,6 +10,7 @@
 #include "hw/dev_log.h"
 #include "hw/ota.h"
 
+#include "core/cover_url.h"
 #include "core/http_body.h"
 
 // Memory rules (no PSRAM; the TLS session alone takes ~45 KB of 8-bit heap while open):
@@ -84,6 +85,13 @@ template <class Out>
 Exchange exchange(Method method, const std::string& url, const std::string& extra, size_t cap, bool requireOk,
                   Out& body) {
   Exchange ex;
+  // Plain HTTP is for the one URL the cover path derives from an i.scdn.co https URL, and only as
+  // a bare GET: any other http:// URL, and any request carrying a body or Authorization header,
+  // fails here without a connection being opened.
+  if (isPlainHttp(url) && !(method == Method::Get && extra.empty() && plainFetchAllowed(url))) {
+    Serial.printf("http: refused %s (plain HTTP is only for i.scdn.co covers)\n", logPath(url).c_str());
+    return ex;
+  }
   const uint32_t t0 = millis();
 #ifdef DEV_LOG_KEY
   uint32_t tOpen = t0;

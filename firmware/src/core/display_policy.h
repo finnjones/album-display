@@ -36,7 +36,7 @@ class RecentPolicy {
 
 // True when np names a cover that differs from the one showing and is worth downloading.
 // undecodableId is the last cover id whose image failed to decode: it is not fetched again until
-// a different id has come along (a progressive JPEG would otherwise be downloaded every 5 s).
+// a different id has come along (a progressive JPEG would otherwise be downloaded again on every poll, about once a second).
 bool shouldFetchCover(const NowPlaying& np, const std::string& shownId, const std::string& undecodableId);
 
 // What the panel should show.
@@ -54,3 +54,14 @@ constexpr uint8_t SETUP_BRIGHTNESS_PCT = 10;
 // off is brightness 0 with the frame kept; on is the user's brightness. The content is a cover
 // when one exists, else the placeholder.
 PanelTarget panelTarget(bool setupMode, bool powerOn, bool hasCover, uint8_t brightnessPct);
+
+// After a cover download fails completely (plain and HTTPS both), the same cover id is not tried
+// again for this long; a different id is fetched at once.
+constexpr uint32_t COVER_RETRY_MS = 15000;
+
+// Wrap-safe milliseconds from `then` to `now`.
+inline uint32_t coverSinceMs(uint32_t now, uint32_t then) { return now - then; }
+
+// failedId: the cover id whose download last failed ("" if none). wantedId: the id wanted now.
+// sinceFailureMs: time since that failure. True when a fetch of wantedId may be tried.
+bool coverRetryAllowed(const std::string& failedId, const std::string& wantedId, uint32_t sinceFailureMs);

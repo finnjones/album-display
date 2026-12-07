@@ -52,6 +52,9 @@ SpotifyService* gSpotify = nullptr;  // built in start(): NVS is not ready durin
 RecentPolicy gRecent;
 std::string gShownId, gShownTitle;  // mirror of what this task last put on the panel
 std::string gUndecodableId;
+std::string gFailedFetchId;     // cover id whose download last failed completely
+uint32_t gFailedFetchAtMs = 0;
+std::string gHeldLoggedId;      // id for which the holding-back line was already printed
 PlayState gLastState = PlayState::Nothing;
 uint8_t gErrors = 0;
 uint32_t gRetryAfterS = 0;
@@ -167,6 +170,9 @@ void fetchCover(const NowPlaying& np) {
     }
     if (!downloaded) {
       Serial.printf("cover: %s download failed; keeping the old cover\n", np.coverId.c_str());
+      gFailedFetchId = np.coverId;
+      gFailedFetchAtMs = millis();
+      gHeldLoggedId.clear();
       setError(ERR_DOWNLOAD);
       return;
     }
@@ -191,6 +197,7 @@ void fetchCover(const NowPlaying& np) {
   gShownId = np.coverId;
   gShownTitle = np.title;
   gUndecodableId.clear();
+  gFailedFetchId.clear();
   clearError(ERR_DOWNLOAD);
   clearError(ERR_DECODE);
   clearError(ERR_NO_MEMORY);
@@ -215,7 +222,16 @@ void applyCover(const NowPlaying& np) {
     }
     return;
   }
-  if (shouldFetchCover(np, gShownId, gUndecodableId)) fetchCover(np);
+  if (!shouldFetchCover(np, gShownId, gUndecodableId)) return;
+  if (!coverRetryAllowed(gFailedFetchId, np.coverId, coverSinceMs(millis(), gFailedFetchAtMs))) {
+    if (gHeldLoggedId != np.coverId) {  // once per held-back cover, not on every poll
+      gHeldLoggedId = np.coverId;
+      Serial.printf("cover: %s failed to download; holding back retries for %u s\n", np.coverId.c_str(),
+                    (unsigned)(COVER_RETRY_MS / 1000));
+    }
+    return;
+  }
+  fetchCover(np);
 }
 
 // Handles one poll result. Returns false when the cycle should stop here (failure or no link).

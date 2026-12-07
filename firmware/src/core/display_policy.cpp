@@ -35,3 +35,8 @@ PanelTarget panelTarget(bool setupMode, bool powerOn, bool hasCover, uint8_t bri
   if (setupMode) return {PanelContent::Setup, SETUP_BRIGHTNESS_PCT};
   return {hasCover ? PanelContent::Cover : PanelContent::Placeholder, powerOn ? brightnessPct : (uint8_t)0};
 }
+
+bool coverRetryAllowed(const std::string& failedId, const std::string& wantedId, uint32_t sinceFailureMs) {
+  if (failedId.empty() || failedId != wantedId) return true;
+  return sinceFailureMs >= COVER_RETRY_MS;
+}

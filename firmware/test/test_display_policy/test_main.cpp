@@ -146,6 +146,29 @@ void test_panel_target() {
   TEST_ASSERT_EQUAL_UINT8(0, t.brightnessPct);
 }
 
+void test_cover_retry_hold() {
+  // No failure recorded: try.
+  TEST_ASSERT_TRUE(coverRetryAllowed("", "abc", 0));
+  TEST_ASSERT_TRUE(coverRetryAllowed("", "", 99999));
+  // Same id inside the window: skip.
+  TEST_ASSERT_FALSE(coverRetryAllowed("abc", "abc", 0));
+  TEST_ASSERT_FALSE(coverRetryAllowed("abc", "abc", COVER_RETRY_MS - 1));
+  // Same id once the window has passed: try.
+  TEST_ASSERT_TRUE(coverRetryAllowed("abc", "abc", COVER_RETRY_MS));
+  TEST_ASSERT_TRUE(coverRetryAllowed("abc", "abc", COVER_RETRY_MS + 1));
+  // A different id is fetched at once.
+  TEST_ASSERT_TRUE(coverRetryAllowed("abc", "xyz", 0));
+}
+
+void test_cover_retry_wrap_safe() {
+  // The caller computes sinceFailureMs = now - failedAt in uint32 arithmetic; across the 49-day
+  // wrap that still gives a small, correct number.
+  const uint32_t failedAt = 0xFFFFFFF0u, now = 0x00000010u;  // 32 ms later
+  TEST_ASSERT_EQUAL_UINT32(32, coverSinceMs(now, failedAt));
+  TEST_ASSERT_FALSE(coverRetryAllowed("abc", "abc", coverSinceMs(now, failedAt)));
+  TEST_ASSERT_TRUE(coverRetryAllowed("abc", "abc", coverSinceMs(failedAt + COVER_RETRY_MS, failedAt)));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_poll_failed);
@@ -156,5 +179,7 @@ int main() {
   RUN_TEST(test_recent_reset_makes_it_due_again);
   RUN_TEST(test_should_fetch_cover);
   RUN_TEST(test_panel_target);
+  RUN_TEST(test_cover_retry_hold);
+  RUN_TEST(test_cover_retry_wrap_safe);
   return UNITY_END();
 }
