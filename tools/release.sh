@@ -18,18 +18,29 @@ APK_UNSIGNED="$ROOT/android/app/build/outputs/apk/release/app-release-unsigned.a
 
 die() { echo "release: $*" >&2; exit 1; }
 
+# The committed public key in the firmware must be the half of the signing key; otherwise every display refuses the update.
+check_key_matches_firmware() {
+  [ -f "$KEYS_DIR/firmware-signing-key.pem" ] || die "firmware-signing-key.pem not found in the key folder (set ALBUM_KEYS_DIR)"
+  [ "$("$PY" "$TOOLS/pubkey_header.py" "$(cygpath -m "$KEYS_DIR")/firmware-signing-key.pem" | tr -d '\r')" \
+    = "$(tr -d '\r' < "$ROOT/firmware/include/update_pubkey.h")" ] \
+    || die "the signing key in the key folder does not match firmware/include/update_pubkey.h; displays would refuse the update (wrong key folder?)"
+}
+
 # /c/Users/x/y -> /mnt/c/Users/x/y (for WSL)
 wsl_path() { echo "/mnt/$(echo "$1" | sed 's#^/\(.\)/#\1/#')"; }
 
 build() {
   cd "$ROOT"
   git diff --quiet && git diff --cached --quiet || die "tracked files have uncommitted changes; commit them first"
+  [ -z "${PLATFORMIO_BUILD_FLAGS:-}" ] || die "PLATFORMIO_BUILD_FLAGS is set in the environment and would be compiled into the release; unset it"
+  [ -z "$(git status --porcelain --untracked-files=all -- firmware/src firmware/include firmware/lib android/app/src)" ] \
+    || die "untracked files in firmware/src, firmware/include, firmware/lib or android/app/src would be built into the release; commit, ignore or remove them"
   local head; head="$(git rev-parse HEAD)"
 
   local tag; tag="$("$PY" "$TOOLS/release_info.py" next-tag $( { git tag --list 'r*'; git ls-remote --tags --refs origin 2>/dev/null | sed 's#.*refs/tags/##'; } | sort -u ))"
   echo "Building $tag from ${head:0:10}"
 
-  [ -f "$KEYS_DIR/firmware-signing-key.pem" ] || die "firmware-signing-key.pem not found in the key folder (set ALBUM_KEYS_DIR)"
+  check_key_matches_firmware
   [ -f "$ROOT/firmware/include/secrets.h" ] || die "firmware/include/secrets.h is needed for the leak check"
 
   if [ "$tag" != "r1" ]; then
@@ -49,8 +60,8 @@ build() {
   rm -rf "$OUT"; mkdir -p "$OUT"
   echo "== release firmware (WSL)"
   MSYS_NO_PATHCONV=1 wsl -d Debian -- bash "$(wsl_path "$ROOT")/tools/wsl_build.sh" run -e release
-  MSYS_NO_PATHCONV=1 wsl -d Debian -- bash -c 'cp "$HOME/.pio-build/album-display/release/firmware.bin" "$1"' _ \
-    "$(wsl_path "$OUT")/albumdisplay-firmware.bin"
+  MSYS_NO_PATHCONV=1 wsl -d Debian -- bash -c \
+    "cp ~/.pio-build/album-display/release/firmware.bin '$(wsl_path "$OUT")/albumdisplay-firmware.bin'"
   [ -s "$OUT/albumdisplay-firmware.bin" ] || die "release firmware image was not copied out"
 
   echo "== leak check"
@@ -68,7 +79,8 @@ build() {
   (cd "$ROOT/android" && ./gradlew :app:assembleRelease)
   [ ! -e "$APK_UNSIGNED" ] || die "the app came out unsigned (keystore.properties not configured?)"
   [ -s "$APK_BUILT" ] || die "release APK not found at $APK_BUILT"
-  "$apksigner" verify --print-certs "$APK_BUILT" | "$PY" "$TOOLS/verify_release.py" signer-ok     || die "the APK is not signed by CN=Album Display"
+  "$apksigner" verify --print-certs "$APK_BUILT" | "$PY" "$TOOLS/verify_release.py" signer-ok     || die "the APK is not signed by exactly one signer, CN=Album Display, with the certificate pinned in tools/release-cert.sha256"
+  "$PY" "$TOOLS/leak_check.py" --apk "$APK_BUILT" || die "the app contains a build-machine path; nothing was published"
   cp "$APK_BUILT" "$OUT/AlbumDisplay.apk"
 
   "$PY" "$TOOLS/write_manifest.py" "$tag" "$GRADLE_FILE" "$CONFIG_FILE" "$OUT/AlbumDisplay.apk" \
@@ -90,19 +102,44 @@ publish() {
   [ "$(cat "$OUT/BUILD_COMMIT")" = "$(git rev-parse HEAD)" ] || die "release-out/ was built from a different commit than HEAD; build again"
   git diff --quiet && git diff --cached --quiet || die "tracked files have uncommitted changes"
   [ "$(git branch --show-current)" = master ] || die "publish only from the master branch"
-  [ -f "$KEYS_DIR/firmware-signing-key.pem" ] || die "firmware-signing-key.pem not found in the key folder (set ALBUM_KEYS_DIR)"
+  check_key_matches_firmware
   "$PY" "$TOOLS/verify_release.py" files "$(cygpath -m "$OUT")" "$(cygpath -m "$KEYS_DIR")/firmware-signing-key.pem"     || die "the files in release-out/ no longer match manifest.json; build again"
   local tag; tag="$("$PY" "$TOOLS/release_info.py" field "$OUT/manifest.json" tag)"
   local notes; notes="$("$PY" "$TOOLS/release_info.py" notes "$OUT/manifest.json")"
+
+  # Everything up to the prompt only reads. Check that every later step can work, so a failure cannot leave a half-published state.
+  command -v gh >/dev/null 2>&1 || die "the GitHub CLI (gh) is not installed"
+  gh auth status >/dev/null 2>&1 || die "gh is not signed in; run 'gh auth login'"
+  local url; url="$(git remote get-url origin 2>/dev/null)" || die "this repository has no 'origin' remote"
+  url="${url%.git}"
+  case "$url" in
+    "https://github.com/$REPO"|"git@github.com:$REPO"|"ssh://git@github.com/$REPO") ;;
+    *) die "origin is not the $REPO repository" ;;
+  esac
+  local head; head="$(git rev-parse HEAD)"
+  local local_tag="" remote_tag="" remote_out
+  local_tag="$(git rev-parse -q --verify "refs/tags/$tag^{commit}" || true)"
+  remote_out="$(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}")" || die "could not read the tags on origin"
+  remote_tag="$(echo "$remote_out" | tail -n 1 | cut -f1)"
+  # A tag already at HEAD is a publish that got as far as the tag: the tag steps are skipped, the release is still made.
+  [ -z "$local_tag" ] || [ "$local_tag" = "$head" ] || die "tag $tag already exists and does not point at HEAD"
+  [ -z "$remote_tag" ] || [ "$remote_tag" = "$head" ] || die "tag $tag already exists on origin and does not point at HEAD"
+  if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then die "the GitHub release $tag already exists"; fi
 
   read -r -p "Publish $tag to $REPO? [y/N] " answer
   [ "$answer" = "y" ] || { echo "Nothing published."; exit 1; }
 
   git push origin master
-  git tag "$tag"
-  git push origin "$tag"
-  gh release create "$tag" "$OUT/AlbumDisplay.apk" "$OUT/albumdisplay-firmware.bin" "$OUT/manifest.json" \
-    --repo "$REPO" --title "$tag" --notes "$notes"
+  [ -n "$local_tag" ] || git tag "$tag"
+  [ -n "$remote_tag" ] || git push origin "$tag"
+  printf '%s\n' "$notes" > "$OUT/release-notes.txt"
+  if ! gh release create "$tag" "$OUT/AlbumDisplay.apk" "$OUT/albumdisplay-firmware.bin" "$OUT/manifest.json" \
+      --repo "$REPO" --title "$tag" --notes-file "$OUT/release-notes.txt"; then
+    echo "release: creating the GitHub release failed. master and tag $tag are already pushed; nothing else needs redoing." >&2
+    echo "Finish by hand with:" >&2
+    echo "  (cd \"$OUT\" && gh release create $tag AlbumDisplay.apk albumdisplay-firmware.bin manifest.json --repo $REPO --title $tag --notes-file release-notes.txt)" >&2
+    exit 1
+  fi
 }
 
 case "${1:-}" in

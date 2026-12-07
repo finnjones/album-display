@@ -307,12 +307,101 @@ class VerifyReleaseTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             verify_release.find_apksigner({"ANDROID_HOME": os.path.join(self.dir, "nowhere")})
 
+    DIGEST = "f185d58e5c21f5f93cb77b4f7b5b8de00b8dfa343ba99ff9016f09a652f76d43"
+
+    def signer_text(self, digest=DIGEST, name="CN=Album Display, O=Home"):
+        return ("Signer #1 certificate DN: %s\n" % name
+                + "Signer #1 certificate SHA-256 digest: %s\n" % digest
+                + "Signer #1 certificate SHA-1 digest: 0000\n")
+
     def test_signer_check(self):
-        good = "Signer #1 certificate DN: CN=Album Display, O=Home\nSigner #1 certificate SHA-256 digest: ab\n"
-        bad = "Signer #1 certificate DN: CN=Android Debug, O=Android\n"
-        self.assertTrue(verify_release.signer_ok(good))
-        self.assertFalse(verify_release.signer_ok(bad))
-        self.assertFalse(verify_release.signer_ok(""))
+        self.assertTrue(verify_release.signer_ok(self.signer_text(), self.DIGEST))
+        self.assertTrue(verify_release.signer_ok(self.signer_text(self.DIGEST.upper()), self.DIGEST))
+        self.assertFalse(verify_release.signer_ok(self.signer_text(name="CN=Android Debug, O=Android"), self.DIGEST))
+        self.assertFalse(verify_release.signer_ok("", self.DIGEST))
+
+    def test_signer_with_other_certificate_is_refused(self):
+        self.assertFalse(verify_release.signer_ok(self.signer_text("ab" * 32), self.DIGEST))
+
+    def test_signer_without_digest_line_is_refused(self):
+        self.assertFalse(verify_release.signer_ok("Signer #1 certificate DN: CN=Album Display, O=Home\n", self.DIGEST))
+
+    def test_two_signers_are_refused(self):
+        two = self.signer_text() + self.signer_text().replace("Signer #1", "Signer #2")
+        self.assertFalse(verify_release.signer_ok(two, self.DIGEST))
+
+    def test_pinned_digest_file_is_the_default(self):
+        self.assertTrue(verify_release.signer_ok(self.signer_text()))
+        self.assertFalse(verify_release.signer_ok(self.signer_text("ab" * 32)))
+
+
+class PathLeakTests(unittest.TestCase):
+    def test_firmware_kinds(self):
+        blob = b"x /home/someone/.platformio/a.cpp y /home/b/c /mnt/c/foo Users/z Users\\z"
+        found = dict(leak_check.find_path_leaks(blob))
+        self.assertEqual(found, {"/home/": 2, "/mnt/c": 1, "Users/": 1, "Users\\": 1})
+
+    def test_clean_firmware(self):
+        self.assertEqual(leak_check.find_path_leaks(b"./.platformio/packages/x.cpp and /usr/lib"), [])
+
+    def test_apk_scans_every_zip_entry_including_compressed(self):
+        import zipfile
+        with tempfile.TemporaryDirectory() as d:
+            apk = os.path.join(d, "a.apk")
+            with zipfile.ZipFile(apk, "w", zipfile.ZIP_DEFLATED) as z:
+                z.writestr("classes.dex", b"..C:\\Users\\me\\proj.." * 50)
+                z.writestr("res/x.txt", b"clean")
+                z.writestr("lib/y.so", b"C:/Users/me /home/me")
+            found = dict(leak_check.find_apk_path_leaks(apk))
+            self.assertEqual(found, {"C:\\Users": 50, "C:/Users": 1, "/home/": 1})
+
+    def test_the_apps_own_home_package_is_not_a_path(self):
+        import zipfile
+        with tempfile.TemporaryDirectory() as d:
+            apk = os.path.join(d, "a.apk")
+            with zipfile.ZipFile(apk, "w") as z:
+                z.writestr("classes.dex", b"Lcom/albumdisplay/app/home/HomeScreenKt;")
+            self.assertEqual(leak_check.find_apk_path_leaks(apk), [])
+            with zipfile.ZipFile(apk, "w") as z:
+                z.writestr("classes.dex", b"Lcom/albumdisplay/app/home/HomeScreenKt; /home/me/x")
+            self.assertEqual(leak_check.find_apk_path_leaks(apk), [("/home/", 1)])
+
+    def test_clean_apk(self):
+        import zipfile
+        with tempfile.TemporaryDirectory() as d:
+            apk = os.path.join(d, "a.apk")
+            with zipfile.ZipFile(apk, "w") as z:
+                z.writestr("classes.dex", b"nothing here")
+            self.assertEqual(leak_check.find_apk_path_leaks(apk), [])
+
+    def test_command_line_path_check_names_kind_and_count_not_text(self):
+        with tempfile.TemporaryDirectory() as d:
+            header = os.path.join(d, "secrets.h")
+            fw = os.path.join(d, "fw.bin")
+            with open(header, "w") as f:
+                f.write(HEADER)
+            with open(fw, "wb") as f:
+                f.write(b"at /home/someone-private/x.cpp")
+            r = subprocess.run([sys.executable, os.path.join(HERE, "leak_check.py"), fw, header],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("/home/", r.stdout)
+            self.assertNotIn("someone-private", r.stdout + r.stderr)
+
+    def test_command_line_apk_mode(self):
+        import zipfile
+        with tempfile.TemporaryDirectory() as d:
+            apk = os.path.join(d, "a.apk")
+            with zipfile.ZipFile(apk, "w") as z:
+                z.writestr("classes.dex", b"C:\\Users\\secretname\\x")
+            run = lambda: subprocess.run([sys.executable, os.path.join(HERE, "leak_check.py"), "--apk", apk],
+                                         capture_output=True, text=True)
+            r = run()
+            self.assertEqual(r.returncode, 1)
+            self.assertNotIn("secretname", r.stdout + r.stderr)
+            with zipfile.ZipFile(apk, "w") as z:
+                z.writestr("classes.dex", b"clean")
+            self.assertEqual(run().returncode, 0)
 
 
 if __name__ == "__main__":

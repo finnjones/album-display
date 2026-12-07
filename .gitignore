@@ -11,3 +11,4 @@ apk/
 keystore.properties
 release-out/
 android/.kotlin/
+*.pem

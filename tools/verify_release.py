@@ -6,7 +6,8 @@
   verify_release.py find-apksigner
       prints the path of the newest apksigner in the Android SDK build-tools; exit 1 if none.
   verify_release.py signer-ok
-      reads `apksigner verify --print-certs` output on stdin; exit 0 if signed by CN=Album Display.
+      reads `apksigner verify --print-certs` output on stdin; exit 0 if signed by exactly one signer,
+      CN=Album Display, whose certificate SHA-256 is the one pinned in tools/release-cert.sha256.
 Standard library only. Never prints keys or signatures.
 """
 
@@ -21,6 +22,7 @@ import sign_firmware  # noqa: E402
 import write_manifest  # noqa: E402
 
 SIGNER_NAME = "CN=Album Display"
+PINNED_CERT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "release-cert.sha256")
 
 
 def check_files(out_dir: str, key_path: str) -> list:
@@ -62,8 +64,23 @@ def find_apksigner(env: dict = None) -> str:
     return max(found)[1]
 
 
-def signer_ok(apksigner_output: str) -> bool:
-    return any(SIGNER_NAME in line and "certificate DN" in line for line in apksigner_output.splitlines())
+def pinned_cert_digest() -> str:
+    with open(PINNED_CERT_FILE, encoding="ascii") as f:
+        return f.read().strip().lower()
+
+
+def signer_ok(apksigner_output: str, expected_sha256: str = None) -> bool:
+    """One signer only: DN contains CN=Album Display and the certificate SHA-256 is the pinned one."""
+    expected = (expected_sha256 or pinned_cert_digest()).strip().lower()
+    dns, digests, signers = [], [], set()
+    for line in apksigner_output.splitlines():
+        m = re.match(r"\s*Signer #(\d+) certificate (DN|SHA-256 digest):\s*(.*?)\s*$", line)
+        if not m:
+            continue
+        signers.add(m.group(1))
+        (dns if m.group(2) == "DN" else digests).append(m.group(3))
+    return (len(signers) == 1 and len(dns) == 1 and len(digests) == 1
+            and SIGNER_NAME in dns[0] and digests[0].lower() == expected)
 
 
 def main(argv) -> int:
