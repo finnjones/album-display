@@ -12,7 +12,13 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import json  # noqa: E402
+import hashlib  # noqa: E402
+
+import leak_check  # noqa: E402
+import release_info  # noqa: E402
 import sign_firmware  # noqa: E402
+import write_manifest  # noqa: E402
 
 
 def der_int(value: bytes) -> bytes:
@@ -118,6 +124,134 @@ class WithOpenssl(unittest.TestCase):
         der = subprocess.run([self.openssl, "ec", "-in", self.key, "-pubout", "-outform", "DER"],
                              check=True, capture_output=True).stdout
         self.assertEqual(got, der[-65:])
+
+
+HEADER = """// comment
+#pragma once
+#define DEV_WIFI_SSID "my-home-wifi"
+#define DEV_WIFI_PASS "p@ss\\"word-123"
+#define PORT 8080
+#define OTA_PASS "ota-secret-xyz"  // trailing comment
+"""
+
+
+class LeakCheckTests(unittest.TestCase):
+    def test_finds_only_the_macro_whose_value_is_present(self):
+        blob = b"\x00\x01junk my-home-wifi more junk"
+        self.assertEqual(leak_check.find_leaks(blob, HEADER), ["DEV_WIFI_SSID"])
+
+    def test_clean_blob_has_no_leaks(self):
+        self.assertEqual(leak_check.find_leaks(b"nothing to see", HEADER), [])
+
+    def test_short_value_cannot_be_checked(self):
+        with self.assertRaises(leak_check.CannotCheck):
+            leak_check.find_leaks(b"x", '#define A "short"\n#define B "long-enough-value"\n')
+
+    def test_no_string_macros_cannot_be_checked(self):
+        with self.assertRaises(leak_check.CannotCheck):
+            leak_check.find_leaks(b"x", "#define PORT 8080\n")
+
+    def test_escaped_quote_is_unescaped_before_searching(self):
+        self.assertEqual(leak_check.string_macros(HEADER)["DEV_WIFI_PASS"], 'p@ss"word-123')
+        self.assertEqual(leak_check.find_leaks(b'..p@ss"word-123..', HEADER), ["DEV_WIFI_PASS"])
+
+    def test_numeric_and_commented_macros_ignored(self):
+        names = leak_check.string_macros('#define N 12345678\n// #define C "commented-out-1"\n#define S "string-value"\n')
+        self.assertEqual(list(names), ["S"])
+
+    def test_device_key_text_is_flagged(self):
+        leaks = leak_check.find_leaks(b"..prov: device key abc..", HEADER)
+        self.assertEqual(len(leaks), 1)
+        self.assertIn("prov: device key", leaks[0])
+
+    def test_command_line_exit_codes_and_no_values_printed(self):
+        with tempfile.TemporaryDirectory() as d:
+            header = os.path.join(d, "secrets.h")
+            fw = os.path.join(d, "fw.bin")
+            with open(header, "w") as f:
+                f.write(HEADER)
+            run = lambda: subprocess.run([sys.executable, os.path.join(HERE, "leak_check.py"), fw, header],
+                                         capture_output=True, text=True)
+            with open(fw, "wb") as f:
+                f.write(b"clean")
+            self.assertEqual(run().returncode, 0)
+            with open(fw, "wb") as f:
+                f.write(b"has ota-secret-xyz inside")
+            r = run()
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("OTA_PASS", r.stdout)
+            self.assertNotIn("ota-secret-xyz", r.stdout + r.stderr)
+            os.remove(header)
+            self.assertEqual(run().returncode, 2)
+
+
+GRADLE = """android {
+    defaultConfig {
+        versionCode = 2
+        versionName = "0.2.0"
+    }
+}
+"""
+CONFIG = """constexpr const char* FIRMWARE_VERSION = "0.2.0";
+constexpr int FIRMWARE_BUILD = 2;  // integer that rises
+"""
+
+
+class ReleaseInfoTests(unittest.TestCase):
+    def test_parsers_read_values(self):
+        self.assertEqual(release_info.parse_gradle(GRADLE), (2, "0.2.0"))
+        self.assertEqual(release_info.parse_firmware(CONFIG), ("0.2.0", 2))
+
+    def test_parsers_fail_loudly(self):
+        with self.assertRaises(ValueError):
+            release_info.parse_gradle('versionName = "1"')
+        with self.assertRaises(ValueError):
+            release_info.parse_gradle(GRADLE + "versionCode = 3\n")
+        with self.assertRaises(ValueError):
+            release_info.parse_firmware("constexpr int FIRMWARE_BUILD = 2;")
+
+    def test_next_tag(self):
+        self.assertEqual(release_info.next_tag([]), "r1")
+        self.assertEqual(release_info.next_tag(["r1", "r9", "r10", "v3", "r2-beta"]), "r11")
+
+    def test_rising(self):
+        prev = {"app": {"versionCode": 2}, "firmware": {"build": 2}}
+        self.assertFalse(release_info.is_rising({"versionCode": 2, "build": 2}, prev))
+        self.assertTrue(release_info.is_rising({"versionCode": 3, "build": 2}, prev))
+        self.assertTrue(release_info.is_rising({"versionCode": 2, "build": 3}, prev))
+
+
+class WriteManifestTests(unittest.TestCase):
+    def test_manifest_has_exactly_the_spec_fields_and_correct_facts(self):
+        with tempfile.TemporaryDirectory() as d:
+            paths = {}
+            for name, data in (("apk", b"apk bytes" * 100), ("fw", b"firmware" * 50),
+                               ("gradle", GRADLE.encode()), ("config", CONFIG.encode())):
+                paths[name] = os.path.join(d, name)
+                with open(paths[name], "wb") as f:
+                    f.write(data)
+            out = os.path.join(d, "manifest.json")
+            r = subprocess.run([sys.executable, os.path.join(HERE, "write_manifest.py"), "r3", paths["gradle"],
+                                paths["config"], paths["apk"], paths["fw"], "SIG==", out],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            with open(out) as f:
+                m = json.load(f)
+            self.assertEqual(list(m), ["manifest", "tag", "app", "firmware"])
+            self.assertEqual(m["manifest"], 1)
+            self.assertEqual(m["tag"], "r3")
+            self.assertEqual(list(m["app"]), ["versionCode", "versionName", "file", "size", "sha256"])
+            self.assertEqual(list(m["firmware"]), ["build", "version", "file", "size", "sha256", "signature"])
+            self.assertEqual((m["app"]["versionCode"], m["app"]["versionName"]), (2, "0.2.0"))
+            self.assertEqual((m["firmware"]["build"], m["firmware"]["version"]), (2, "0.2.0"))
+            self.assertEqual(m["app"]["file"], "AlbumDisplay.apk")
+            self.assertEqual(m["firmware"]["file"], "albumdisplay-firmware.bin")
+            self.assertEqual(m["app"]["size"], 900)
+            self.assertEqual(m["firmware"]["size"], 400)
+            self.assertEqual(m["app"]["sha256"], hashlib.sha256(b"apk bytes" * 100).hexdigest())
+            self.assertEqual(m["firmware"]["sha256"], hashlib.sha256(b"firmware" * 50).hexdigest())
+            self.assertEqual(m["firmware"]["signature"], "SIG==")
+            self.assertIn("r3", release_info.summary(m))
 
 
 if __name__ == "__main__":
