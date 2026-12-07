@@ -55,6 +55,8 @@ PlayState gLastState = PlayState::Nothing;
 uint8_t gErrors = 0;
 uint32_t gRetryAfterS = 0;
 LinkStatus gPublishedLink = LinkStatus::NotLinked;
+uint32_t gPollEndMs = 0;      // when the last currently-playing request finished (0: none this cycle)
+uint32_t gPollElapsedMs = 0;  // how long that request took, cover download not included
 bool gPollNow = false;  // a new link: poll at once even if a poll is already scheduled
 
 uint32_t heap8() { return (uint32_t)heap_caps_get_free_size(MALLOC_CAP_8BIT); }
@@ -240,13 +242,18 @@ void callRecent() {
 // recently-played again if currently-playing just went to Nothing.
 void cycle() {
   gRetryAfterS = 0;
+  gPollEndMs = 0;
+  gPollElapsedMs = 0;
   if (ota::uploading()) return;
   if (gRecent.due()) {
     callRecent();
     if (ota::uploading()) return;
     if (gRecent.due()) return;  // still due: it failed; back off before trying again
   }
-  PollResult r = gSpotify->pollNowPlaying(millis());
+  const uint32_t pollStart = millis();
+  PollResult r = gSpotify->pollNowPlaying(pollStart);
+  gPollEndMs = millis();
+  gPollElapsedMs = gPollEndMs - pollStart;
   if (ota::uploading()) return;  // the transport refused it: drop the result, change no state
   gRecent.onNowPlaying(r);
   if (!handle(r, true)) return;
@@ -374,11 +381,16 @@ void taskMain(void*) {
 
       cycle();
       publishLink();
-      const uint32_t delayMs = nextPollDelayMs({true, gLastState, gErrors, gRetryAfterS});
+      // Steady polls are 1 s / 2 s apart start to start: count from when the currently-playing
+      // request ended, so a cover download after it does not push the next poll out (floor only).
+      const uint32_t delayMs = nextPollDelayAfterMs({true, gLastState, gErrors, gRetryAfterS}, gPollElapsedMs);
       rateHold = gRetryAfterS > 0;
-      nextPollAt = millis() + delayMs;
+      const uint32_t after = millis();
+      const uint32_t base = (gPollEndMs != 0 && gErrors == 0 && gRetryAfterS == 0) ? gPollEndMs : after;
+      nextPollAt = base + delayMs;
+      if ((int32_t)(nextPollAt - after) < (int32_t)MIN_GAP_MS) nextPollAt = after + MIN_GAP_MS;
       Serial.printf("spotify: %s, errors %u, next poll in %u ms | stack free %u B | heap8 %u\n", playName(gLastState),
-                    gErrors, (unsigned)delayMs, (unsigned)uxTaskGetStackHighWaterMark(nullptr), (unsigned)heap8());
+                    gErrors, (unsigned)(nextPollAt - after), (unsigned)uxTaskGetStackHighWaterMark(nullptr), (unsigned)heap8());
     } catch (const std::exception& e) {
       // Allocation failure somewhere in the cycle: keep the cover, back off, carry on.
       Serial.printf("spotify: exception (%s); backing off | heap8 %u\n", e.what(), (unsigned)heap8());
