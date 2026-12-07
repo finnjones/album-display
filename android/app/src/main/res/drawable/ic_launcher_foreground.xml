@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A record centred in the 66 dp safe zone: radius 31 leaves a margin inside the 33 dp circle. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- disc -->
+    <path
+        android:fillColor="#14100D"
+        android:pathData="M54,54m-31,0a31,31 0,1 1,62 0a31,31 0,1 1,-62 0" />
+    <!-- grooves -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#3A322B"
+        android:strokeWidth="0.9"
+        android:pathData="M54,54m-27.5,0a27.5,27.5 0,1 1,55 0a27.5,27.5 0,1 1,-55 0" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#2C2520"
+        android:strokeWidth="0.9"
+        android:pathData="M54,54m-24.5,0a24.5,24.5 0,1 1,49 0a24.5,24.5 0,1 1,-49 0" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#3A322B"
+        android:strokeWidth="0.9"
+        android:pathData="M54,54m-21.5,0a21.5,21.5 0,1 1,43 0a21.5,21.5 0,1 1,-43 0" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#2C2520"
+        android:strokeWidth="0.9"
+        android:pathData="M54,54m-18.5,0a18.5,18.5 0,1 1,37 0a18.5,18.5 0,1 1,-37 0" />
+    <!-- highlight arc, upper right -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#5A4E43"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:pathData="M69.5,35.5A25,25 0,0 1,77.5,48" />
+    <!-- label -->
+    <path
+        android:fillColor="#D9622B"
+        android:pathData="M54,54m-13,0a13,13 0,1 1,26 0a13,13 0,1 1,-26 0" />
+    <!-- hole -->
+    <path
+        android:fillColor="#F3E6CC"
+        android:pathData="M54,54m-2.4,0a2.4,2.4 0,1 1,4.8 0a2.4,2.4 0,1 1,-4.8 0" />
+</vector>

@@ -1,0 +1,192 @@
+package com.albumdisplay.app.settings
+
+import android.content.Intent
+import com.albumdisplay.app.api.DisplayApi
+import com.albumdisplay.app.data.DeviceStore
+import com.albumdisplay.app.data.LinkOutcome
+import com.albumdisplay.app.data.SavedDisplay
+import com.albumdisplay.app.setup.SetupMessages
+import com.albumdisplay.app.setup.SetupMode
+import com.albumdisplay.app.spotify.SignInResult
+import com.albumdisplay.app.spotify.SpotifySignIn
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
+
+class SettingsViewModelTest {
+    private lateinit var server: MockWebServer
+    private val requests = CopyOnWriteArrayList<RecordedRequest>()
+    private val created = mutableListOf<SettingsViewModel>()
+
+    /** Records [events] in order: "request:..." as the display sees it, "clear" when the store is cleared. */
+    private val events = CopyOnWriteArrayList<String>()
+
+    @Volatile private var resetStatus = 202
+    @Volatile private var deleteStatus = 204
+    @Volatile private var spotifyAfterDelete = "not_linked"
+    @Volatile private var spotifyNow = "linked"
+
+    private val store = object : DeviceStore {
+        val flow = MutableStateFlow<SavedDisplay?>(SavedDisplay("AlbumDisplay-3F2A", "h", "k"))
+        override val saved: Flow<SavedDisplay?> = flow
+        override suspend fun save(d: SavedDisplay) { flow.value = d }
+        override suspend fun clear() { events += "clear"; flow.value = null }
+    }
+
+    private class FakeSignIn(var result: SignInResult) : SpotifySignIn {
+        override fun intent(): Intent = Intent()
+        override suspend fun finish(result: Intent?): SignInResult = this.result
+    }
+
+    @Before fun setUp() {
+        server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requests += request
+                events += "request:${request.method} ${request.path}"
+                return when ("${request.method} ${request.path}") {
+                    "GET /info" -> MockResponse().setBody("""{"name":"AlbumDisplay-3F2A","firmware":"0.1.0","api":1,"setUp":true}""")
+                    "GET /state" -> MockResponse().setBody(
+                        """{"power":{"on":true,"reason":"schedule","manualOnRemainingS":0,"nextChange":null},"brightness":50,"cover":null,"spotify":"$spotifyNow","clockSynced":true,"lastError":""}""",
+                    )
+                    "POST /spotify" -> MockResponse().setResponseCode(204)
+                    "DELETE /spotify" -> {
+                        if (deleteStatus == 204) spotifyNow = spotifyAfterDelete
+                        MockResponse().setResponseCode(deleteStatus)
+                    }
+                    "POST /reset" -> MockResponse().setResponseCode(resetStatus)
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        server.start()
+    }
+
+    @After fun tearDown() {
+        created.forEach { runCatching { SettingsViewModel::class.java.getDeclaredMethod("onCleared").apply { isAccessible = true }.invoke(it) } }
+        runCatching { server.shutdown() }
+    }
+
+    private fun vm(
+        signIn: SignInResult = SignInResult.Ok("refresh-token-xyz"),
+        awaitLink: suspend (DisplayApi) -> LinkOutcome = { LinkOutcome.Linked },
+    ): SettingsViewModel {
+        val api = DisplayApi(DisplayApi.baseUrl("${server.hostName}:${server.port}"), "k", OkHttpClient())
+        return SettingsViewModel({ api }, store, FakeSignIn(signIn), Dispatchers.Default, awaitLink, unlinkPollMs = 0)
+            .also { created += it }
+    }
+
+    private fun SettingsViewModel.await(pred: (SettingsUi) -> Boolean): SettingsUi =
+        runBlocking { withTimeout(5000) { ui.first(pred) } }
+
+    private fun SettingsViewModel.nextEvent(): SettingsEvent = runBlocking { withTimeout(5000) { events.first() } }
+
+    @Test fun refresh_shows_info_and_spotify_status() {
+        val v = vm()
+        v.refresh()
+        val info = runBlocking { withTimeout(5000) { v.info.first { it != null } } }
+        assertEquals("AlbumDisplay-3F2A", info!!.name)
+        assertEquals("0.1.0", info.firmware)
+        assertEquals("linked", v.await { it.spotify.isNotEmpty() }.spotify)
+    }
+
+    @Test fun resetClearsStoreAfterPost() {
+        val v = vm()
+        v.resetDisplay()
+        assertEquals(SettingsEvent.DisplayGone, v.nextEvent())
+        assertEquals(listOf("request:POST /reset", "clear"), events.toList())
+        assertNull(store.flow.value)
+    }
+
+    @Test fun reset_failure_keeps_the_saved_display() {
+        resetStatus = 500
+        val v = vm()
+        v.resetDisplay()
+        val ui = v.await { !it.busy && it.error != null }
+        assertEquals(SettingsMessages.RESET_FAILED, ui.error)
+        assertNotNull(store.flow.value)
+        assertFalse("clear" in events)
+    }
+
+    @Test fun forgetDoesNotCallDisplay() {
+        val v = vm()
+        v.forgetDisplay()
+        assertEquals(SettingsEvent.DisplayGone, v.nextEvent())
+        assertNull(store.flow.value)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test fun changeWifi_opens_wifi_only_setup() {
+        val v = vm()
+        v.changeWifi()
+        assertEquals(SettingsEvent.OpenSetup(SetupMode.WifiOnly), v.nextEvent())
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test fun settings_signin_cancel_keeps_message() {
+        val v = vm(signIn = SignInResult.Cancelled)
+        v.onSignInResult(null)
+        val ui = v.await { !it.busy && it.error != null }
+        assertEquals(SetupMessages.SIGNIN_DIDNT_FINISH, ui.error)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test fun signin_failure_shows_the_same_message_and_sends_nothing() {
+        val v = vm(signIn = SignInResult.Failed("boom"))
+        v.onSignInResult(Intent())
+        assertEquals(SetupMessages.SIGNIN_DIDNT_FINISH, v.await { !it.busy && it.error != null }.error)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test fun relink_success_posts_the_token_and_reports_linked() {
+        val v = vm()
+        v.onSignInResult(Intent())
+        val ui = v.await { !it.busy && it.notice != null }
+        assertEquals(SettingsMessages.LINKED, ui.notice)
+        val post = requests.single { it.method == "POST" && it.path == "/spotify" }
+        assertTrue(post.body.readUtf8().contains("refresh-token-xyz"))
+        assertFalse(ui.toString().contains("refresh-token-xyz"))
+    }
+
+    @Test fun relink_not_confirmed_shows_error_and_no_success() {
+        for (outcome in listOf(LinkOutcome.Timeout, LinkOutcome.NeedsRelink, LinkOutcome.SaveFailed, LinkOutcome.Unauthorized)) {
+            val v = vm(awaitLink = { outcome })
+            v.onSignInResult(Intent())
+            val ui = v.await { !it.busy && it.error != null }
+            assertEquals(SetupMessages.LINK_FAILED, ui.error)
+            assertNull(ui.notice)
+        }
+    }
+
+    @Test fun unlink_sends_delete_and_refreshes_status() {
+        val v = vm()
+        v.unlinkSpotify()
+        val ui = v.await { !it.busy && it.notice != null }
+        assertTrue(requests.any { it.method == "DELETE" && it.path == "/spotify" })
+        assertEquals("not_linked", ui.spotify)
+    }
+
+    @Test fun unlink_failure_shows_error() {
+        deleteStatus = 500
+        val v = vm()
+        v.unlinkSpotify()
+        assertEquals(SettingsMessages.UNLINK_FAILED, v.await { !it.busy && it.error != null }.error)
+    }
+}

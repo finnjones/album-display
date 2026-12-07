@@ -1,0 +1,164 @@
+package com.albumdisplay.app.api
+
+import kotlinx.coroutines.test.runTest
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okio.Buffer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+class DisplayApiTest {
+    private lateinit var server: MockWebServer
+    private val key = "ab".repeat(32)
+
+    @Before fun setUp() { server = MockWebServer(); server.start() }
+    @After fun tearDown() { runCatching { server.shutdown() } }
+
+    private fun api(deviceKey: String? = key) =
+        DisplayApi(DisplayApi.baseUrl("${server.hostName}:${server.port}"), deviceKey, OkHttpClient())
+
+    private val stateJson = """{"power":{"on":false,"reason":"schedule","manualOnRemainingS":0,"nextChange":"07:00"},"brightness":60,"cover":{"id":"abc","title":"Kind of Blue"},"spotify":"linked","clockSynced":true,"lastError":""}"""
+    private val settingsJson = """{"brightness":60,"tz":"AEST-10AEDT,M10.1.0,M4.1.0/3","schedule":{"enabled":true,"everyday":{"off":"22:30","on":"07:00"},"weekend":null}}"""
+
+    @Test fun sendsKeyOnStateNotOnInfo() = runTest {
+        server.enqueue(MockResponse().setBody("""{"name":"AlbumDisplay-3F2A","firmware":"0.1.0","api":1,"setUp":true}"""))
+        server.enqueue(MockResponse().setBody(stateJson))
+        val info = api().info()
+        assertEquals(ApiResult.Ok(Info("AlbumDisplay-3F2A", "0.1.0", 1, true)), info)
+        api().state()
+        val r1 = server.takeRequest(); val r2 = server.takeRequest()
+        assertEquals("/info", r1.path); assertNull(r1.getHeader("X-Device-Key"))
+        assertEquals("/state", r2.path); assertEquals(key, r2.getHeader("X-Device-Key"))
+    }
+
+    @Test fun parsesStateExample() = runTest {
+        server.enqueue(MockResponse().setBody(stateJson))
+        val expected = DisplayState(PowerState(false, "schedule", 0, "07:00"), 60, Cover("abc", "Kind of Blue"), "linked", true, "")
+        assertEquals(ApiResult.Ok(expected), api().state())
+    }
+
+    @Test fun parsesNullCoverAndNextChange() = runTest {
+        server.enqueue(MockResponse().setBody("""{"power":{"on":true,"reason":"schedule_disabled","manualOnRemainingS":0,"nextChange":null},"brightness":10,"cover":null,"spotify":"not_linked","clockSynced":false,"lastError":"x"}"""))
+        val r = api().state() as ApiResult.Ok
+        assertNull(r.value.cover); assertNull(r.value.power.nextChange)
+    }
+
+    @Test fun getSettingsParses() = runTest {
+        server.enqueue(MockResponse().setBody(settingsJson))
+        val r = api().getSettings() as ApiResult.Ok
+        assertEquals(Settings(60, "AEST-10AEDT,M10.1.0,M4.1.0/3", Schedule(true, SchedulePair("22:30", "07:00"), null)), r.value)
+        assertEquals("GET", server.takeRequest().method)
+    }
+
+    @Test fun coverReturns8192BytesAsArgbOr404() = runTest {
+        val raw = ByteArray(8192)
+        // pixel 0: RGB565 0xF800 (red) little-endian = 00 F8; pixel 1: 0x07E0 green = E0 07; pixel 2: 0x001F blue = 1F 00
+        raw[0] = 0x00; raw[1] = 0xF8.toByte(); raw[2] = 0xE0.toByte(); raw[3] = 0x07; raw[4] = 0x1F; raw[5] = 0x00
+        server.enqueue(MockResponse().setBody(Buffer().write(raw)))
+        val r = api().cover() as ApiResult.Ok
+        val px = r.value!!
+        assertEquals(4096, px.size)
+        assertEquals(0xFFFF0000.toInt(), px[0]); assertEquals(0xFF00FF00.toInt(), px[1]); assertEquals(0xFF0000FF.toInt(), px[2])
+        assertEquals(0xFF000000.toInt(), px[3])
+        server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":"no_cover"}"""))
+        assertEquals(ApiResult.Ok(null), api().cover())
+    }
+
+    @Test fun coverWrongSizeIsMalformed() = runTest {
+        server.enqueue(MockResponse().setBody(Buffer().write(ByteArray(100))))
+        assertEquals(ApiResult.Malformed, api().cover())
+    }
+
+    @Test fun putSettingsSendsFullShape() = runTest {
+        server.enqueue(MockResponse().setResponseCode(204))
+        val s = Settings(60, "STD-10DST-11,M10.1.0,M4.1.0/3", Schedule(true, SchedulePair("22:30", "07:00"), null))
+        assertEquals(ApiResult.Ok(Unit), api().putSettings(s))
+        val req = server.takeRequest()
+        assertEquals("PUT", req.method); assertEquals("/settings", req.path)
+        assertEquals(key, req.getHeader("X-Device-Key"))
+        assertTrue(req.getHeader("Content-Type")!!.startsWith("application/json"))
+        assertEquals("""{"brightness":60,"tz":"STD-10DST-11,M10.1.0,M4.1.0/3","schedule":{"enabled":true,"everyday":{"off":"22:30","on":"07:00"},"weekend":null}}""", req.body.readUtf8())
+    }
+
+    @Test fun badRequestCarriesReason() = runTest {
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"brightness"}"""))
+        val s = Settings(500, "x", Schedule(true, SchedulePair("22:30", "07:00"), null))
+        assertEquals(ApiResult.BadRequest("brightness"), api().putSettings(s))
+    }
+
+    @Test fun badRequestWithGarbageBodyStillBadRequest() = runTest {
+        server.enqueue(MockResponse().setResponseCode(400).setBody("<html>"))
+        assertTrue(api().power("on") is ApiResult.BadRequest)
+    }
+
+    @Test fun unauthorized() = runTest {
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"unauthorized"}"""))
+        assertEquals(ApiResult.Unauthorized, api().state())
+    }
+
+    @Test fun serverErrorCarriesCode() = runTest {
+        server.enqueue(MockResponse().setResponseCode(500))
+        assertEquals(ApiResult.UnexpectedStatus(500), api().state())
+        server.enqueue(MockResponse().setResponseCode(503))
+        assertEquals(ApiResult.UnexpectedStatus(503), api().power("off"))
+    }
+
+    @Test fun malformedJsonIsMalformed() = runTest {
+        server.enqueue(MockResponse().setBody("{not json"))
+        assertEquals(ApiResult.Malformed, api().state())
+        server.enqueue(MockResponse().setBody("""{"name":"x"}"""))
+        assertEquals(ApiResult.Malformed, api().info())
+    }
+
+    @Test fun wrongSuccessCodeIsUnexpected() = runTest {
+        server.enqueue(MockResponse().setResponseCode(200))
+        assertEquals(ApiResult.UnexpectedStatus(200), api().power("on"))
+        server.enqueue(MockResponse().setResponseCode(204))
+        assertEquals(ApiResult.UnexpectedStatus(204), api().reset())
+    }
+
+    @Test fun powerSendsMode() = runTest {
+        server.enqueue(MockResponse().setResponseCode(204))
+        assertEquals(ApiResult.Ok(Unit), api().power("auto"))
+        val req = server.takeRequest()
+        assertEquals("POST", req.method); assertEquals("/power", req.path)
+        assertEquals("""{"mode":"auto"}""", req.body.readUtf8())
+    }
+
+    @Test fun linkAndUnlinkSpotify() = runTest {
+        server.enqueue(MockResponse().setResponseCode(204))
+        server.enqueue(MockResponse().setResponseCode(204))
+        assertEquals(ApiResult.Ok(Unit), api().linkSpotify("cid", "rt"))
+        assertEquals(ApiResult.Ok(Unit), api().unlinkSpotify())
+        val a = server.takeRequest(); val b = server.takeRequest()
+        assertEquals("POST", a.method); assertEquals("/spotify", a.path)
+        assertEquals("""{"clientId":"cid","refreshToken":"rt"}""", a.body.readUtf8())
+        assertEquals("DELETE", b.method); assertEquals("/spotify", b.path)
+    }
+
+    @Test fun resetExpects202() = runTest {
+        server.enqueue(MockResponse().setResponseCode(202))
+        assertEquals(ApiResult.Ok(Unit), api().reset())
+        val req = server.takeRequest()
+        assertEquals("POST", req.method); assertEquals("/reset", req.path)
+    }
+
+    @Test fun deadServerIsUnreachable() = runTest {
+        val a = api()
+        server.shutdown()
+        assertEquals(ApiResult.Unreachable, a.state())
+        assertEquals(ApiResult.Unreachable, a.info())
+        assertEquals(ApiResult.Unreachable, a.cover())
+    }
+
+    @Test fun hostPortParsing() {
+        assertEquals("http://albumdisplay.local/", DisplayApi.baseUrl("albumdisplay.local").toString())
+        assertEquals("http://192.168.1.5/", DisplayApi.baseUrl("192.168.1.5").toString())
+        assertEquals("http://127.0.0.1:8080/", DisplayApi.baseUrl("127.0.0.1:8080").toString())
+    }
+}
