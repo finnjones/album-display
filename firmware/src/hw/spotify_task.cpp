@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "config.h"
+#include "core/cover_url.h"
 #include "core/display_policy.h"
 #include "core/image.h"
 #include "core/poll_policy.h"
@@ -144,19 +145,31 @@ void fetchCover(const NowPlaying& np) {
   const uint8_t scale = jpegScaleFor(np.imageWidth);
   {
     std::vector<uint8_t> img;
-    DEV_LOGF("cover: %s download start\n", np.coverId.c_str());
-    const bool downloaded = gTransport.download(np.imageUrl, img, MAX_JPEG_BYTES);
-    DEV_LOGF("cover: %s download %s, %u B, %u ms\n", np.coverId.c_str(), downloaded ? "done" : "FAILED", (unsigned)img.size(),
-             (unsigned)(millis() - t0));
-    if (!downloaded) {  // TLS is closed on return
-      if (ota::uploading()) return;  // refused or cut short by an OTA upload: not a failure
+    std::vector<uint16_t> dec;
+    // Plain HTTP from i.scdn.co first (no TLS handshake); if that does not give a 200 with an
+    // image the decoder accepts, the original HTTPS URL once. Never two connections at once.
+    const std::string plainUrl = plainCoverUrl(np.imageUrl);
+    bool downloaded = false, decoded = false;
+    for (int attempt = plainUrl.empty() ? 1 : 0; attempt < 2 && !decoded; ++attempt) {
+      if (attempt == 1 && !plainUrl.empty()) Serial.println("cover: plain fetch failed, trying https");
+      std::vector<uint8_t>().swap(img);
+      std::vector<uint16_t>().swap(dec);
+      DEV_LOGF("cover: %s download start\n", np.coverId.c_str());
+      downloaded = gTransport.download(attempt == 0 ? plainUrl : np.imageUrl, img, MAX_JPEG_BYTES);
+      DEV_LOGF("cover: %s download %s, %u B, %u ms\n", np.coverId.c_str(), downloaded ? "done" : "FAILED",
+               (unsigned)img.size(), (unsigned)(millis() - t0));
+      if (!downloaded) {  // the connection is closed on return
+        if (ota::uploading()) return;  // refused or cut short by an OTA upload: not a failure
+        continue;
+      }
+      decoded = jpeg::decode(img, scale, dec, w, h);
+      DEV_LOGF("cover: decode %s at %u ms\n", decoded ? "done" : "FAILED", (unsigned)(millis() - t0));
+    }
+    if (!downloaded) {
       Serial.printf("cover: %s download failed; keeping the old cover\n", np.coverId.c_str());
       setError(ERR_DOWNLOAD);
       return;
     }
-    std::vector<uint16_t> dec;
-    const bool decoded = jpeg::decode(img, scale, dec, w, h);
-    DEV_LOGF("cover: decode %s at %u ms\n", decoded ? "done" : "FAILED", (unsigned)(millis() - t0));
     if (!decoded) {
       Serial.printf("cover: %s decode failed (%u B, scale %u; progressive?); keeping the old cover\n",
                     np.coverId.c_str(), (unsigned)img.size(), scale);

@@ -5,6 +5,7 @@
 #include <NetworkClientSecure.h>
 #include <esp_heap_caps.h>
 
+#include <memory>
 #include <utility>
 #include "hw/dev_log.h"
 #include "hw/ota.h"
@@ -47,7 +48,7 @@ String logPath(const std::string& url) {
 
 class TlsBodySource : public BodySource {
  public:
-  explicit TlsBodySource(NetworkClientSecure& c) : c_(c) {}
+  explicit TlsBodySource(NetworkClient& c) : c_(c) {}
   int read(uint8_t* buf, size_t n) override {
     int avail = c_.available();
     if (avail > 0) {
@@ -60,7 +61,7 @@ class TlsBodySource : public BodySource {
   void idle() override { delay(1); }
 
  private:
-  NetworkClientSecure& c_;
+  NetworkClient& c_;
 };
 
 enum class Method { Get, PostForm };
@@ -70,7 +71,11 @@ struct Exchange {
   uint32_t retryAfterS = 0;
 };
 
-// One HTTPS request on its own TLS client. The bundle check is what makes the connection
+// Only "http://" URLs get the plain client; everything else (https://, anything unexpected) goes
+// through TLS, so a malformed URL can never fall into the unverified path by accident.
+bool isPlainHttp(const std::string& url) { return url.compare(0, 7, "http://") == 0; }
+
+// One HTTPS request on its own TLS client (or, for an "http://" URL, a plain client). The bundle check is what makes the connection
 // verified: useBuiltinCACertBundle() attaches esp_crt_bundle_attach, so mbedTLS validates the
 // server chain against the ESP-IDF root store (and the hostname). No setInsecure anywhere.
 //
@@ -83,7 +88,9 @@ Exchange exchange(Method method, const std::string& url, const std::string& extr
 #ifdef DEV_LOG_KEY
   uint32_t tOpen = t0;
 #endif
-  DEV_LOGF("https: %s %s start\n", method == Method::Get ? "GET" : "POST", logPath(url).c_str());
+  const bool plain = isPlainHttp(url);
+  const char* scheme = plain ? "http" : "https";
+  DEV_LOGF("%s: %s %s start\n", scheme, method == Method::Get ? "GET" : "POST", logPath(url).c_str());
   const Heap8 pre = heap8();
   // Low-water mark of 8-bit free heap over this request, handshake included (the handshake peak
   // is not visible in the point samples below). Sum of per-region minimums, so approximate.
@@ -95,11 +102,19 @@ Exchange exchange(Method method, const std::string& url, const std::string& extr
   String errText;
 
   {
-    NetworkClientSecure tls;
+    // One client only, never both: the plain one holds no TLS state.
+    std::unique_ptr<NetworkClient> client;
+    if (plain) {
+      client.reset(new NetworkClient());
+    } else {
+      NetworkClientSecure* secure = new NetworkClientSecure();
+      client.reset(secure);
+      secure->useBuiltinCACertBundle();
+      secure->setHandshakeTimeout(kTimeoutMs / 1000);  // seconds; framework default is 120 s
+    }
+    NetworkClient& tls = *client;
     HTTPClient http;
-    tls.useBuiltinCACertBundle();
     tls.setTimeout(kTimeoutMs);                    // milliseconds (Stream::setTimeout)
-    tls.setHandshakeTimeout(kTimeoutMs / 1000);    // seconds; framework default is 120 s
     http.setTimeout(kTimeoutMs);
     http.setConnectTimeout(kTimeoutMs);
     http.useHTTP10(true);  // no chunked encoding: the body is plain bytes
@@ -147,12 +162,12 @@ Exchange exchange(Method method, const std::string& url, const std::string& extr
     heap_caps_monitor_local_minimum_free_size_stop();
   }
   if (!failure) ex.status = code;
-  DEV_LOGF("https: connect+TLS+headers %u ms, status %d, body %u ms\n", (unsigned)(tOpen - t0), code,
+  DEV_LOGF("%s: connect%s+headers %u ms, status %d, body %u ms\n", scheme, plain ? "" : "+TLS", (unsigned)(tOpen - t0), code,
            (unsigned)(millis() - tOpen));
   // stack = this task's lowest free stack so far, in bytes (sizing aid for a separate Spotify task).
-  Serial.printf("https: %s %s -> %d%s%s, %d B, %u ms | heap8 free/largest pre %u/%u open %u/%u body %u/%u "
+  Serial.printf("%s: %s %s -> %d%s%s, %d B, %u ms | heap8 free/largest pre %u/%u open %u/%u body %u/%u "
                 "closed %u/%u min %ld | stack %u\n",
-                method == Method::Get ? "GET" : "POST", logPath(url).c_str(), code, failure ? " FAIL " : "",
+                scheme, method == Method::Get ? "GET" : "POST", logPath(url).c_str(), code, failure ? " FAIL " : "",
                 failure ? failure : "", (int)body.size(), (unsigned)(millis() - t0), (unsigned)pre.free,
                 (unsigned)pre.largest, (unsigned)open.free, (unsigned)open.largest, (unsigned)full.free,
                 (unsigned)full.largest, (unsigned)closed.free, (unsigned)closed.largest, minFree,
