@@ -43,6 +43,12 @@ interface Provisioner {
 const val HOTSPOT_PREFIX = "AlbumDisplay-"
 const val DEVICE_KEY_ENDPOINT = "device-key"
 
+/**
+ * Body for the device-key request; it must never be empty. The display's sec1_decrypt does malloc(0),
+ * which returns NULL in ESP-IDF (ESP_ERR_NO_MEM); on the phone Cipher.update on empty input may return null.
+ */
+val DEVICE_KEY_REQUEST: ByteArray get() = byteArrayOf(0)
+
 /** Runtime permissions needed before scanning for and joining the hotspot (C11). */
 fun requiredSetupPermissions(sdk: Int): List<String> {
     // Wi-Fi scan results need fine location on every version (coarse is required alongside it on 12+).
@@ -158,7 +164,7 @@ class EspProvisioner(context: Context) : Provisioner {
         val d = device ?: return null
         val raw = withTimeoutOrNull(SESSION_TIMEOUT_MS) {
             suspendCancellableCoroutine<ByteArray?> { c ->
-                d.sendDataToCustomEndPoint(DEVICE_KEY_ENDPOINT, ByteArray(0), object : ResponseListener {
+                d.sendDataToCustomEndPoint(DEVICE_KEY_ENDPOINT, DEVICE_KEY_REQUEST,object : ResponseListener {
                     override fun onSuccess(data: ByteArray?) { if (c.isActive) c.resume(data) }
                     override fun onFailure(e: Exception?) { if (c.isActive) c.resume(null) }
                 })
