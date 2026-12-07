@@ -49,6 +49,32 @@ that the unit tests (which use a fake provisioner) could not:
 6. **Empty key request** hardened in `91e5f94` (ESP-IDF `sec1_decrypt` does `malloc(0)`, which fails).
    A real weakness, but not the cause of the failures seen.
 
+## Cover change speed (same day, firmware `33f12ce`)
+
+Right after setup the owner timed about 25 s for a cover to appear and asked for "almost instant".
+The serial log showed where it went: a 30 s wait between checks when nothing was playing, a check
+every ~5.8 s while playing, and ~2.5 s to fetch each cover (nearly all of it the TLS handshake to
+`i.scdn.co`).
+
+Changed, at the owner's request (this overrides the original spec's 5 s poll and TLS-for-covers):
+
+- Spotify is polled about once a second while playing and every two seconds otherwise, measured
+  start to start with a 250 ms minimum gap. Error backoff, `Retry-After` and "panel off → no
+  polling" are unchanged.
+- Covers are fetched from `i.scdn.co` over plain HTTP, with HTTPS as the fallback. Only that exact
+  host is ever fetched without TLS, and never with credentials. A cover that fails to download is
+  not retried for 15 s.
+
+Measured on the display after the update: polls about 1.0–1.1 s apart; a track change was detected
+and the new cover shown within the same second (cover fetch 314 ms, shown 574 ms after detection,
+was ~2.7 s). Heap low-water during a cover fetch rose from 3.7 KB to 34 KB. In the first minute:
+37 polls, no failures, no rate limiting, no HTTPS fallbacks.
+
+Owner's verdict after skipping tracks: "just tested its perfect".
+
+Not yet known: whether Spotify rate-limits a display polling once a second for hours (the firmware
+backs off if it does), and how the 2 s idle cadence feels when starting music from silence.
+
 ## Not checked on the device
 
 - Phone model and scanning distance were not recorded.
@@ -66,5 +92,7 @@ that the unit tests (which use a fake provisioner) could not:
 - Over-Wi-Fi firmware updates still drop out intermittently (one of three uploads today failed at
   about 35 % and succeeded on retry).
 - The Espressif Android library logs the hotspot name and password with `Log.d`; strip in release.
-- Album cover change time (about 25 s from idle in the owner's test; idle polling is every 30 s).
+- A single failed Spotify request still triggers a 30 s backoff, which now stands out against the
+  one-second polling (two such stalls were seen on the old firmware in three minutes of playback).
+- The design spec still says "poll every 5 s" and "covers over TLS"; it should be brought in line.
 - The setup QR is built at boot even when Wi-Fi is already saved (harmless).
