@@ -12,8 +12,21 @@ import com.albumdisplay.app.setup.EspProvisioner
 import com.albumdisplay.app.setup.Provisioner
 import com.albumdisplay.app.spotify.AppAuthSpotifySignIn
 import com.albumdisplay.app.spotify.SpotifySignIn
+import com.albumdisplay.app.api.ApiResult
+import com.albumdisplay.app.update.ApkInstaller
+import com.albumdisplay.app.update.AndroidApkInstaller
+import com.albumdisplay.app.update.AppUpdate
+import com.albumdisplay.app.update.CheckResult
+import com.albumdisplay.app.update.DataStoreUpdateStore
+import com.albumdisplay.app.update.DisplayUpdate
+import com.albumdisplay.app.update.Downloader
+import com.albumdisplay.app.update.UpdateChecker
+import com.albumdisplay.app.update.appUpdate
+import com.albumdisplay.app.update.displayUpdate
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
+import java.io.File
 
 /** Hand-written dependency holder, built once per process by [AlbumApp]. */
 class AppGraph(context: Context) {
@@ -26,6 +39,29 @@ class AppGraph(context: Context) {
     val repository: DisplayRepository by lazy { DisplayRepository(store, finder, apiFactory) }
     val signIn: SpotifySignIn by lazy { AppAuthSpotifySignIn(app) }
     val provisioner: Provisioner by lazy { EspProvisioner(app) }
+
+    // Plain client (no display call timeout): an APK download takes far longer than 10 s. Shares the pool with the display client.
+    val updateChecker: UpdateChecker by lazy {
+        UpdateChecker(client, "https://github.com/".toHttpUrl(), BuildConfig.UPDATE_REPO, DataStoreUpdateStore(app), System::currentTimeMillis)
+    }
+    // Must be cacheDir/updates: the only folder the app's FileProvider shares with the installer.
+    val downloader: Downloader by lazy { Downloader(client, File(app.cacheDir, "updates")) }
+    val apkInstaller: ApkInstaller by lazy { AndroidApkInstaller(app) }
+
+    /**
+     * True when the latest known release has an update for the app or for the display. Uses the stored manifest
+     * (the network only when it is older than 6 h) and the display's /info when it answers.
+     */
+    suspend fun updateAvailable(): Boolean {
+        val ready = when (val r = updateChecker.check(false)) {
+            is CheckResult.Ready -> r
+            is CheckResult.TooNew -> return true
+            is CheckResult.Failed -> return false
+        }
+        if (appUpdate(BuildConfig.VERSION_CODE, ready.manifest) == AppUpdate.Available) return true
+        val info = (repository.api()?.info() as? ApiResult.Ok)?.value
+        return displayUpdate(info, ready.manifest) == DisplayUpdate.Available
+    }
 }
 
 class AlbumApp : Application() {
