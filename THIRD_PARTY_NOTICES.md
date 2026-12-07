@@ -1,19 +1,23 @@
 # Third-party notices
 
 The published app and firmware contain the libraries below. The full source of this project is in
-this repository. Where a licence is marked "to confirm", it has not yet been checked against the
-library's own licence file.
+this repository.
 
 ## Display firmware
 
 | Library | Licence |
 | --- | --- |
-| arduino-esp32 (Arduino core for the ESP32) | LGPL-2.1 |
-| ESP-IDF (including mbedTLS), used by arduino-esp32 | Apache-2.0 |
-| ESP32-HUB75-MatrixPanel-DMA | MIT (to confirm) |
-| Adafruit GFX Library | BSD (to confirm which variant) |
+| arduino-esp32 (Arduino core for the ESP32) | LGPL-2.1, as declared by the project |
+| ESP-IDF (including mbedTLS), used by arduino-esp32 | Apache-2.0, as declared by the project |
+| ESP32-HUB75-MatrixPanel-DMA | MIT |
+| Adafruit GFX Library | BSD 2-Clause |
+| Adafruit BusIO (used by Adafruit GFX) | MIT |
 | ArduinoJson | MIT |
-| TJpg_Decoder (with the Tiny JPEG Decompressor by ChaN) | licence to confirm |
+| TJpg_Decoder | BSD 2-Clause ("FreeBSD License") |
+| TJpgDec (Tiny JPEG Decompressor by ChaN, bundled in TJpg_Decoder) | ChaN's own permissive licence: free to use, modify and redistribute, no warranty, copyright notice kept |
+
+The LGPL covers arduino-esp32. The complete source of this firmware is in this repository, so
+anyone can rebuild it against a modified arduino-esp32.
 
 ## Android app
 
@@ -28,4 +32,4 @@ library's own licence file.
 | AppAuth for Android | Apache-2.0 |
 | ESP-IDF provisioning library for Android (Espressif) | Apache-2.0 |
 | GreenRobot EventBus | Apache-2.0 |
-| Google Play services code scanner | Google Play services terms (licence to confirm) |
+| Google Play services code scanner | Android Software Development Kit License, as declared by the project |

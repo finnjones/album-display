@@ -14,6 +14,7 @@ KEYS_DIR="${ALBUM_KEYS_DIR:-$USERPROFILE/album-display-keys}"
 GRADLE_FILE="$ROOT/android/app/build.gradle.kts"
 CONFIG_FILE="$ROOT/firmware/include/config.h"
 APK_BUILT="$ROOT/android/app/build/outputs/apk/release/app-release.apk"
+APK_UNSIGNED="$ROOT/android/app/build/outputs/apk/release/app-release-unsigned.apk"
 
 die() { echo "release: $*" >&2; exit 1; }
 
@@ -62,13 +63,18 @@ build() {
     || die "signature did not verify"
 
   echo "== signed app"
+  local apksigner; apksigner="$("$PY" "$TOOLS/verify_release.py" find-apksigner)"     || die "apksigner not found in the Android SDK build-tools (set ANDROID_HOME)"
+  rm -f "$APK_BUILT" "$APK_UNSIGNED"
   (cd "$ROOT/android" && ./gradlew :app:assembleRelease)
+  [ ! -e "$APK_UNSIGNED" ] || die "the app came out unsigned (keystore.properties not configured?)"
   [ -s "$APK_BUILT" ] || die "release APK not found at $APK_BUILT"
+  "$apksigner" verify --print-certs "$APK_BUILT" | "$PY" "$TOOLS/verify_release.py" signer-ok     || die "the APK is not signed by CN=Album Display"
   cp "$APK_BUILT" "$OUT/AlbumDisplay.apk"
 
   "$PY" "$TOOLS/write_manifest.py" "$tag" "$GRADLE_FILE" "$CONFIG_FILE" "$OUT/AlbumDisplay.apk" \
     "$OUT/albumdisplay-firmware.bin" "$sig" "$OUT/manifest.json"
   [ "$(git rev-parse HEAD)" = "$head" ] || die "HEAD moved during the build; build again"
+  git diff --quiet && git diff --cached --quiet || die "tracked files changed during the build; build again"
   printf '%s\n' "$head" > "$OUT/BUILD_COMMIT"
 
   echo
@@ -83,6 +89,9 @@ publish() {
   [ -f "$OUT/manifest.json" ] && [ -f "$OUT/BUILD_COMMIT" ] || die "no build in release-out/; run 'tools/release.sh build' first"
   [ "$(cat "$OUT/BUILD_COMMIT")" = "$(git rev-parse HEAD)" ] || die "release-out/ was built from a different commit than HEAD; build again"
   git diff --quiet && git diff --cached --quiet || die "tracked files have uncommitted changes"
+  [ "$(git branch --show-current)" = master ] || die "publish only from the master branch"
+  [ -f "$KEYS_DIR/firmware-signing-key.pem" ] || die "firmware-signing-key.pem not found in the key folder (set ALBUM_KEYS_DIR)"
+  "$PY" "$TOOLS/verify_release.py" files "$(cygpath -m "$OUT")" "$(cygpath -m "$KEYS_DIR")/firmware-signing-key.pem"     || die "the files in release-out/ no longer match manifest.json; build again"
   local tag; tag="$("$PY" "$TOOLS/release_info.py" field "$OUT/manifest.json" tag)"
   local notes; notes="$("$PY" "$TOOLS/release_info.py" notes "$OUT/manifest.json")"
 

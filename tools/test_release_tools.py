@@ -18,6 +18,7 @@ import hashlib  # noqa: E402
 import leak_check  # noqa: E402
 import release_info  # noqa: E402
 import sign_firmware  # noqa: E402
+import verify_release  # noqa: E402
 import write_manifest  # noqa: E402
 
 
@@ -252,6 +253,66 @@ class WriteManifestTests(unittest.TestCase):
             self.assertEqual(m["firmware"]["sha256"], hashlib.sha256(b"firmware" * 50).hexdigest())
             self.assertEqual(m["firmware"]["signature"], "SIG==")
             self.assertIn("r3", release_info.summary(m))
+
+
+class VerifyReleaseTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = self.tmp.name
+        self.addCleanup(self.tmp.cleanup)
+        self.key = os.path.join(self.dir, "key.pem")
+        subprocess.run([sign_firmware.find_openssl(), "ecparam", "-name", "prime256v1", "-genkey", "-noout",
+                        "-out", self.key], check=True, capture_output=True)
+        self.out = os.path.join(self.dir, "out")
+        os.mkdir(self.out)
+        with open(os.path.join(self.out, "AlbumDisplay.apk"), "wb") as f:
+            f.write(b"apk" * 50)
+        with open(os.path.join(self.out, "albumdisplay-firmware.bin"), "wb") as f:
+            f.write(b"fw" * 60)
+        sig = sign_firmware.sign(os.path.join(self.out, "albumdisplay-firmware.bin"), self.key)
+        manifest = {"manifest": 1, "tag": "r1",
+                    "app": dict(file="AlbumDisplay.apk", **write_manifest.file_facts(os.path.join(self.out, "AlbumDisplay.apk"))),
+                    "firmware": dict(file="albumdisplay-firmware.bin", signature=sig,
+                                     **write_manifest.file_facts(os.path.join(self.out, "albumdisplay-firmware.bin")))}
+        with open(os.path.join(self.out, "manifest.json"), "w") as f:
+            json.dump(manifest, f)
+
+    def test_matching_files_pass(self):
+        self.assertEqual(verify_release.check_files(self.out, self.key), [])
+
+    def test_changed_apk_is_reported(self):
+        with open(os.path.join(self.out, "AlbumDisplay.apk"), "ab") as f:
+            f.write(b"x")
+        problems = verify_release.check_files(self.out, self.key)
+        self.assertEqual(len(problems), 2)  # size and hash
+
+    def test_changed_firmware_fails_hash_and_signature(self):
+        with open(os.path.join(self.out, "albumdisplay-firmware.bin"), "r+b") as f:
+            f.write(b"X")
+        problems = verify_release.check_files(self.out, self.key)
+        self.assertTrue(any("SHA-256" in p for p in problems))
+        self.assertTrue(any("signature" in p for p in problems))
+
+    def test_missing_file_is_reported(self):
+        os.remove(os.path.join(self.out, "AlbumDisplay.apk"))
+        self.assertEqual(verify_release.check_files(self.out, self.key), ["AlbumDisplay.apk: file missing"])
+
+    def test_find_apksigner_picks_newest_version(self):
+        for v in ("34.0.0", "9.0.0", "36.0.0"):
+            d = os.path.join(self.dir, "sdk", "build-tools", v)
+            os.makedirs(d)
+            open(os.path.join(d, "apksigner.bat"), "w").close()
+        found = verify_release.find_apksigner({"ANDROID_HOME": os.path.join(self.dir, "sdk")})
+        self.assertIn("36.0.0", found)
+        with self.assertRaises(FileNotFoundError):
+            verify_release.find_apksigner({"ANDROID_HOME": os.path.join(self.dir, "nowhere")})
+
+    def test_signer_check(self):
+        good = "Signer #1 certificate DN: CN=Album Display, O=Home\nSigner #1 certificate SHA-256 digest: ab\n"
+        bad = "Signer #1 certificate DN: CN=Android Debug, O=Android\n"
+        self.assertTrue(verify_release.signer_ok(good))
+        self.assertFalse(verify_release.signer_ok(bad))
+        self.assertFalse(verify_release.signer_ok(""))
 
 
 if __name__ == "__main__":
