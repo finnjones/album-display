@@ -59,6 +59,7 @@ class UpdatesViewModelTest {
         override fun install(apk: File) { installed += apk }
     }
     private val installer = Installer()
+    private val pagesOpened = java.util.concurrent.atomic.AtomicInteger()
 
     private val memoryStore = object : UpdateStore {
         var saved: Pair<Long, String>? = null
@@ -138,6 +139,7 @@ class UpdatesViewModelTest {
         return UpdatesViewModel(
             checker, downloader, installer, { if (savedDisplay) api else null },
             appVersionCode = 2, appVersionName = "0.2.0", dispatcher = Dispatchers.Default, await = await, sendRetries = 2,
+            openReleasePage = { pagesOpened.incrementAndGet() },
         ).also { created += it; vmRef = it }
     }
 
@@ -333,6 +335,60 @@ class UpdatesViewModelTest {
         assertEquals(checksBefore, githubRequests.size)
         assertTrue(installer.installed.isEmpty())
         assertEquals(1, uploads())
+    }
+
+    private fun downloadRequests() = githubRequests.filter { it.contains("/releases/download/") }
+
+    @Test fun too_new_with_nothing_stored_opens_the_release_page_instead_of_downloading() {
+        manifestBody = manifest(manifestVersion = 2)
+        val v = vm()
+        v.refreshed(force = true)
+        v.updateApp()
+        val ui = v.finished()
+        assertEquals(1, pagesOpened.get())
+        assertTrue(downloadRequests().isEmpty())
+        assertTrue(installer.installed.isEmpty())
+        assertEquals(UpdateMessages.OPENED_RELEASE_PAGE, ui.message)
+        assertEquals(UpdatePhase.Idle, ui.phase)
+        assertEquals(AppUpdate.Available, ui.app)
+    }
+
+    @Test fun too_new_after_a_good_check_does_not_use_the_old_manifest() {
+        val v = vm()
+        v.refreshed(force = true)
+        manifestBody = manifest(manifestVersion = 2)
+        v.refreshed(force = true)
+        v.updateApp()
+        assertEquals(UpdateMessages.OPENED_RELEASE_PAGE, v.finished().message)
+        assertEquals(1, pagesOpened.get())
+        assertTrue(downloadRequests().isEmpty())
+        assertTrue(installer.installed.isEmpty())
+    }
+
+    @Test fun a_good_check_after_too_new_goes_back_to_normal() {
+        manifestBody = manifest(manifestVersion = 2)
+        val v = vm()
+        v.refreshed(force = true)
+        manifestBody = manifest()
+        v.refreshed(force = true)
+        v.updateApp()
+        assertEquals(UpdateMessages.INSTALL_HANDED_OVER, v.finished().message)
+        assertEquals(0, pagesOpened.get())
+        assertEquals(1, installer.installed.size)
+    }
+
+    @Test fun update_display_does_nothing_when_the_release_is_unreadable() {
+        val v = vm()
+        v.refreshed(force = true)
+        manifestBody = manifest(manifestVersion = 2)
+        v.refreshed(force = true)
+        displayRequests.clear(); githubRequests.clear()
+        v.updateDisplay()
+        assertEquals(UpdatePhase.Idle, v.ui.value.phase)
+        assertEquals(DisplayUpdate.Unknown, v.ui.value.display)
+        assertEquals(UpdateMessages.TOO_OLD, v.ui.value.error)
+        assertTrue(displayRequests.isEmpty())
+        assertTrue(githubRequests.isEmpty())
     }
 
     @Test fun phase_is_idle_after_every_ending() {

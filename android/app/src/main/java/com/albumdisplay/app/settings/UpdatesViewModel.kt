@@ -41,6 +41,7 @@ object UpdateMessages {
     const val DISPLAY_REFUSED = "The display refused the update"   // + " (<reason>)."
     const val SEND_FAILED = "Sending the update was interrupted. Try again."
     const val NEEDS_CABLE = "This display needs its first update by cable."
+    const val OPENED_RELEASE_PAGE = "Download the newest app from the page that just opened, then open the file to install it."
 }
 
 sealed interface UpdatePhase {
@@ -87,6 +88,7 @@ class UpdatesViewModel(
     dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
     private val await: suspend (suspend () -> ApiResult<Info>, Int, Int) -> UpdateOutcome = ::awaitBuild,
     private val sendRetries: Int = 2,
+    private val openReleasePage: () -> Unit = {},
 ) : ViewModel() {
 
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -96,6 +98,9 @@ class UpdatesViewModel(
     /** The last manifest that could be read; what the update buttons download. */
     private var manifest: ReleaseManifest? = null
 
+    /** True while the latest release uses a manifest format this app cannot read; [manifest] is then not trusted. */
+    private var releaseUnreadable = false
+
     /** Silent on failure unless [force]; whatever was known before stays. Ignored while busy. */
     fun refresh(force: Boolean = false) {
         val clear = force
@@ -104,6 +109,7 @@ class UpdatesViewModel(
             when (val r = checker.check(force)) {
                 is CheckResult.Ready -> {
                     manifest = r.manifest
+                    releaseUnreadable = false
                     val info = readInfo()
                     _ui.update {
                         it.copy(
@@ -116,11 +122,15 @@ class UpdatesViewModel(
                         )
                     }
                 }
-                is CheckResult.TooNew -> _ui.update {
-                    it.copy(
-                        latestApp = null, app = AppUpdate.Available, latestDisplay = null,
-                        display = DisplayUpdate.Unknown, checkedAtMs = r.checkedAtMs, error = UpdateMessages.TOO_OLD,
-                    )
+                is CheckResult.TooNew -> {
+                    manifest = null
+                    releaseUnreadable = true
+                    _ui.update {
+                        it.copy(
+                            latestApp = null, app = AppUpdate.Available, latestDisplay = null,
+                            display = DisplayUpdate.Unknown, checkedAtMs = r.checkedAtMs, error = UpdateMessages.TOO_OLD,
+                        )
+                    }
                 }
                 is CheckResult.Failed -> if (force) _ui.update { it.copy(error = UpdateMessages.CHECK_FAILED) }
             }
@@ -129,12 +139,24 @@ class UpdatesViewModel(
 
     /** Downloads the app, then hands it to Android's installer. */
     fun updateApp() {
+        if (releaseUnreadable) return openPage()
         val m = manifest ?: return
         if (!claim(UpdatePhase.Downloading(UpdatePhase.WHAT_APP, 0f), clear = true)) return
         launchBusy(UpdateMessages.DOWNLOAD_FAILED) {
             val file = download(m, m.app.file, m.app.size, m.app.sha256, UpdatePhase.WHAT_APP) ?: return@launchBusy
             installer.install(file)
             _ui.update { it.copy(message = UpdateMessages.INSTALL_HANDED_OVER) }
+        }
+    }
+
+    /** The newest release cannot be read, so the owner gets it from the release page in the browser. */
+    private fun openPage() {
+        if (!claim(UpdatePhase.Checking, clear = true)) return
+        try {
+            openReleasePage()
+            _ui.update { it.copy(message = UpdateMessages.OPENED_RELEASE_PAGE) }
+        } finally {
+            _ui.update { it.copy(phase = UpdatePhase.Idle) }
         }
     }
 

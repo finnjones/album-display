@@ -1,7 +1,10 @@
 package com.albumdisplay.app
 
 import android.app.Application
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import com.albumdisplay.app.api.DisplayApi
 import com.albumdisplay.app.data.DataStoreDeviceStore
 import com.albumdisplay.app.data.DeviceStore
@@ -52,6 +55,16 @@ class AppGraph(context: Context) {
      * True when the latest known release has an update for the app or for the display. Uses the stored manifest
      * (the network only when it is older than 6 h) and the display's /info when it answers.
      */
+    /** Opens the latest release's page in the browser; does nothing when there is no browser. */
+    fun openReleasePage() {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/${BuildConfig.UPDATE_REPO}/releases/latest"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            app.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+        }
+    }
+
     suspend fun updateAvailable(): Boolean {
         val ready = when (val r = updateChecker.check(false)) {
             is CheckResult.Ready -> r
