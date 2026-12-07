@@ -1,5 +1,7 @@
 package com.albumdisplay.app.nav
 
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -95,7 +97,8 @@ fun AppNav(graph: AppGraph, onExit: () -> Unit) {
             arguments = listOf(navArgument("relink") { type = NavType.BoolType; defaultValue = false }),
         ) { entry ->
             val vm = viewModel { SettingsViewModel(graph.repository, graph.store, graph.signIn) }
-            val updates = viewModel {
+            // Owned by the activity, not this back-stack entry: leaving Settings must not cancel a running update.
+            val updates = viewModel(viewModelStoreOwner = LocalActivity.current as ComponentActivity) {
                 UpdatesViewModel(
                     graph.updateChecker, graph.downloader, graph.apkInstaller, { graph.repository.api() },
                     BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME, openReleasePage = graph::openReleasePage,
