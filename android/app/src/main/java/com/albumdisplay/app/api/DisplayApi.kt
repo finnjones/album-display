@@ -12,6 +12,8 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okio.BufferedSink
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -19,6 +21,8 @@ sealed interface ApiResult<out T> {
     data class Ok<T>(val value: T) : ApiResult<T>
     data object Unauthorized : ApiResult<Nothing>
     data class BadRequest(val reason: String) : ApiResult<Nothing>
+    /** The display refused with a JSON `{"error":reason}` body (e.g. 409 busy, 422 bad_signature). */
+    data class Refused(val code: Int, val reason: String) : ApiResult<Nothing>
     /** Any status the endpoint does not define (5xx, a wrong 2xx, stray 404). */
     data class UnexpectedStatus(val code: Int) : ApiResult<Nothing>
     /** Right status but the body did not parse or had the wrong size. */
@@ -74,6 +78,33 @@ class DisplayApi(
 
     suspend fun reset(): ApiResult<Unit> = send("POST", "reset", "", 202)
 
+    /**
+     * POST /update: streams [file] as a fixed-length body and reports progress 0..1 on the calling thread of
+     * the IO dispatcher. Uses its own limits (the display writes flash while it reads, so replies can be slow).
+     * A 400 with an error body comes back as [ApiResult.Refused] like every other refusal.
+     */
+    suspend fun updateFirmware(file: File, signature: String, onProgress: (Float) -> Unit): ApiResult<Unit> {
+        val b = build("update").header("X-Update-Signature", signature)
+            .post(ProgressFileBody(file, onProgress))
+        val updateHttp = http.newBuilder()
+            .callTimeout(0, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+        return call(b, updateHttp, badRequestIsRefusal = true) { r ->
+            when {
+                r.code == 200 -> ApiResult.Ok(Unit)
+                else -> refusal(r)
+            }
+        }
+    }
+
+    private fun refusal(r: Response): ApiResult<Unit>? {
+        val reason = badReason(r)
+        return if (reason.isNotEmpty()) ApiResult.Refused(r.code, reason) else null
+    }
+
     private fun build(path: String, auth: Boolean = true): Request.Builder {
         val b = Request.Builder().url(baseUrl.newBuilder().addPathSegment(path).build())
         if (auth && deviceKey != null) b.header("X-Device-Key", deviceKey)
@@ -99,13 +130,18 @@ class DisplayApi(
     }
 
     /** Runs the request off the main thread. [handle] returns null for "not my status"; common statuses are mapped here. */
-    private suspend fun <T> call(b: Request.Builder, handle: (Response) -> ApiResult<T>?): ApiResult<T> =
+    private suspend fun <T> call(
+        b: Request.Builder,
+        client: OkHttpClient = http,
+        badRequestIsRefusal: Boolean = false,
+        handle: (Response) -> ApiResult<T>?,
+    ): ApiResult<T> =
         withContext(Dispatchers.IO) {
             try {
-                http.newCall(b.build()).execute().use { r ->
+                client.newCall(b.build()).execute().use { r ->
                     when {
                         r.code == 401 -> ApiResult.Unauthorized
-                        r.code == 400 -> ApiResult.BadRequest(badReason(r))
+                        r.code == 400 && !badRequestIsRefusal -> ApiResult.BadRequest(badReason(r))
                         else -> handle(r) ?: ApiResult.UnexpectedStatus(r.code)
                     }
                 }
@@ -120,6 +156,28 @@ class DisplayApi(
         ApiJson.decodeFromString<ErrorBody>(r.body?.string().orEmpty()).error
     } catch (e: Exception) {
         ""
+    }
+
+    /** Fixed-length file body (never chunked) that reports how much has been handed to the socket. */
+    private class ProgressFileBody(private val file: File, private val onProgress: (Float) -> Unit) : RequestBody() {
+        override fun contentType() = "application/octet-stream".toMediaType()
+        override fun contentLength() = file.length()
+        override fun writeTo(sink: BufferedSink) {
+            val total = file.length()
+            var sent = 0L
+            onProgress(0f)
+            file.inputStream().use { input ->
+                val buf = ByteArray(8192)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    sink.write(buf, 0, n)
+                    sent += n
+                    onProgress(if (total == 0L) 1f else sent.toFloat() / total)
+                }
+            }
+            onProgress(1f)
+        }
     }
 
     companion object {

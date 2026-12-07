@@ -4,7 +4,9 @@ import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import okio.Buffer
+import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -160,5 +162,66 @@ class DisplayApiTest {
         assertEquals("http://albumdisplay.local/", DisplayApi.baseUrl("albumdisplay.local").toString())
         assertEquals("http://192.168.1.5/", DisplayApi.baseUrl("192.168.1.5").toString())
         assertEquals("http://127.0.0.1:8080/", DisplayApi.baseUrl("127.0.0.1:8080").toString())
+    }
+
+    // ---- POST /update ----
+
+    private fun firmwareFile(size: Int = 100_000): File =
+        File.createTempFile("firmware", ".bin").also { f -> f.deleteOnExit(); f.writeBytes(ByteArray(size) { (it * 7).toByte() }) }
+
+    @Test fun updateFirmware_sendsHeadersLengthAndBody() = runTest {
+        val f = firmwareFile()
+        server.enqueue(MockResponse().setBody("""{"ok":true,"build":3}"""))
+        val progress = mutableListOf<Float>()
+        val r = api().updateFirmware(f, "SIG==") { progress += it }
+        assertEquals(ApiResult.Ok(Unit), r)
+        val req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/update", req.path)
+        assertEquals(key, req.getHeader("X-Device-Key"))
+        assertEquals("SIG==", req.getHeader("X-Update-Signature"))
+        assertEquals("application/octet-stream", req.getHeader("Content-Type"))
+        assertEquals(f.length().toString(), req.getHeader("Content-Length"))
+        assertNull(req.getHeader("Transfer-Encoding"))
+        assertNull(req.getHeader("Expect"))
+        assertTrue(f.readBytes().contentEquals(req.body.readByteArray()))
+        assertEquals(1f, progress.last(), 0f)
+        assertTrue(progress.all { it in 0f..1f })
+        assertEquals(progress.sorted(), progress)
+    }
+
+    @Test fun updateFirmware_refusalsKeepTheirReason() = runTest {
+        server.enqueue(MockResponse().setResponseCode(422).setBody("""{"error":"bad_signature"}"""))
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"error":"busy"}"""))
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"size_mismatch"}"""))
+        val f = firmwareFile(1000)
+        assertEquals(ApiResult.Refused(422, "bad_signature"), api().updateFirmware(f, "s") {})
+        assertEquals(ApiResult.Refused(409, "busy"), api().updateFirmware(f, "s") {})
+        assertEquals(ApiResult.Refused(400, "size_mismatch"), api().updateFirmware(f, "s") {})
+    }
+
+    @Test fun updateFirmware_401IsUnauthorized() = runTest {
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"unauthorized"}"""))
+        assertEquals(ApiResult.Unauthorized, api().updateFirmware(firmwareFile(1000), "s") {})
+    }
+
+    @Test fun updateFirmware_errorWithoutJsonIsUnexpectedStatus() = runTest {
+        server.enqueue(MockResponse().setResponseCode(500))
+        assertEquals(ApiResult.UnexpectedStatus(500), api().updateFirmware(firmwareFile(1000), "s") {})
+    }
+
+    @Test fun updateFirmware_serverClosingMidUploadIsUnreachable() = runTest {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_DURING_REQUEST_BODY))
+        assertEquals(ApiResult.Unreachable, api().updateFirmware(firmwareFile(2_000_000), "s") {})
+    }
+
+    @Test fun updateFirmware_slowResponseDoesNotTimeOut() = runTest {
+        server.enqueue(MockResponse().setBody("""{"ok":true,"build":3}""").setHeadersDelay(12, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals(ApiResult.Ok(Unit), api().updateFirmware(firmwareFile(1000), "s") {})
+    }
+
+    @Test fun state_timesOutWhenTheServerStalls() = runTest {
+        server.enqueue(MockResponse().setBody(stateJson).setHeadersDelay(8, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals(ApiResult.Unreachable, api().state())
     }
 }
