@@ -11,6 +11,13 @@ class ApiModelsTest {
         assertEquals(Info("AlbumDisplay-3F2A", "0.1.0", 1, true),
             ApiJson.decodeFromString<Info>("""{"name":"AlbumDisplay-3F2A","firmware":"0.1.0","api":1,"setUp":true}"""))
 
+    @Test fun parsesInfoWithBuild() =
+        assertEquals(Info("AlbumDisplay-3F2A", "0.2.0", 1, true, 2),
+            ApiJson.decodeFromString<Info>("""{"name":"AlbumDisplay-3F2A","firmware":"0.2.0","api":1,"setUp":true,"build":2}"""))
+
+    @Test fun infoWithoutBuildHasNullBuild() =
+        assertNull(ApiJson.decodeFromString<Info>("""{"name":"AlbumDisplay-3F2A","firmware":"0.1.0","api":1,"setUp":true}""").build)
+
     @Test fun parsesFullState() {
         val s = ApiJson.decodeFromString<DisplayState>(
             """{"power":{"on":false,"reason":"schedule","manualOnRemainingS":0,"nextChange":"07:00"},"brightness":60,"cover":{"id":"x","title":"T"},"spotify":"linked","clockSynced":true,"lastError":""}""")

@@ -11,7 +11,7 @@ val ApiJson: Json = Json {
 }
 
 @Serializable
-data class Info(val name: String, val firmware: String, val api: Int, val setUp: Boolean)
+data class Info(val name: String, val firmware: String, val api: Int, val setUp: Boolean, val build: Int? = null)
 
 /** reason: schedule, manual_on, manual_off, clock_not_synced, schedule_disabled (kept as String so unknown values parse). */
 @Serializable
