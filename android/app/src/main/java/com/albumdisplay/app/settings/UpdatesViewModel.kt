@@ -110,6 +110,7 @@ class UpdatesViewModel(
                 is CheckResult.Ready -> {
                     manifest = r.manifest
                     releaseUnreadable = false
+                    val stale = _ui.value.error == UpdateMessages.TOO_OLD
                     val info = readInfo()
                     _ui.update {
                         it.copy(
@@ -119,6 +120,7 @@ class UpdatesViewModel(
                             latestDisplay = r.manifest.firmware.version,
                             display = displayUpdate(info, r.manifest),
                             checkedAtMs = r.checkedAtMs,
+                            error = if (stale) null else it.error,
                         )
                     }
                 }
@@ -128,7 +130,7 @@ class UpdatesViewModel(
                     _ui.update {
                         it.copy(
                             latestApp = null, app = AppUpdate.Available, latestDisplay = null,
-                            display = DisplayUpdate.Unknown, checkedAtMs = r.checkedAtMs, error = UpdateMessages.TOO_OLD,
+                            display = DisplayUpdate.Unknown, checkedAtMs = r.checkedAtMs, error = UpdateMessages.TOO_OLD, message = null,
                         )
                     }
                 }
@@ -182,6 +184,8 @@ class UpdatesViewModel(
 
             _ui.update { it.copy(phase = UpdatePhase.Sending(0f)) }
             var attempt = 0
+            // True when the reply to an upload was lost, so the display may have taken the file anyway.
+            var uncertain = false
             while (true) {
                 val sent = api.updateFirmware(file, m.firmware.signature) { f ->
                     _ui.update { if (it.phase is UpdatePhase.Sending) it.copy(phase = UpdatePhase.Sending(f)) else it }
@@ -189,8 +193,11 @@ class UpdatesViewModel(
                 when (sent) {
                     is ApiResult.Ok -> break
                     // Safe to retry: the display refuses a second upload while one is active and commits nothing incomplete.
-                    is ApiResult.Unreachable -> if (attempt++ >= sendRetries) return@launchBusy fail(UpdateMessages.SEND_FAILED)
-                    is ApiResult.Refused -> return@launchBusy fail("${UpdateMessages.DISPLAY_REFUSED} (${sent.reason}).")
+                    is ApiResult.Unreachable -> if (attempt++ >= sendRetries) { uncertain = true; break }
+                    // 409 after a lost reply means the earlier upload got through and the display is committing or restarting.
+                    is ApiResult.Refused ->
+                        if (sent.code == 409 && attempt > 0) { uncertain = true; break }
+                        else return@launchBusy fail("${UpdateMessages.DISPLAY_REFUSED} (${sent.reason}).")
                     else -> return@launchBusy fail(UpdateMessages.SEND_FAILED)
                 }
                 _ui.update { it.copy(phase = UpdatePhase.Sending(0f)) }
@@ -208,7 +215,7 @@ class UpdatesViewModel(
                         )
                     }
                 }
-                UpdateOutcome.RolledBack -> fail(UpdateMessages.DISPLAY_ROLLED_BACK)
+                UpdateOutcome.RolledBack -> fail(if (uncertain) UpdateMessages.SEND_FAILED else UpdateMessages.DISPLAY_ROLLED_BACK)
                 UpdateOutcome.NoAnswer -> fail(UpdateMessages.DISPLAY_NO_ANSWER)
             }
         }

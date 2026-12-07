@@ -48,7 +48,11 @@ class UpdatesViewModelTest {
     @Volatile private var githubDown = false
     @Volatile private var displayBuild: Int? = 2
     @Volatile private var displayFirmware = "0.2.0"
-    @Volatile private var updateReply = "ok"   // ok | refused | drop
+    @Volatile private var updateReply = "ok"   // ok | refused | drop | busy
+    /** Replies for the first POSTs in order; later POSTs use [updateReply]. */
+    @Volatile private var updateScript: List<String> = emptyList()
+    @Volatile private var nowMs = 1_000L
+    @Volatile private var awaitArgs: Pair<Int, Int>? = null
     @Volatile private var phaseAtApkRequest: UpdatePhase? = null
     @Volatile private var phaseAtUpload: UpdatePhase? = null
     @Volatile private var phaseAtAwait: UpdatePhase? = null
@@ -105,7 +109,9 @@ class UpdatesViewModelTest {
                     }
                     "POST /update" -> {
                         phaseAtUpload = vmRef?.ui?.value?.phase
-                        when (updateReply) {
+                        val n = displayRequests.count { it == "POST /update" } - 1
+                        when (updateScript.getOrNull(n) ?: updateReply) {
+                            "busy" -> MockResponse().setResponseCode(409).setBody("""{"error":"busy"}""")
                             "refused" -> MockResponse().setResponseCode(422).setBody("""{"error":"bad_signature"}""")
                             "drop" -> MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
                             else -> MockResponse().setResponseCode(200)
@@ -126,14 +132,15 @@ class UpdatesViewModelTest {
 
     private fun vm(
         savedDisplay: Boolean = true,
-        await: suspend (suspend () -> com.albumdisplay.app.api.ApiResult<com.albumdisplay.app.api.Info>, Int, Int) -> UpdateOutcome = { _, target, _ ->
+        await: suspend (suspend () -> com.albumdisplay.app.api.ApiResult<com.albumdisplay.app.api.Info>, Int, Int) -> UpdateOutcome = { _, target, previous ->
+            awaitArgs = target to previous
             phaseAtAwait = vmRef?.ui?.value?.phase
             displayBuild = target; displayFirmware = "0.3.0"
             UpdateOutcome.Updated
         },
     ): UpdatesViewModel {
         val client = OkHttpClient()
-        val checker = UpdateChecker(client, github.url("/"), "o/r", memoryStore) { 1_000L }
+        val checker = UpdateChecker(client, github.url("/"), "o/r", memoryStore) { nowMs }
         val downloader = Downloader(client, File(tmp.root, "updates"))
         val api = DisplayApi(DisplayApi.baseUrl("${display.hostName}:${display.port}"), "k", client)
         return UpdatesViewModel(
@@ -248,6 +255,7 @@ class UpdatesViewModelTest {
         assertEquals(DisplayUpdate.UpToDate, ui.display)
         assertEquals("0.3.0", ui.displayVersion)
         assertEquals(1, uploads())
+        assertEquals(3 to 2, awaitArgs)
     }
 
     @Test fun refused_update_names_the_reason_and_is_not_retried() {
@@ -259,15 +267,67 @@ class UpdatesViewModelTest {
         assertEquals(1, uploads())
     }
 
-    @Test fun unreachable_during_send_is_retried_twice_then_send_failed() {
+    private fun sendWithLostReplies(outcome: UpdateOutcome, script: List<String> = emptyList()): UpdatesUi {
         updateReply = "drop"
-        val v = vm()
+        updateScript = script
+        val v = vm(await = { _, _, _ -> outcome.also { if (it == UpdateOutcome.Updated) { displayBuild = 3; displayFirmware = "0.3.0" } } })
         v.refreshed()
         v.updateDisplay()
-        val ui = v.finished()
+        return v.finished()
+    }
+
+    @Test fun lost_replies_then_new_build_seen_is_a_normal_success() {
+        val ui = sendWithLostReplies(UpdateOutcome.Updated)
+        assertEquals(UpdateMessages.DISPLAY_UPDATED, ui.message)
+        assertNull(ui.error)
+        assertEquals(DisplayUpdate.UpToDate, ui.display)
+        assertEquals("0.3.0", ui.displayVersion)
+        assertEquals(3, uploads())
+        assertEquals(UpdatePhase.Idle, ui.phase)
+    }
+
+    @Test fun busy_on_a_retry_after_a_lost_reply_waits_and_succeeds() {
+        val ui = sendWithLostReplies(UpdateOutcome.Updated, script = listOf("drop", "busy"))
+        assertEquals(UpdateMessages.DISPLAY_UPDATED, ui.message)
+        assertNull(ui.error)
+        assertEquals(DisplayUpdate.UpToDate, ui.display)
+        assertEquals(2, uploads())
+    }
+
+    @Test fun lost_replies_and_old_build_still_there_is_send_failed() {
+        val ui = sendWithLostReplies(UpdateOutcome.RolledBack)
         assertEquals(UpdateMessages.SEND_FAILED, ui.error)
         assertEquals(3, uploads())
         assertEquals(UpdatePhase.Idle, ui.phase)
+    }
+
+    @Test fun lost_replies_and_no_answer_is_no_answer() {
+        val ui = sendWithLostReplies(UpdateOutcome.NoAnswer)
+        assertEquals(UpdateMessages.DISPLAY_NO_ANSWER, ui.error)
+        assertEquals(3, uploads())
+    }
+
+    @Test fun busy_on_the_first_upload_is_a_refusal_without_waiting() {
+        updateReply = "busy"
+        var awaited = 0
+        val v = vm(await = { _, _, _ -> awaited++; UpdateOutcome.Updated })
+        v.refreshed()
+        v.updateDisplay()
+        assertEquals("The display refused the update (busy).", v.finished().error)
+        assertEquals(1, uploads())
+        assertEquals(0, awaited)
+    }
+
+    @Test fun stale_too_old_error_is_cleared_by_a_later_good_unforced_check() {
+        manifestBody = manifest(manifestVersion = 2)
+        val v = vm()
+        assertEquals(UpdateMessages.TOO_OLD, v.refreshed(force = true).error)
+        manifestBody = manifest()
+        nowMs += 7L * 60 * 60 * 1000
+        val ui = v.refreshed(force = false)
+        assertNull(ui.error)
+        assertEquals("0.3.0", ui.latestApp)
+        assertEquals(nowMs, ui.checkedAtMs)
     }
 
     @Test fun rolled_back_is_reported() {
