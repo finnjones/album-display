@@ -1,6 +1,8 @@
 #include "hw/ota.h"
 
+#ifndef RELEASE_BUILD
 #include <ArduinoOTA.h>
+#endif
 #include <Arduino.h>
 #include <esp_ota_ops.h>
 
@@ -10,7 +12,10 @@
 #include "core/ota_policy.h"
 #include "hw/dev_log.h"
 #include "hw/provisioning.h"
+#include "hw/web_api.h"
+#ifndef RELEASE_BUILD
 #include "secrets.h"
+#endif
 
 // Core hook (weak, C linkage, esp32-hal-misc.c): returning true stops initArduino() from marking a
 // pending image valid at startup. The only caller of esp_ota_mark_app_valid_cancel_rollback() is
@@ -22,9 +27,11 @@ namespace ota {
 namespace {
 
 bool configured = false;
+#ifndef RELEASE_BUILD
 bool otaListening = false;  // ArduinoOTA.begin() has run
+#endif
 bool settled = false;       // nothing more to decide (valid or not pending)
-std::atomic<bool> gUploading{false};  // set by onStart (main loop), read by the Spotify task
+std::atomic<bool> gUploading{false};  // set by an update starting (main loop), read by the Spotify task
 
 const char* stateName(esp_ota_img_states_t s) {
   switch (s) {
@@ -48,6 +55,7 @@ void begin() {
   if (configured) return;
   configured = true;
 
+#ifndef RELEASE_BUILD
   ArduinoOTA.setHostname("albumdisplay");
   ArduinoOTA.setPassword(OTA_PASS);
   ArduinoOTA.setMdnsEnabled(false);  // prov owns mDNS (hostname albumdisplay)
@@ -71,6 +79,7 @@ void begin() {
     DEV_LOGF("ota: error code %d\n", (int)err);
     Serial.println("ota: upload failed, Spotify polling resumes");
   });
+#endif  // !RELEASE_BUILD
 
   const esp_partition_t* p = esp_ota_get_running_partition();
   esp_ota_img_states_t st;
@@ -81,7 +90,12 @@ void begin() {
 
 bool uploading() { return gUploading.load(); }
 
+void setUploading(bool on) { gUploading.store(on); }
+
 void loop() {
+#ifdef RELEASE_BUILD
+  // Updates arrive by POST /update (web_api); nothing to service here.
+#else
   if (!configured) return;
   if (!otaListening) {
     if (!prov::online()) return;
@@ -90,6 +104,7 @@ void loop() {
     Serial.println("OTA ready (albumdisplay.local)");
   }
   ArduinoOTA.handle();
+#endif
 }
 
 void markGoodIfReady(bool online) {
@@ -101,7 +116,12 @@ void markGoodIfReady(bool online) {
     return;
   }
 
-  switch (otaDecide(true, online && otaListening, millis())) {
+#ifdef RELEASE_BUILD
+  const bool ready = online && web_api::listening();  // a later update can still be pushed
+#else
+  const bool ready = online && otaListening;
+#endif
+  switch (otaDecide(true, ready, millis())) {
     case OtaAction::MarkValid:
       settled = true;
       esp_ota_mark_app_valid_cancel_rollback();

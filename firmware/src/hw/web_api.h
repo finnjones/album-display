@@ -13,5 +13,7 @@ void begin(SharedState& state);
 void setListening(bool on);
 // Serves requests while listening; also runs the delayed factory reset.
 void loop();
+// True while the HTTP server is listening on port 80.
+bool listening();
 
 }  // namespace web_api

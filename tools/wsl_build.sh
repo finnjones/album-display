@@ -21,7 +21,7 @@ start=$(date +%s)
 code=$?
 echo "pio exit $code in $(( $(date +%s) - start )) s"
 if [ "$1" = run ] && [ $code -eq 0 ]; then
-  for e in esp32dev; do
+  for e in esp32dev release; do
     f="$HOME/.pio-build/album-display/$e/firmware.bin"
     [ -f "$f" ] && echo "built: $f ($(stat -c %s "$f") B)"
   done

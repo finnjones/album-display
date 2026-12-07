@@ -91,11 +91,8 @@ void test_state_json_escapes_title() {
 }
 
 void test_info_json() {
-  std::string j = infoToJson("AlbumDisplay-3F2A", true);
-  TEST_ASSERT_NOT_EQUAL(std::string::npos, j.find("\"firmware\":\"0.1.0\""));
-  TEST_ASSERT_NOT_EQUAL(std::string::npos, j.find("\"api\":1"));
-  TEST_ASSERT_NOT_EQUAL(std::string::npos, j.find("\"setUp\":true"));
-  TEST_ASSERT_NOT_EQUAL(std::string::npos, j.find("\"name\":\"AlbumDisplay-3F2A\""));
+  TEST_ASSERT_EQUAL_STRING("{\"name\":\"AlbumDisplay-3F2A\",\"firmware\":\"0.2.0\",\"build\":2,\"api\":1,\"setUp\":true}",
+                           infoToJson("AlbumDisplay-3F2A", true).c_str());
 }
 
 int main(int, char**) {

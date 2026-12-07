@@ -282,6 +282,8 @@ void setListening(bool on) {
   }
 }
 
+bool listening() { return gListening; }
+
 void loop() {
   if (gListening) gServer.handleClient();
   if (gResetPending && static_cast<int32_t>(millis() - gResetAtMs) >= 0) {

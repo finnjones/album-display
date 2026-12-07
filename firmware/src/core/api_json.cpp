@@ -68,6 +68,7 @@ std::string infoToJson(const std::string& name, bool setUp) {
   JsonDocument doc;
   doc["name"] = name;
   doc["firmware"] = FIRMWARE_VERSION;
+  doc["build"] = FIRMWARE_BUILD;
   doc["api"] = API_VERSION;
   doc["setUp"] = setUp;
   std::string out;
