@@ -15,6 +15,15 @@ val localProps = Properties().apply {
 }
 val spotifyClientId: String = localProps.getProperty("SPOTIFY_CLIENT_ID", "").trim()
 
+// Optional release signing: a keystore.properties file kept outside the repo (storeFile, storePassword,
+// keyAlias, keyPassword), named by local.properties RELEASE_KEYSTORE_PROPS or env ALBUM_KEYSTORE_PROPS.
+// Without it the release type is simply unsigned and debug builds are unaffected.
+val keystoreProps: Properties? = (localProps.getProperty("RELEASE_KEYSTORE_PROPS")?.trim()?.takeIf { it.isNotEmpty() }
+    ?: System.getenv("ALBUM_KEYSTORE_PROPS")?.trim()?.takeIf { it.isNotEmpty() })
+    ?.let { file(it) }
+    ?.takeIf { it.exists() }
+    ?.let { f -> Properties().apply { f.inputStream().use { load(it) } } }
+
 android {
     namespace = "com.albumdisplay.app"
     compileSdk = 35
@@ -23,10 +32,32 @@ android {
         applicationId = "com.albumdisplay.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         manifestPlaceholders["appAuthRedirectScheme"] = "albumdisplay"
         buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"$spotifyClientId\"")
+        buildConfigField("String", "UPDATE_REPO", "\"finnjones/album-display\"")
+    }
+
+    signingConfigs {
+        create("release") {
+            keystoreProps?.let { p ->
+                storeFile = file(p.getProperty("storeFile"))
+                storePassword = p.getProperty("storePassword")
+                keyAlias = p.getProperty("keyAlias")
+                keyPassword = p.getProperty("keyPassword")
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+        }
+        release {
+            isMinifyEnabled = false
+            if (keystoreProps != null) signingConfig = signingConfigs.getByName("release")
+        }
     }
 
     buildFeatures {

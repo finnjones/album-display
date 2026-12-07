@@ -7,7 +7,14 @@ import org.junit.Test
 class SanityTest {
     @Test
     fun applicationIdIsExpected() {
-        assertEquals("com.albumdisplay.app", BuildConfig.APPLICATION_ID)
+        // The debug variant carries ".debug" so it installs next to the release app.
+        assertEquals("com.albumdisplay.app.debug", BuildConfig.APPLICATION_ID)
+    }
+
+    @Test
+    fun updateRepoAndVersionAreExpected() {
+        assertEquals("finnjones/album-display", BuildConfig.UPDATE_REPO)
+        assertEquals(2, BuildConfig.VERSION_CODE)
     }
 
     @Test
