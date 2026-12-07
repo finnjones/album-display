@@ -19,6 +19,14 @@ for f in "$PEM" "$JKS" "$PROPS"; do
   [ -e "$f" ] && { echo "refusing to overwrite existing $(basename "$f")"; exit 1; }
 done
 
+# From here until the success message, any failure, Ctrl-C or kill removes the three files
+# this run may have made (the check above proved none existed before), so a half-finished
+# run never blocks the next one. The directory itself is left alone.
+cleanup() { rm -f "$PEM" "$JKS" "$PROPS"; }
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 KEYTOOL=""
 if [ -n "$JAVA_HOME" ] && [ -x "$JAVA_HOME/bin/keytool.exe" ]; then KEYTOOL="$JAVA_HOME/bin/keytool.exe"
 elif [ -n "$JAVA_HOME" ] && [ -x "$JAVA_HOME/bin/keytool" ]; then KEYTOOL="$JAVA_HOME/bin/keytool"
@@ -41,7 +49,7 @@ export KS_PASS
 "$KEYTOOL" -genkeypair -keystore "$JKS" -storetype PKCS12 -alias albumdisplay \
   -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Album Display" \
   -storepass:env KS_PASS -keypass:env KS_PASS >/dev/null 2>&1 \
-  || { rm -f "$JKS"; echo "keytool failed"; exit 1; }
+  || { echo "keytool failed"; exit 1; }
 
 umask 077
 {
@@ -52,6 +60,7 @@ umask 077
 } > "$PROPS"
 unset KS_PASS
 
+trap - EXIT INT TERM   # finished: keep the files
 echo "created:"
 echo "  firmware-signing-key.pem"
 echo "  albumdisplay-release.jks"
