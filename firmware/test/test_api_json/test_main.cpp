@@ -1,7 +1,9 @@
 #include <ArduinoJson.h>
 #include <unity.h>
 
+#include "config.h"
 #include "core/api_json.h"
+#include <string>
 
 void setUp() {}
 void tearDown() {}
@@ -91,8 +93,10 @@ void test_state_json_escapes_title() {
 }
 
 void test_info_json() {
-  TEST_ASSERT_EQUAL_STRING("{\"name\":\"AlbumDisplay-3F2A\",\"firmware\":\"0.2.0\",\"build\":2,\"api\":1,\"setUp\":true}",
-                           infoToJson("AlbumDisplay-3F2A", true).c_str());
+  // Version and build come from config.h, so a release bump does not need this test edited.
+  const std::string want = std::string("{\"name\":\"AlbumDisplay-3F2A\",\"firmware\":\"") + FIRMWARE_VERSION +
+                           "\",\"build\":" + std::to_string(FIRMWARE_BUILD) + ",\"api\":1,\"setUp\":true}";
+  TEST_ASSERT_EQUAL_STRING(want.c_str(), infoToJson("AlbumDisplay-3F2A", true).c_str());
 }
 
 int main(int, char**) {
