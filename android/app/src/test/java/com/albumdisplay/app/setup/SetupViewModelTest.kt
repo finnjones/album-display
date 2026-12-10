@@ -101,7 +101,7 @@ class SetupViewModelTest {
     private lateinit var hotspotServer: MockWebServer
 
     /** Hosts that no longer answer (the display moved): every request fails at once, so the api sees Unreachable. */
-    private val deadHosts = mutableSetOf<String>()
+    private val deadHosts: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private val goneClient = OkHttpClient.Builder().addInterceptor { throw java.io.IOException("host gone") }.build()
 
     /** The api the setup screen gets for a found host: the mock display, the mock setup server, or one that fails at once. */
@@ -148,6 +148,7 @@ class SetupViewModelTest {
         signIn: FakeSignIn = FakeSignIn(SignInResult.Ok("R")),
         found: List<FoundDisplay> = listOf(FoundDisplay(SSID, "10.0.0.7")),
         link: LinkOutcome = LinkOutcome.Linked,
+        findTimeoutMs: Long = 300,
         finder: DisplayFinder = object : DisplayFinder {
             override fun find(timeoutMs: Long): Flow<FoundDisplay> = if (found.isEmpty()) emptyFlow() else flowOf(*found.toTypedArray())
         },
@@ -156,7 +157,7 @@ class SetupViewModelTest {
         return SetupViewModel(
             mode = mode, provisioner = prov, finder = finder, store = store, signIn = signIn,
             apiFactory = { base, key -> apiFor(base, key) },
-            zone = { ZONE }, findTimeoutMs = 300, awaitLink = { link }, scope = scope,
+            zone = { ZONE }, findTimeoutMs = findTimeoutMs, awaitLink = { link }, scope = scope,
         )
     }
 
@@ -355,6 +356,22 @@ class SetupViewModelTest {
         vm.onSignInResult(null)
         val s = vm.await { it is SetupStep.SignIn && it.error != null } as SetupStep.SignIn
         assertEquals(SetupMessages.LINK_FAILED, s.error)
+        assertEquals(1, requests.count { it.path == "/spotify" })
+    }
+
+    // Owner, 2026-12-10: the first Spotify link in setup failed, signing in again on the same screen worked.
+    // The display announces itself as soon as it has joined Wi-Fi but only serves the app ~12 s later (after its
+    // setup hotspot closes). Setup must not show the Spotify step until the display actually answers.
+    @Test fun spotify_step_waits_until_the_display_answers() {
+        deadHosts += "10.0.0.7"
+        val vm = vm(findTimeoutMs = 10_000)
+        vm.toPickWifi(); vm.chooseWifi("Home", "homepw")
+        Thread.sleep(1500)
+        assertTrue("not on Spotify yet: ${vm.step.value}", vm.step.value is SetupStep.FindingDisplay)
+        deadHosts -= "10.0.0.7"
+        vm.await { it is SetupStep.SignIn }
+        vm.onSignInResult(null)
+        vm.await { it is SetupStep.ScheduleConfirm }
         assertEquals(1, requests.count { it.path == "/spotify" })
     }
 
