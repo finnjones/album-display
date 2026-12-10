@@ -94,6 +94,22 @@ class SetupViewModelTest {
     private var settingsResponse = MockResponse().setResponseCode(200)
         .setBody("""{"brightness":42,"tz":"UTC0","schedule":{"enabled":false,"everyday":{"off":"23:00","on":"06:00"},"weekend":null}}""")
     private var putCode = 204
+    private var spotifyCode = 204
+
+    /** The display's setup hotspot address: port 80 there is the provisioning server, which has no /info. */
+    private val hotspotHost = "192.168.4.1"
+    private lateinit var hotspotServer: MockWebServer
+
+    /** Hosts that no longer answer (the display moved): every request fails at once, so the api sees Unreachable. */
+    private val deadHosts = mutableSetOf<String>()
+    private val goneClient = OkHttpClient.Builder().addInterceptor { throw java.io.IOException("host gone") }.build()
+
+    /** The api the setup screen gets for a found host: the mock display, the mock setup server, or one that fails at once. */
+    private fun apiFor(base: okhttp3.HttpUrl, key: String?): DisplayApi = when (base.host) {
+        hotspotHost -> DisplayApi(hotspotServer.url("/"), key, OkHttpClient())
+        in deadHosts -> DisplayApi(server.url("/"), key, goneClient)
+        else -> DisplayApi(server.url("/"), key, OkHttpClient())
+    }
 
     @Before fun setUp() {
         server = MockWebServer()
@@ -101,17 +117,28 @@ class SetupViewModelTest {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 requests += request
                 return when ("${request.method} ${request.path}") {
+                    "GET /info" -> MockResponse().setResponseCode(200)
+                        .setBody("""{"name":"$SSID","firmware":"0.2.0","api":1,"setUp":true,"build":2}""")
                     "GET /settings" -> settingsResponse
                     "PUT /settings" -> MockResponse().setResponseCode(putCode)
-                    "POST /spotify" -> MockResponse().setResponseCode(204)
+                    "POST /spotify" -> MockResponse().setResponseCode(spotifyCode)
                     else -> MockResponse().setResponseCode(404)
                 }
             }
         }
         server.start()
+        hotspotServer = MockWebServer().apply {
+            dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse = MockResponse().setResponseCode(404)
+            }
+            start()
+        }
     }
 
-    @After fun tearDown() { runCatching { server.shutdown() } }
+    @After fun tearDown() {
+        runCatching { server.shutdown() }
+        runCatching { hotspotServer.shutdown() }
+    }
 
     private val scopes = mutableListOf<CoroutineScope>()
     private fun vm(
@@ -121,14 +148,14 @@ class SetupViewModelTest {
         signIn: FakeSignIn = FakeSignIn(SignInResult.Ok("R")),
         found: List<FoundDisplay> = listOf(FoundDisplay(SSID, "10.0.0.7")),
         link: LinkOutcome = LinkOutcome.Linked,
+        finder: DisplayFinder = object : DisplayFinder {
+            override fun find(timeoutMs: Long): Flow<FoundDisplay> = if (found.isEmpty()) emptyFlow() else flowOf(*found.toTypedArray())
+        },
     ): SetupViewModel {
         val scope = CoroutineScope(Dispatchers.Default).also { scopes += it }
-        val finder = object : DisplayFinder {
-            override fun find(timeoutMs: Long): Flow<FoundDisplay> = if (found.isEmpty()) emptyFlow() else flowOf(*found.toTypedArray())
-        }
         return SetupViewModel(
             mode = mode, provisioner = prov, finder = finder, store = store, signIn = signIn,
-            apiFactory = { _, key -> DisplayApi(server.url("/"), key, OkHttpClient()) },
+            apiFactory = { base, key -> apiFor(base, key) },
             zone = { ZONE }, findTimeoutMs = 300, awaitLink = { link }, scope = scope,
         )
     }
@@ -331,6 +358,69 @@ class SetupViewModelTest {
         assertEquals(1, requests.count { it.path == "/spotify" })
     }
 
+    // Owner's phone, 2026-12-10: the display answers discovery on its setup hotspot (192.168.4.1) for ~12 s after
+    // Wi-Fi succeeds. Saving that address made every Spotify link attempt in setup fail with "couldn't reach".
+    @Test fun address_seen_only_on_the_setup_hotspot_is_not_saved() {
+        val store = FakeStore()
+        val vm = vm(store = store, found = listOf(FoundDisplay(SSID, "192.168.4.1"), FoundDisplay(SSID, "10.0.0.7"))).toSignIn()
+        assertEquals("10.0.0.7", store.flow.value?.host)
+        vm.onSignInResult(null)
+        vm.await { it is SetupStep.ScheduleConfirm }
+        assertEquals(1, requests.count { it.path == "/spotify" })
+    }
+
+    @Test fun display_answering_with_another_name_is_not_saved() {
+        val store = FakeStore()
+        val vm = vm(store = store, found = listOf(FoundDisplay(SSID, "10.0.0.7")))
+        server.dispatcher.let { real ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse =
+                    if (request.path == "/info") MockResponse().setResponseCode(200)
+                        .setBody("""{"name":"AlbumDisplay-0000","firmware":"0.2.0","api":1,"setUp":true}""")
+                    else real.dispatch(request)
+            }
+        }
+        vm.submitLabel("pw", "pop"); vm.await { it is SetupStep.PickWifi }
+        vm.chooseWifi("Home", "pw")
+        val s = vm.await { it is SetupStep.FindingDisplay && it.error != null } as SetupStep.FindingDisplay
+        assertEquals(SetupMessages.NOT_FOUND, s.error)
+        assertEquals(null, store.flow.value)
+    }
+
+    @Test fun unreachable_link_finds_the_display_again_so_the_next_sign_in_works() {
+        val store = FakeStore()
+        var found = listOf(FoundDisplay(SSID, "10.0.0.9"))
+        val finder = object : DisplayFinder { override fun find(timeoutMs: Long): Flow<FoundDisplay> = flowOf(*found.toTypedArray()) }
+        val vm = vm(store = store, finder = finder).toSignIn()
+        assertEquals("10.0.0.9", store.flow.value?.host)
+        deadHosts += "10.0.0.9"          // the display moved (new address) while the phone was signing in
+        found = listOf(FoundDisplay(SSID, "10.0.0.7"))
+        vm.onSignInResult(null)
+        val s = vm.await { it is SetupStep.SignIn && it.error != null } as SetupStep.SignIn
+        assertEquals(SetupMessages.LINK_UNREACHABLE, s.error)
+        assertEquals("10.0.0.7", store.flow.value?.host)
+        assertEquals(0, requests.count { it.path == "/spotify" })
+        vm.onSignInResult(null)
+        vm.await { it is SetupStep.ScheduleConfirm }
+        assertEquals(1, requests.count { it.path == "/spotify" })
+    }
+
+    @Test fun link_refused_for_the_key_says_so() {
+        spotifyCode = 401
+        val vm = vm().toSignIn()
+        vm.onSignInResult(null)
+        val s = vm.await { it is SetupStep.SignIn && it.error != null } as SetupStep.SignIn
+        assertEquals(SetupMessages.LINK_KEY_REJECTED, s.error)
+    }
+
+    @Test fun link_refused_otherwise_is_not_called_unreachable() {
+        spotifyCode = 400
+        val vm = vm().toSignIn()
+        vm.onSignInResult(null)
+        val s = vm.await { it is SetupStep.SignIn && it.error != null } as SetupStep.SignIn
+        assertEquals(SetupMessages.LINK_FAILED, s.error)
+    }
+
     @Test fun display_not_found_after_wifi() {
         val store = FakeStore()
         val vm = vm(store = store, found = emptyList())
@@ -363,7 +453,8 @@ class SetupViewModelTest {
         vm.chooseWifi("Home", "pw")
         vm.await { it == SetupStep.Done }
         assertEquals(SavedDisplay(SSID, "10.0.0.7", KEY), store.flow.value)
-        assertEquals(0, server.requestCount)
+        // Only the address check (GET /info); no Spotify link and no settings in Change Wi-Fi.
+        assertEquals(listOf("GET /info"), requests.map { "${it.method} ${it.path}" })
     }
 
     @Test fun wifiOnly_different_key_replaces_saved_key() {

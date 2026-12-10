@@ -73,6 +73,7 @@ object SetupMessages {
     const val SIGNIN_DIDNT_FINISH = "Sign-in didn't finish."
     const val LINK_UNREACHABLE = "Couldn't reach the display to finish linking Spotify. Sign in again to retry."
     const val LINK_FAILED = "The display didn't link to Spotify. Sign in again to retry."
+    const val LINK_KEY_REJECTED = "The display didn't accept this phone. Start setup again from the beginning."
     const val NO_NETWORKS = "Couldn't find any Wi-Fi networks. Type your network name instead."
     const val NOT_OUR_CODE = "That's not a display setup code. Scan the code on the display's screen."
     const val SCANNER_UNAVAILABLE = "Couldn't open the scanner. Type the codes instead."
@@ -288,14 +289,7 @@ class SetupViewModel(
     private suspend fun findDisplay() {
         _step.value = SetupStep.FindingDisplay()
         val key = deviceKey ?: return backToLabel(SetupMessages.NO_KEY)
-        val found = withTimeoutOrNull(findTimeoutMs) {
-            var f: FoundDisplay? = null
-            while (f == null) {
-                f = finder.find().firstOrNull { it.name == displayName }
-                if (f == null) delay(1000)
-            }
-            f
-        }
+        val found = locate(key)
         if (found == null) {
             _step.value = SetupStep.FindingDisplay(SetupMessages.NOT_FOUND)
             return
@@ -305,6 +299,37 @@ class SetupViewModel(
         store.save(d)
         display = d
         _step.value = if (mode == SetupMode.WifiOnly) SetupStep.Done else SetupStep.SignIn()
+    }
+
+    /**
+     * Looks the display up by name and keeps only an address where its API answers /info with that name.
+     * Right after Wi-Fi succeeds the display still has its setup hotspot up for a few seconds and announces itself
+     * there too (192.168.4.1, where port 80 is the setup server, not the API); that address must never be saved.
+     */
+    private suspend fun locate(key: String, budgetMs: Long = findTimeoutMs): FoundDisplay? = withTimeoutOrNull(budgetMs) {
+        var f: FoundDisplay? = null
+        while (f == null) {
+            f = finder.find().firstOrNull { it.name == displayName && answersAs(it.host, key) }
+            if (f == null) delay(1000)
+        }
+        f
+    }
+
+    private suspend fun answersAs(host: String, key: String): Boolean {
+        val info = runCatching { apiFactory(DisplayApi.baseUrl(host), key).info() }.getOrNull()
+        return info is ApiResult.Ok && info.value.name == displayName
+    }
+
+    /**
+     * After a link request could not reach the saved address: find the display again so the next sign-in works.
+     * One short lookup only (the user is watching a spinner); if it fails the next sign-in tries the saved address.
+     */
+    private suspend fun refreshAddress(d: SavedDisplay) {
+        val found = locate(d.deviceKey, minOf(findTimeoutMs, REFRESH_BUDGET_MS)) ?: return
+        if (found.host == d.host) return
+        val moved = d.copy(host = found.host)
+        store.save(moved)
+        display = moved
     }
 
     /** [result] is the Intent from the browser round trip (null when the user backed out). */
@@ -318,10 +343,21 @@ class SetupViewModel(
                 is SignInResult.Ok -> {
                     val api = apiFactory(DisplayApi.baseUrl(d.host), d.deviceKey)
                     // r (the token) goes into the request and is dropped; a failed POST means signing in again.
-                    val post = linkDisplay(api, r)
-                    if (post !is ApiResult.Ok) {
-                        _step.value = SetupStep.SignIn(SetupMessages.LINK_UNREACHABLE)
-                        return@run
+                    when (linkDisplay(api, r)) {
+                        is ApiResult.Ok -> Unit
+                        ApiResult.Unauthorized -> {
+                            _step.value = SetupStep.SignIn(SetupMessages.LINK_KEY_REJECTED)
+                            return@run
+                        }
+                        ApiResult.Unreachable -> {
+                            refreshAddress(d)
+                            _step.value = SetupStep.SignIn(SetupMessages.LINK_UNREACHABLE)
+                            return@run
+                        }
+                        else -> {
+                            _step.value = SetupStep.SignIn(SetupMessages.LINK_FAILED)
+                            return@run
+                        }
                     }
                     when (awaitLink(api)) {
                         LinkOutcome.Linked -> _step.value = SetupStep.ScheduleConfirm(defaultSchedule())
@@ -362,5 +398,9 @@ class SetupViewModel(
         super.onCleared()
     }
 
-    private companion object { const val DEFAULT_BRIGHTNESS = 60 }
+    private companion object {
+        const val DEFAULT_BRIGHTNESS = 60
+        /** One discovery round (~5 s) plus the address check. */
+        const val REFRESH_BUDGET_MS = 8_000L
+    }
 }
