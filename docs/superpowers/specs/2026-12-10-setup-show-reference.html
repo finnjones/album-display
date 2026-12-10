@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Setup show reference</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; padding: 24px 16px; background: #141312; color: #f3e6cc; font: 15px/1.5 system-ui, sans-serif; }
+  main { max-width: 560px; margin: 0 auto; }
+  h1 { font-size: 1.3rem; margin: 0 0 .25rem; }
+  p { color: #d9c4a0; margin: .25rem 0 1rem; }
+  .panel { background: #000; padding: 16px; border-radius: 8px; display: flex; justify-content: center; }
+  canvas { width: 100%; max-width: 448px; aspect-ratio: 1; }
+  .bar { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin: 1rem 0; }
+  button { font: inherit; padding: .4rem 1rem; border-radius: 999px; border: 1px solid #4a3a2e; background: #2a1f19; color: inherit; cursor: pointer; }
+  .step { font-size: .8rem; padding: .2rem .6rem; border-radius: 999px; background: #2a1f19; color: #d9c4a0; }
+  .step.on { background: #e07a3f; color: #1e1612; }
+  code { color: #e0a526; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Setup show — look reference (record player)</h1>
+  <p>The look the owner approved on 2026-12-10, on a simulated 64×64 panel. The timeline here is compressed and fixed
+  (20 s loop); the real timing and the event rules are in <code>2026-12-10-setup-show-design.md</code>. The code shown
+  is a stand-in, not a real setup code, and the cover is made up. <code>renderA(t, fb)</code> in this file's source is
+  the reference for shapes, colours and motion.</p>
+  <div class="panel"><canvas id="cv" width="448" height="448"></canvas></div>
+  <div class="bar">
+    <button id="replay" type="button">Replay</button>
+    <button id="pause" type="button">Pause</button>
+    <span id="steps" class="bar" style="margin:0"></span>
+  </div>
+</main>
+<script>
+(function () {
+  var N = 64, C = 31.5, PX = 7;
+  // Compressed mockup timeline, seconds. Real durations and triggers: see the design document.
+  var T = { qr: 0, recv: 3, conn: 5, online: 7.5, wait: 8.5, linked: 13, reveal: 14, hold: 16.5, end: 20 };
+  var STEPS = [['Code', T.qr], ['Swirl', T.recv], ['Joining', T.conn], ['Online', T.online], ['Waiting', T.wait], ['Needle drop', T.linked], ['Sleeve', T.reveal]];
+
+  function clamp(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+  function smooth(v) { v = clamp(v); return v * v * (3 - 2 * v); }
+  function lerp(a, b, p) { return a + (b - a) * p; }
+
+  // Stand-in QR, laid out as on the real panel: 25x25 modules, 2 LEDs per module, offset 7, whole panel lit.
+  var QN = 25, QR = new Uint8Array(QN * QN);
+  (function () {
+    var s = 20261210;
+    function rnd() { s = (s * 1103515245 + 12345) & 0x7fffffff; return s / 0x7fffffff; }
+    for (var i = 0; i < QN * QN; i++) QR[i] = rnd() < 0.47 ? 1 : 0;
+    function put(x, y, v) { if (x >= 0 && y >= 0 && x < QN && y < QN) QR[y * QN + x] = v; }
+    function finder(ox, oy) {
+      for (var y = -1; y <= 7; y++) for (var x = -1; x <= 7; x++) {
+        var edge = x === 0 || x === 6 || y === 0 || y === 6, core = x >= 2 && x <= 4 && y >= 2 && y <= 4;
+        var inside = x >= 0 && x <= 6 && y >= 0 && y <= 6;
+        put(ox + x, oy + y, inside && (edge || core) ? 1 : 0);
+      }
+    }
+    for (var k = 8; k < QN - 8; k++) { put(k, 6, k % 2 === 0 ? 1 : 0); put(6, k, k % 2 === 0 ? 1 : 0); }
+    finder(0, 0); finder(QN - 7, 0); finder(0, QN - 7);
+    for (var y = -2; y <= 2; y++) for (var x = -2; x <= 2; x++) put(18 + x, 18 + y, (Math.max(Math.abs(x), Math.abs(y)) !== 1) ? 1 : 0);
+  })();
+  function qrLit(x, y) {
+    if (x < 0 || y < 0 || x >= N || y >= N) return false;
+    var mx = Math.floor((x - 7) / 2), my = Math.floor((y - 7) / 2);
+    if (mx < 0 || my < 0 || mx >= QN || my >= QN) return true;
+    return !QR[my * QN + mx];
+  }
+
+  // Made-up cover (a retro sunset) standing in for the first real cover.
+  var COVER = new Float32Array(N * N * 3);
+  (function () {
+    for (var y = 0; y < N; y++) for (var x = 0; x < N; x++) {
+      var r, g, b, p;
+      if (y < 40) {
+        p = y / 40; r = lerp(50, 245, p * p); g = lerp(15, 110, p * p); b = lerp(95, 60, p);
+        if (Math.hypot(x - C, y - 30) < 15) {
+          var slit = y > 30 && ((y - 31) % 4) >= 2 + (y > 37 ? -1 : 0);
+          if (!slit) { p = (y - 15) / 30; r = 255; g = lerp(225, 120, p); b = lerp(90, 60, p); }
+        }
+      } else {
+        p = (y - 40) / 24; r = lerp(20, 8, p); g = lerp(40, 20, p); b = lerp(70, 45, p);
+        var w = 16 - (y - 40) * 0.45 + 3 * Math.sin(y * 1.7);
+        if ((y % 3) === 0 && Math.abs(x - C) < w) { r = 250; g = 150 - (y - 40) * 2; b = 70; }
+        if (y === 40) { r = 255; g = 190; b = 120; }
+      }
+      if (x < 2 || y < 2 || x > 61 || y > 61) { r = 243; g = 230; b = 204; }
+      var i = (y * N + x) * 3; COVER[i] = r; COVER[i + 1] = g; COVER[i + 2] = b;
+    }
+  })();
+
+  // ---- The record player. Colours are 8-bit RGB as handed to the panel driver.
+  var ORANGE = [217, 98, 43], MUSTARD = [224, 165, 38];
+  function distSeg(px, py, ax, ay, bx, by) {
+    var vx = bx - ax, vy = by - ay, wx = px - ax, wy = py - ay;
+    var u = clamp((wx * vx + wy * vy) / (vx * vx + vy * vy));
+    return Math.hypot(px - (ax + u * vx), py - (ay + u * vy));
+  }
+  function renderA(t, fb) {
+    // Spin: 33 1/3 rpm (one turn per 1.8 s), reached by a linear ramp over 3 s from the moment the swirl starts.
+    var u = t - T.recv, W = 2 * Math.PI / 1.8, R = 3;
+    var th = u <= 0 ? 0 : (u < R ? W * u * u / (2 * R) : W * (R / 2 + (u - R)));
+    var p1 = smooth(u / 2);                                   // swirl progress, 2 s
+    var armP = smooth((t - T.linked) / 0.7);                  // needle swing, 0.7 s
+    var armA = lerp(Math.PI / 2 + 0.03, Math.atan2(23, -15), armP);  // parked (down the right edge) -> playing
+    var px0 = 60, py0 = 3, tipx = px0 + 27.5 * Math.cos(armA), tipy = py0 + 27.5 * Math.sin(armA);
+    var sp = smooth((t - T.reveal) / 2.3), edge = sp * (N + 1);      // sleeve slide, 2.3 s
+    var onl = t - T.online, lnk = t - T.linked - 0.6;
+    var cosT = Math.cos(-th), sinT = Math.sin(-th);
+    for (var y = 0; y < N; y++) for (var x = 0; x < N; x++) {
+      var i = (y * N + x) * 3, r = 0, g = 0, b = 0;
+      if (t < T.recv) { var v0 = qrLit(x, y) ? 255 : 0; fb[i] = fb[i + 1] = fb[i + 2] = v0; continue; }
+      // Sleeve: the cover slides in from the left behind a 1 px cream leading edge.
+      if (x < edge - 1) {
+        var sx = Math.min(N - 1, Math.round(x + (N - edge))), j = (y * N + sx) * 3;
+        fb[i] = COVER[j]; fb[i + 1] = COVER[j + 1]; fb[i + 2] = COVER[j + 2]; continue;
+      }
+      if (sp > 0 && x < edge) { fb[i] = 255; fb[i + 1] = 244; fb[i + 2] = 226; continue; }
+      var dx = x - C, dy = y - C, d = Math.hypot(dx, dy), a = Math.atan2(dy, dx);
+      if (d < 2) { r = g = b = 0; }                           // spindle hole
+      else if (d < 9) {                                       // label, turning with the record
+        var lx = dx * cosT - dy * sinT, ly = dx * sinT + dy * cosT;
+        r = ORANGE[0]; g = ORANGE[1]; b = ORANGE[2];
+        if (Math.abs(ly) < 1.3 && lx > 3 && lx < 8) { r = MUSTARD[0]; g = MUSTARD[1]; b = MUSTARD[2]; }
+        if (Math.abs(lx + 5) < 1 && Math.abs(ly) < 3) { r = 70; g = 30; b = 12; }
+        if (lnk > 0 && lnk < 0.5) { var fl = 1 + 0.5 * (1 - lnk / 0.5); r = Math.min(255, r * fl); g = Math.min(255, g * fl); b = Math.min(255, b * fl); }
+      } else if (d < 10) { r = g = b = 0; }
+      else if (d < 27) {                                      // grooves: rings, a fixed glint, a faint turning sheen
+        var v = (Math.floor(d) % 3 === 0) ? 16 : 40;
+        v += Math.pow(Math.max(0, Math.cos(2 * (a - 0.9))), 10) * 95 + Math.pow(Math.max(0, Math.cos(a - th)), 24) * 26;
+        r = v; g = v * 0.93; b = v * 0.84;
+      } else if (d < 28) { r = 78; g = 72; b = 64; }          // rim
+      else if (d >= 29 && d < 31.2) {                         // status ring
+        if (t < T.online) {                                   // joining: orange arc circling, 5.2 rad/s, 1.7 rad long
+          var da = ((a - t * 5.2) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+          if (da < 1.7) { var k = (1 - da / 1.7) * smooth((u - 1) / 0.8); r = ORANGE[0] * k; g = ORANGE[1] * k; b = ORANGE[2] * k; }
+        } else if (onl < 1.1) { var f = 1 - onl / 1.1; r = MUSTARD[0] * f; g = MUSTARD[1] * f; b = MUSTARD[2] * f; }  // online: full gold ring, fading
+      }
+      if (onl > 0 && onl < 0.9 && d > 9) {                    // online: gold pulse running outward from the label
+        var rp = Math.exp(-Math.pow((d - (10 + onl * 26)) / 1.6, 2)) * (1 - onl / 0.9);
+        r += MUSTARD[0] * rp; g += MUSTARD[1] * rp; b += MUSTARD[2] * rp;
+      }
+      if (lnk > 0 && lnk < 0.8) {                             // needle down: a warm pulse from the needle tip
+        var np = Math.exp(-Math.pow((Math.hypot(x - tipx, y - tipy) - lnk * 26) / 1.5, 2)) * (1 - lnk / 0.8);
+        r += 255 * np; g += 220 * np; b += 150 * np;
+      }
+      if (Math.hypot(x - px0, y - py0) < 2.6) { r = g = b = 120; }                     // tonearm pivot
+      else if (Math.hypot(x - tipx, y - tipy) < 2.1) { r = 240; g = 232; b = 214; }      // headshell
+      else if (distSeg(x, y, px0, py0, tipx, tipy) < 0.85) { r = 185; g = 180; b = 172; } // arm
+      r *= p1; g *= p1; b *= p1;
+      if (p1 < 1) {                                           // swirl: the code twists and shrinks into the centre
+        var an = p1 * p1 * 5.5 * (1 - Math.min(d, 45) / 45), sc = 1 + p1 * 1.6;
+        var qx = Math.round(C + (dx * Math.cos(an) - dy * Math.sin(an)) * sc), qy = Math.round(C + (dx * Math.sin(an) + dy * Math.cos(an)) * sc);
+        if (qx >= 0 && qy >= 0 && qx < N && qy < N && qrLit(qx, qy)) { var q = 255 * Math.pow(1 - p1, 1.3); r = Math.max(r, q); g = Math.max(g, q); b = Math.max(b, q); }
+      }
+      fb[i] = r; fb[i + 1] = g; fb[i + 2] = b;
+    }
+  }
+
+  // ---- 64x64 buffer -> LED dots
+  var S = N * PX, mask = document.createElement('canvas'); mask.width = mask.height = S;
+  (function () {
+    var m = mask.getContext('2d'); m.fillStyle = '#000'; m.fillRect(0, 0, S, S); m.globalCompositeOperation = 'destination-out';
+    for (var y = 0; y < N; y++) for (var x = 0; x < N; x++) { m.beginPath(); m.arc(x * PX + PX / 2, y * PX + PX / 2, PX * 0.41, 0, Math.PI * 2); m.fill(); }
+  })();
+  var cv = document.getElementById('cv'), ctx = cv.getContext('2d'); ctx.imageSmoothingEnabled = false;
+  var small = document.createElement('canvas'); small.width = small.height = N;
+  var sctx = small.getContext('2d'), img = sctx.createImageData(N, N), fb = new Float32Array(N * N * 3);
+
+  var stepsEl = document.getElementById('steps'), stepEls = [];
+  STEPS.forEach(function (s) { var e = document.createElement('span'); e.className = 'step'; e.textContent = s[0]; stepsEl.appendChild(e); stepEls.push(e); });
+  var start = performance.now(), paused = false, pausedAt = 0, pauseBtn = document.getElementById('pause');
+  document.getElementById('replay').addEventListener('click', function () { start = performance.now(); pausedAt = 0; });
+  pauseBtn.addEventListener('click', function () {
+    if (paused) start = performance.now() - pausedAt * 1000; else pausedAt = ((performance.now() - start) / 1000) % T.end;
+    paused = !paused; pauseBtn.textContent = paused ? 'Play' : 'Pause';
+  });
+  function frame() {
+    var t = paused ? pausedAt : ((performance.now() - start) / 1000) % T.end;
+    renderA(t, fb);
+    for (var i = 0, j = 0; i < fb.length; i += 3, j += 4) { img.data[j] = Math.min(255, fb[i]); img.data[j + 1] = Math.min(255, fb[i + 1]); img.data[j + 2] = Math.min(255, fb[i + 2]); img.data[j + 3] = 255; }
+    sctx.putImageData(img, 0, 0); ctx.drawImage(small, 0, 0, S, S); ctx.drawImage(mask, 0, 0);
+    var cur = 0; for (var k = 0; k < STEPS.length; k++) if (t >= STEPS[k][1]) cur = k;
+    for (var s = 0; s < stepEls.length; s++) stepEls[s].className = 'step' + (s === cur ? ' on' : '');
+    requestAnimationFrame(frame);
+  }
+  frame();
+})();
+</script>
+</body>
+</html>
