@@ -221,6 +221,9 @@ void test_pulses_add_light_outside_the_label() {
   px(f, 45, 16, r1, g1, b1);
   TEST_ASSERT_TRUE(r1 > r0 + 100);
   TEST_ASSERT_TRUE(b1 > b0 + 50);
+  px(arm, 45, 20, r0, g0, b0);  // 6 px from the tip: well inside the ring, so the pulse must not reach it
+  px(f, 45, 20, r1, g1, b1);
+  TEST_ASSERT_TRUE(r0 == r1 && g0 == g1 && b0 == b1);
 }
 
 void test_label_flash_brightens() {

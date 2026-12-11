@@ -64,6 +64,21 @@ constexpr float TWO_PI = 6.2831853f;
 inline int mul255(int a, int b) { return (a * b + 127) / 255; }
 inline int imin(int a, int b) { return a < b ? a : b; }
 inline int imax(int a, int b) { return a > b ? a : b; }
+// floor(sqrt(v)) by integer bit-by-bit root: used only for pixels inside the needle pulse's band.
+inline uint32_t isqrt(uint32_t v) {
+  uint32_t root = 0, bit = 1u << 30;
+  while (bit > v) bit >>= 2;
+  while (bit != 0) {
+    if (v >= root + bit) {
+      v -= root + bit;
+      root = (root >> 1) + bit;
+    } else {
+      root >>= 1;
+    }
+    bit >>= 2;
+  }
+  return root;
+}
 inline float clamp01(float v) { return v < 0.f ? 0.f : v > 1.f ? 1.f : v; }
 
 inline void put(uint8_t* o, int r, int g, int b, int fade) {
@@ -223,7 +238,10 @@ void renderRow(const Scene& s, const Source& src, int y, uint8_t* rgb) {
       const float ddx = static_cast<float>(x) - tipX;
       const float d2 = ddx * ddx + tapDy2;
       if (d2 >= tapLo && d2 <= tapHi) {
-        const int delta = abs(static_cast<int>(sqrtf(d2) * 4.f + 0.5f) - static_cast<int>(s.tapR4));
+        // distance in quarter pixels = round(sqrt(16 * d2)), by integer root of 4 * (16 * d2)
+        const uint32_t d16 = static_cast<uint32_t>(d2 * 16.f + 0.5f);
+        const int dist4 = static_cast<int>((isqrt(4u * d16) + 1u) >> 1);
+        const int delta = abs(dist4 - static_cast<int>(s.tapR4));
         if (delta < PULSE_BAND) {
           const int np = mul255(show_tables::TAP_GAUSS[delta], s.tap);
           r += mul255(TAP.r, np); g += mul255(TAP.g, np); b += mul255(TAP.b, np);
