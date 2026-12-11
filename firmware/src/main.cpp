@@ -27,6 +27,10 @@
 #include "hw/wallclock.h"
 #include "hw/web_api.h"
 
+#ifdef SHOW_BENCH
+#include "core/show_render.h"
+#endif
+
 namespace {
 
 constexpr uint32_t TICK_MS = 200;
@@ -163,6 +167,72 @@ void tick() {
   }
 }
 
+#ifdef SHOW_BENCH
+// Frame-time benchmark for the setup show: 60 frames per scene, each timed as 64 renderRow calls plus
+// drawFrame's pixel writes and the flip.
+struct BenchCtx {
+  const show_render::Scene* scene;
+  const show_render::Source* src;
+};
+
+void benchRow(void* ctx, int y, uint8_t* rgb) {
+  const BenchCtx* c = static_cast<const BenchCtx*>(ctx);
+  show_render::renderRow(*c->scene, *c->src, y, rgb);
+}
+
+void benchScene(const char* name, show_render::Scene sc, const show_render::Source& src) {
+  uint32_t total = 0, worst = 0;
+  for (int f = 0; f < 60; f++) {
+    sc.angle = (uint16_t)(f * 1093 + 311);
+    sc.arcHead = (uint16_t)(f * 2087 + 977);
+    BenchCtx ctx{&sc, &src};
+    const uint32_t t0 = micros();
+    panel::drawFrame(benchRow, &ctx);
+    const uint32_t dt = micros() - t0;
+    total += dt;
+    if (dt > worst) worst = dt;
+  }
+  Serial.printf("bench: %s avg %.1f ms max %.1f ms\n", name, total / 60.0 / 1000.0, worst / 1000.0);
+}
+
+void runShowBench() {
+  static uint16_t cover[64 * 64];  // synthetic cover, only exists in the benchmark build
+  for (int y = 0; y < 64; y++)
+    for (int x = 0; x < 64; x++) cover[y * 64 + x] = (uint16_t)((((x >> 1) & 0x1F) << 11) | (((y >> 0) & 0x3F) << 5) | (((x + y) >> 2) & 0x1F));
+  panel::setBrightnessPct(10);
+  const show_render::Source withQr{setup_qr_hw::bits(), setup_qr_hw::modules(), nullptr};
+  const show_render::Source plain{nullptr, 0, nullptr};
+  const show_render::Source withCover{nullptr, 0, cover};
+  show_render::Scene sc;
+  sc.swirl = 128;
+  benchScene("swirl", sc, withQr);
+  sc = show_render::Scene();
+  sc.swirl = 256; sc.arc = 255;
+  benchScene("arc", sc, plain);
+  sc = show_render::Scene();
+  sc.swirl = 256; sc.arm = 128; sc.tap = 180; sc.tapR4 = 40;
+  benchScene("tap", sc, plain);
+  sc = show_render::Scene();
+  sc.swirl = 256; sc.sleeve = 32;
+  benchScene("sleeve", sc, withCover);
+  sc = show_render::Scene();
+  sc.swirl = 256; sc.fade = 128;
+  benchScene("fade", sc, plain);
+
+  uint32_t total = 0, worst = 0;
+  for (int i = 0; i < 20; i++) {
+    const uint32_t t0 = micros();
+    panel::setBrightnessPct(i & 1 ? 60 : 10);
+    const uint32_t dt = micros() - t0;
+    total += dt;
+    if (dt > worst) worst = dt;
+  }
+  Serial.printf("bench: brightness avg %.1f ms max %.1f ms\n", total / 20.0 / 1000.0, worst / 1000.0);
+  Serial.printf("bench: heap8 free %u min-ever %u | loop stack free %u B\n", (unsigned)heap8Free(),
+                (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT), (unsigned)uxTaskGetStackHighWaterMark(nullptr));
+}
+#endif
+
 }  // namespace
 
 void setup() {
@@ -179,6 +249,9 @@ void setup() {
   prov::begin();
   Serial.printf("device name %s\n", prov::deviceName().c_str());
   setup_qr_hw::build();
+#endif
+#ifdef SHOW_BENCH
+  runShowBench();
 #endif
   wallclock::begin(gState.settings.tz);
 #ifndef OTA_TEST_NO_WIFI

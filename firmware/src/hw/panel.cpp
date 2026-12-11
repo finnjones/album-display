@@ -121,6 +121,18 @@ void draw565(const uint16_t* px) {
   present();
 }
 
+void drawFrame(RowFn fn, void* ctx) {
+  Lock lock;
+  g_shown = Shown::Show;
+  if (!g_dma || !fn) return;
+  uint8_t row[PANEL_W * 3];
+  for (int y = 0; y < PANEL_H; y++) {
+    fn(ctx, y, row);
+    for (int x = 0; x < PANEL_W; x++) g_dma->drawPixelRGB888(x, y, row[x * 3], row[x * 3 + 1], row[x * 3 + 2]);
+  }
+  present();
+}
+
 void showPattern(Pattern p) {
   Lock lock;
   g_shown = p == Pattern::Placeholder ? Shown::Placeholder : Shown::Setup;
