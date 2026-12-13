@@ -565,6 +565,13 @@ def foot_screws(p: Params) -> list:
             f"the feet leave no gap for the USB-C cable at x = {usb_x:.1f}; check foot_spacing {p.foot_spacing} "
             f"and foot_flange_w {p.foot_flange_w}"
         )
+    for f in (left, right):
+        for ix, iy in inserts(p):
+            if f.grown(p.screw_head_d / 2.0 + p.clearance).contains_point(ix, iy):
+                raise ValueError(
+                    f"a foot would cover the panel screw at ({ix:.1f}, {iy:.1f}); check foot_spacing {p.foot_spacing}, "
+                    f"foot_flange_w {p.foot_flange_w}, foot_flange_h {p.foot_flange_h}, inserts_photo, down_edge"
+                )
     for px, py in pts:
         if not boss_ok(p, px, py):
             raise ValueError(

@@ -167,3 +167,25 @@ def test_overhang_allows_small_hole_through_a_leaning_wall():
     plate = box(30, 3, 30).cut(cq.Workplane("XZ").center(0, 15).circle(1.7).extrude(-10, both=True))
     leaning = plate.rotate((0, 0, 0), (1, 0, 0), 8)
     assert checks.overhang_faults(checks.print_pose(leaning, None), 45, 10) == []
+
+
+def curved_and_chamfered():
+    # curved walls make the kernel's bounding box loose once the part has been meshed
+    return cq.Workplane("XY").circle(70).extrude(10).faces("<Z").chamfer(0.4)
+
+
+def test_bed_chamfer_result_does_not_change_once_the_part_is_meshed():
+    part = checks.print_pose(curved_and_chamfered(), None)
+    assert checks.bed_chamfer_ok(part)
+    checks.min_circle_diameter(part)  # meshes it
+    assert part.BoundingBox().zmin < -0.05  # the kernel's own box is now this far out
+    assert checks.bed_chamfer_ok(part)
+
+
+def test_print_pose_rests_exactly_on_the_bed_even_after_meshing():
+    part = curved_and_chamfered().translate((0, 0, 7.0))
+    checks.min_circle_diameter(part)  # meshes it
+    pose = checks.print_pose(part, ((1, 0, 0), 180))
+    low, high = checks.z_range(pose)
+    assert low == pytest.approx(0.0, abs=1e-6)
+    assert high == pytest.approx(10.0, abs=1e-6)

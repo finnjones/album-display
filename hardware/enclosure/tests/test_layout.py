@@ -217,3 +217,15 @@ def test_tabs_for_inserts_beside_a_seam():
     for t in tabs:
         assert t.rect.h == pytest.approx(P.tab_reach) and t.rect.w <= P.tab_width + 1e-6
         assert t.notch.contains(t.rect)
+
+
+def test_foot_over_a_panel_screw_names_the_parameter():
+    # with this edge down, one of the panel's inserts sits where a foot would screw on
+    with pytest.raises(ValueError, match="foot_spacing"):
+        layout.foot_screws(dataclasses.replace(P, down_edge="bottom", input_header="A"))
+
+
+def test_feet_clear_the_panel_screw_heads_by_default():
+    for f in layout.foot_flanges(P):
+        for x, y in layout.inserts(P):
+            assert not f.grown(P.screw_head_d / 2).contains_point(x, y)

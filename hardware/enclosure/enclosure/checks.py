@@ -106,10 +106,30 @@ def _min_circle(points: np.ndarray):
     return c
 
 
-def min_circle_diameter(obj) -> float:
-    """Diameter of the smallest circle round the part's footprint on the bed."""
+def min_circle(obj) -> tuple:
+    """(centre x, centre y, diameter) of the smallest circle round the part's footprint on the bed."""
     v, _ = _mesh(obj)
-    return 2.0 * _min_circle(_hull(v[:, :2]))[2]
+    cx, cy, r = _min_circle(_hull(v[:, :2]))
+    return cx, cy, 2.0 * r
+
+
+def min_circle_diameter(obj) -> float:
+    return min_circle(obj)[2]
+
+
+def z_range(obj) -> tuple:
+    """Exact (lowest, highest) z of a solid.
+
+    The kernel's ordinary bounding box goes loose by hundredths of a millimetre once a
+    curved part has been meshed; this one is measured from the surfaces themselves.
+    """
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+
+    box = Bnd_Box()
+    BRepBndLib.AddOptimal_s(shape_of(obj).wrapped, box, False, False)
+    _, _, z0, _, _, z1 = box.Get()
+    return z0, z1
 
 
 # ---- interference --------------------------------------------------------------
@@ -320,7 +340,7 @@ def bed_chamfer_ok(obj) -> bool:
     A first layer that gets squashed wider ("elephant's foot") then stays inside
     the part's true outline instead of spoiling a fit.
     """
-    zmin = shape_of(obj).BoundingBox().zmin
+    zmin = z_range(obj)[0]
     low_area, low_len = _outline(obj, zmin + 0.05)
     high_area, _ = _outline(obj, zmin + 0.6)
     if low_len <= 0:
@@ -361,4 +381,4 @@ def print_pose(obj, rotation) -> cq.Shape:
     if rotation is not None:
         axis, degrees = rotation
         shape = shape.rotate(cq.Vector(0, 0, 0), cq.Vector(*axis), degrees)
-    return shape.translate(cq.Vector(0, 0, -shape.BoundingBox().zmin))
+    return shape.translate(cq.Vector(0, 0, -z_range(shape)[0]))
