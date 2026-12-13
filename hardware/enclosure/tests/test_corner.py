@@ -180,3 +180,33 @@ def test_vents_are_cut_through():
     for s in slots[:: max(len(slots) // 8, 1)]:
         which = layout.quadrant_of(s.cx, s.cy)
         assert not checks.is_inside(piece(which), (s.cx, s.cy, 1.2))
+
+
+def test_screw_holes_on_the_bed_face_are_flared():
+    from conftest import hole_is_flared_at_bed
+
+    for which in corner.PIECES:
+        piece = corner.corner_piece(P, which)
+        for x, y in layout.inserts_by_corner(P)[which]:
+            assert hole_is_flared_at_bed(piece, x, y, P.panel_hole_d / 2, P.back_plate, -1)
+        mine = [q for q in layout.boss_points(P) if layout.quadrant_of(*q) == which]
+        assert mine
+        for x, y in mine:
+            assert hole_is_flared_at_bed(piece, x, y, P.pilot_d / 2, P.back_plate, -1)
+
+
+def _flared_beside(x, y, dx, dy):
+    piece = corner.corner_piece(P, layout.quadrant_of(x + dx, y + dy))
+    z = P.back_plate
+    return checks.is_inside(piece, (x + dx, y + dy, z - 0.6)) and not checks.is_inside(piece, (x + dx, y + dy, z - 0.1))
+
+
+def test_connector_openings_and_vents_are_flared_on_the_bed_face():
+    # so wherever one of them meets the edge of a piece, that edge is chamfered like the rest
+    for w in layout.windows(P).values():
+        sides = [(w.x1 + 0.2, w.cy), (w.x0 - 0.2, w.cy), (w.cx, w.y1 + 0.2), (w.cx, w.y0 - 0.2)]
+        assert sum(_flared_beside(x, y, 0, 0) for x, y in sides) >= 2
+    slots = layout.vents(P)
+    assert slots
+    for s in slots:
+        assert _flared_beside(s.cx, s.cy, P.vent_w / 2 + 0.2, 0) and _flared_beside(s.cx, s.cy, -P.vent_w / 2 - 0.2, 0)

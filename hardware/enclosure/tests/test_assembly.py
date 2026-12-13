@@ -109,3 +109,15 @@ def test_a_failing_build_writes_no_print_files(tmp_path, monkeypatch):
     report = (tmp_path / "out" / "report.txt").read_text(encoding="utf-8")
     assert "made-up problem" in report
     assert "No print files were written" in report
+
+
+def test_check_all_reports_a_wall_thinner_than_the_printer_can_make():
+    # the cover's walls are 2 mm (1.6 under its engraved label outline); ask for 2.2 and it must be reported
+    problems = assembly.print_problems(dataclasses.replace(P, min_wall=2.2), assembly.parts(P))
+    assert any("rear_cover" in q and "wall only 1.6 mm" in q for q in problems)
+    assert not any("wall only" in q for q in assembly.print_problems(P, assembly.parts(P)))
+
+
+def test_templates_are_allowed_to_be_thin():
+    thin = {q.name: q.min_wall for q in assembly.test_parts(P)}
+    assert thin["template_tl"] == P.template_t and thin["coupon_a"] is None

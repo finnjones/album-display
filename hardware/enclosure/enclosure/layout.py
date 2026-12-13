@@ -22,6 +22,14 @@ LAYOUT_PARAMS = (
     "esp32_size, power_board_size, toe_zone, header_a_photo, header_b_photo, "
     "power_header_photo, down_edge, input_header"
 )
+# what to look at when one detail of the cover is what stops an arrangement fitting
+BLOCKERS = {
+    "bed": ("the cover itself", "bed_circle_d, cover_wall, cover_radius"),
+    "lugs": ("the tray's screw lugs", "lug_w, boss_d"),
+    "keyholes": ("the wall-hanging keyholes", "keyhole_spacing, keyhole_patch, keyhole_clear, cover_h"),
+    "wells": ("the cover's screw wells", "well_d, cover_radius, cover_wall"),
+    "inserts": ("the panel's own screws under the cover", "inserts_photo, screw_head_d"),
+}
 
 
 @dataclass(frozen=True)
@@ -396,14 +404,21 @@ def _inserts_clear(p: Params, cover: Rect, solid: list, wells: dict) -> bool:
     return True
 
 
-def _finish(p: Params, need: list, power: BoardSpot, esp32: BoardSpot, enclose: bool):
+def _finish(p: Params, need: list, power: BoardSpot, esp32: BoardSpot, enclose: bool, why: dict):
+    """A full layout for these board positions, or None. `why` counts what got in the way."""
+
+    def blocked(what):
+        why[what] = why.get(what, 0) + 1
+
     parts = [power.part, esp32.part]
     allowed = Rect.bbox(need + [Rect.bbox(parts).grown(p.clearance)])
     base = allowed.grown(p.cover_wall)
     if rounded_rect_circle(base, p.cover_radius) > p.bed_circle_d:
+        blocked("bed")
         return None
     lugs = _lugs(p, power, esp32, allowed)
     if lugs is None:
+        blocked("lugs")
         return None
     solid = parts + _lug_rects(p, lugs)
     tall = _tall_rects(p, power, esp32)
@@ -421,12 +436,18 @@ def _finish(p: Params, need: list, power: BoardSpot, esp32: BoardSpot, enclose: 
             if not inside and cover.grown(p.clearance).overlaps(out):
                 continue
             if _keyholes(p, cover, tall, {}) is None:
+                blocked("keyholes")
                 continue
             wells = _wells(p, cover, solid)
-            if wells is None or not _inserts_clear(p, cover, solid, wells):
+            if wells is None:
+                blocked("wells")
+                continue
+            if not _inserts_clear(p, cover, solid, wells):
+                blocked("inserts")
                 continue
             keys = _keyholes(p, cover, tall, wells)
             if keys is None:
+                blocked("keyholes")
                 continue
             return Layout(cover, power, esp32, lugs, wells, keys, inside)
     return None
@@ -447,6 +468,7 @@ def _plan(p: Params, enclose: bool) -> Layout:
     avoid = list(wins.values())
     pw, _ = _spot_size(p, p.power_board_size, "y", False)
     tries = 0
+    why: dict = {}
     for xc in _by_abs(range(-60, 61)):
         power = _spot(p, p.power_board_size, xc - pw / 2, y_floor, "y", False)
         if any(power.part.overlaps(w) for w in avoid):
@@ -460,14 +482,18 @@ def _plan(p: Params, enclose: bool) -> Layout:
             tries += 1
             if tries > SEARCH_LIMIT:
                 break
-            done = _finish(p, need, power, esp32, enclose)
+            done = _finish(p, need, power, esp32, enclose, why)
             if done is not None:
                 return done
         if tries > SEARCH_LIMIT:
             break
+    hint = ""
+    if why:
+        what, names = BLOCKERS[max(why, key=why.get)]
+        hint = f"; what most often would not fit was {what} ({names})"
     raise ValueError(
         f"no arrangement of the boards under the rear cover fits the {p.bed_circle_d} mm bed circle "
-        f"with room for its screws and keyholes; check {LAYOUT_PARAMS}"
+        f"with room for its screws and keyholes; check {LAYOUT_PARAMS}{hint}"
     )
 
 
@@ -660,8 +686,23 @@ def vents(p: Params) -> list:
                 if any(_point_rect_distance(slot, px, py) < d for px, py, d in posts):
                     continue
                 ok[(round(x, 3), round(y, 3))] = slot
-    # keep only slots whose mirror image also survived, so the pattern looks deliberate
-    return [s for (x, y), s in sorted(ok.items()) if (round(-x, 3), y) in ok]
+    # keep only slots whose mirror image also survived, and only rows of three or more side by side,
+    # so the pattern looks deliberate
+    mirrored = {k: s for k, s in ok.items() if (round(-k[0], 3), k[1]) in ok}
+    rows: dict = {}
+    for x, y in sorted(mirrored):
+        rows.setdefault(y, []).append(x)
+    keep_keys = []
+    for y, xs in rows.items():
+        run = [xs[0]]
+        for x in xs[1:] + [None]:
+            if x is not None and x - run[-1] <= p.vent_pitch + 1e-6:
+                run.append(x)
+                continue
+            if len(run) >= 3:
+                keep_keys += [(rx, y) for rx in run]
+            run = [x]
+    return [mirrored[k] for k in sorted(keep_keys)]
 
 
 # ---- tray details ---------------------------------------------------------------------------

@@ -319,19 +319,70 @@ def overhang_faults(obj, max_deg: float, max_bridge: float) -> list:
 # ---- bed chamfer -----------------------------------------------------------------
 
 
-def _outline(obj, z: float):
-    """(filled area, length) of the outer outlines of the cross-section at height z."""
+BED_INSET_MIN = 0.2  # the first layer's outline must sit at least this far inside the outline above it
+BED_GAP_MAX = 3.0  # a stretch of bed outline with no chamfer may be no longer than this (tiny grooves are fine)
+
+
+def _filled_section(obj, z: float) -> list:
+    """The cross-section at height z as faces with their holes filled in, merged where they overlap."""
     shape = shape_of(obj)
     bb = shape.BoundingBox()
     size = 4 * max(bb.xlen, bb.ylen, 1.0)
     plane = cq.Face.makePlane(size, size, basePnt=(bb.center.x, bb.center.y, z), dir=(0, 0, 1))
     filled = [cq.Face.makeFromWires(face.outerWire()) for face in shape.intersect(plane).Faces()]
     if not filled:
-        return 0.0, 0.0
+        return []
     # an island inside another outline (an engraving does this) must not count twice
     whole = filled[0].fuse(*filled[1:]).clean() if len(filled) > 1 else filled[0]
-    faces = whole.Faces()
+    return whole.Faces()
+
+
+def _outline(obj, z: float):
+    """(filled area, length) of the outer outlines of the cross-section at height z."""
+    faces = _filled_section(obj, z)
     return sum(f.Area() for f in faces), sum(f.outerWire().Length() for f in faces)
+
+
+def bed_chamfer_gaps(obj) -> list:
+    """Stretches of the bed outline that are not pulled in: (x, y, length in mm) for each.
+
+    Walks the outline just above the chamfer and measures, point by point, how far the
+    first layer's outline sits inside it.
+    """
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+
+    zmin = z_range(obj)[0]
+    z_low = zmin + 0.05
+    low = _filled_section(obj, z_low)
+    if not low:
+        return [(0.0, 0.0, float("inf"))]
+    first_layer = cq.Compound.makeCompound(low).wrapped
+    gaps = []
+    for face in _filled_section(obj, zmin + 0.6):
+        wire = face.outerWire()
+        length = wire.Length()
+        n = max(int(math.ceil(length / 0.5)), 8)
+        pts, bad = [], []
+        for i in range(n):
+            q = wire.positionAt(i / n)
+            probe = cq.Vertex.makeVertex(q.x, q.y, z_low).wrapped
+            pts.append((q.x, q.y))
+            bad.append(BRepExtrema_DistShapeShape(probe, first_layer).Value() < BED_INSET_MIN)
+        if all(bad):
+            gaps.append((pts[0][0], pts[0][1], length))
+            continue
+        start = bad.index(False)  # begin at a good point, so a bad stretch never wraps round the end
+        run = []
+        for k in range(1, n + 1):
+            i = (start + k) % n
+            if bad[i]:
+                run.append(i)
+                continue
+            if len(run) * length / n > BED_GAP_MAX:
+                mx, my = pts[run[len(run) // 2]]
+                gaps.append((mx, my, len(run) * length / n))
+            run = []
+    return gaps
 
 
 def bed_chamfer_ok(obj) -> bool:
@@ -340,12 +391,116 @@ def bed_chamfer_ok(obj) -> bool:
     A first layer that gets squashed wider ("elephant's foot") then stays inside
     the part's true outline instead of spoiling a fit.
     """
-    zmin = z_range(obj)[0]
-    low_area, low_len = _outline(obj, zmin + 0.05)
-    high_area, _ = _outline(obj, zmin + 0.6)
-    if low_len <= 0:
-        return False
-    return (high_area - low_area) >= 0.2 * low_len
+    return bed_chamfer_gaps(obj) == []
+
+
+# ---- wall thickness -------------------------------------------------------------------
+
+
+def _ray_hits(org, dirs, reach, a, e1, e2, normals, lo, hi):
+    """For each ray, (distance, triangle) of the nearest face it leaves the solid through within `reach`.
+
+    Only faces roughly square to the ray count: that is the far side of a wall, not the
+    sloping side of a chamfer or a sharp edge.
+    """
+    best = np.full(len(org), np.inf)
+    partner = np.full(len(org), -1)
+    order = np.argsort(org[:, 0])
+    end = org + dirs * reach
+    slo, shi = np.minimum(org, end), np.maximum(org, end)
+    for s in range(0, len(order), 256):
+        rays = order[s:s + 256]
+        near = np.where((hi[:, 0] >= slo[rays, 0].min()) & (lo[:, 0] <= shi[rays, 0].max()))[0]
+        if not len(near):
+            continue
+        cand = np.all(slo[rays, None, :] <= hi[None, near, :], axis=2) & np.all(
+            shi[rays, None, :] >= lo[None, near, :], axis=2
+        )
+        ri, ti = np.nonzero(cand)
+        if not len(ri):
+            continue
+        ray, tri = rays[ri], near[ti]
+        o, d = org[ray], dirs[ray]
+        pv = np.cross(d, e2[tri])
+        det = np.einsum("ij,ij->i", e1[tri], pv)
+        good = np.abs(det) > 1e-12
+        inv = np.zeros_like(det)
+        inv[good] = 1.0 / det[good]
+        tv = o - a[tri]
+        u = np.einsum("ij,ij->i", tv, pv) * inv
+        qv = np.cross(tv, e1[tri])
+        w = np.einsum("ij,ij->i", d, qv) * inv
+        dist = np.einsum("ij,ij->i", e2[tri], qv) * inv
+        square = np.einsum("ij,ij->i", normals[tri], d) > 0.9
+        hit = good & square & (u >= -1e-9) & (w >= -1e-9) & (u + w <= 1 + 1e-9) & (dist > 1e-3) & (dist < reach)
+        for r, t, dd in zip(ray[hit], tri[hit], dist[hit]):
+            if dd < best[r]:
+                best[r], partner[r] = dd, t
+    return best, partner
+
+
+def thin_walls(obj, min_wall: float) -> list:
+    """Walls thinner than `min_wall`, each as a plain sentence. Empty when there are none.
+
+    From points all over the surface, looks straight into the solid and measures how far it is
+    to the other side. Chamfers and sharp edges do not count as walls.
+    """
+    verts, tris = _mesh(obj)
+    a, b, c = verts[tris[:, 0]], verts[tris[:, 1]], verts[tris[:, 2]]
+    cross = np.cross(b - a, c - a)
+    twice = np.linalg.norm(cross, axis=1)
+    ok = twice > 1e-9
+    normals = np.zeros_like(cross)
+    normals[ok] = cross[ok] / twice[ok][:, None]
+    area = twice / 2.0
+    lo, hi = np.minimum(np.minimum(a, b), c), np.maximum(np.maximum(a, b), c)
+    centre = (a + b + c) / 3.0
+    idx = np.where(ok)[0]
+    big = idx[area[idx] > 25.0]  # big flat faces get more than one look
+    ray_tri = np.concatenate([idx, big, big, big])
+    points = np.concatenate([centre[idx]] + [(centre[big] + corner[big]) / 2.0 for corner in (a, b, c)])
+    dirs = -normals[ray_tri]
+    reach = min_wall - 0.02
+    dist, partner = _ray_hits(points + 1e-4 * dirs, dirs, reach, a, b - a, c - a, normals, lo, hi)
+    thin = np.isfinite(dist)
+    if not thin.any():
+        return []
+    # one fault per wall: a triangle, the face it looks through to, and flagged neighbours belong together
+    thickness: dict = {}
+    for t, d in zip(ray_tri[thin], dist[thin]):
+        thickness[t] = min(d, thickness.get(t, np.inf))
+    pairs = set(zip(ray_tri[thin].tolist(), partner[thin].tolist()))
+    members = np.array(sorted({t for pair in pairs for t in pair}))
+    where = {t: n for n, t in enumerate(members)}
+    group_of = list(range(len(members)))
+
+    def find(n):
+        while group_of[n] != n:
+            group_of[n] = group_of[group_of[n]]
+            n = group_of[n]
+        return n
+
+    for g in _groups(tris[members], verts):
+        for n in g[1:]:
+            group_of[find(n)] = find(g[0])
+    for t, q in pairs:
+        group_of[find(where[t])] = find(where[q])
+    walls: dict = {}
+    for n, t in enumerate(members):
+        walls.setdefault(find(n), []).append(t)
+    out = []
+    for group in walls.values():
+        flagged = [t for t in group if t in thickness]
+        if sum(area[t] for t in flagged) < 1.0:
+            continue  # a sliver of mesh, not a wall
+        pts = verts[tris[flagged]].reshape(-1, 3)
+        size = np.sort(pts.max(axis=0) - pts.min(axis=0))[::-1]
+        x, y, z = pts.mean(axis=0)
+        out.append(
+            f"wall only {min(thickness[t] for t in flagged):.1f} mm thick (the least is {min_wall} mm), "
+            f"about {size[0]:.0f} x {size[1]:.0f} mm, near ({x:.1f}, {y:.1f}, {z:.1f})"
+        )
+    return sorted(out)
 
 
 # ---- mesh ---------------------------------------------------------------------------

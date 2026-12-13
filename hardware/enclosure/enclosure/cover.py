@@ -13,6 +13,7 @@ import cadquery as cq
 from . import layout
 from .layout import Rect
 from .params import Params
+from .solids import hole_flare, slot_flare
 
 PRINT_ROTATION_COVER = ((1, 0, 0), 180)  # flat back down
 PRINT_ROTATION_TRAY = None
@@ -95,16 +96,22 @@ def _well_cut(p: Params, x: float, y: float) -> list:
         _cyl(x, y, p.clear_hole_d / 2.0, z0 - 1.0, seat + 0.01),
         cq.Solid.makeCone(p.clear_hole_d / 2.0, p.well_d / 2.0, cone_h, cq.Vector(x, y, seat)),
         _cyl(x, y, p.well_d / 2.0, z0 + p.well_floor - 0.01, z1 + 1.0),
+        hole_flare(x, y, p.well_d / 2.0, z1, -1, p.bed_chamfer),
     ]
 
 
 def _keyhole_cut(p: Params, x: float, y: float) -> list:
     z0, z1 = p.back_plate + p.cover_h - p.keyhole_wall - 1.0, p.back_plate + p.cover_h + 1.0
     hw = p.keyhole_slot_w / 2.0
+    bed = p.back_plate + p.cover_h
     return [
         _cyl(x, y - p.keyhole_slot_len, p.keyhole_head_d / 2.0, z0, z1),
         _box(Rect(x - hw, y - p.keyhole_slot_len, x + hw, y), z0, z1),
         _cyl(x, y, hw, z0, z1),
+        # room for the squashed first layer, all round the keyhole
+        hole_flare(x, y - p.keyhole_slot_len, p.keyhole_head_d / 2.0, bed, -1, p.bed_chamfer),
+        hole_flare(x, y, hw, bed, -1, p.bed_chamfer),
+        slot_flare(x - hw, x + hw, y - p.keyhole_slot_len, y, bed, -1, p.bed_chamfer),
     ]
 
 
@@ -194,7 +201,9 @@ def _tray(p: Params) -> cq.Shape:
         adds += [_box(r, zt - 0.1, zt + max(p.rib_h, h)) for r in layout.rib_rects(p, spot)]
         cuts += [_cyl(x, y, p.pilot_d / 2.0, z0 - 1.0, zt + h + 1.0) for x, y in layout.clamp_points(p, spot)]
     cuts += [_cyl(x, y, p.clear_hole_d / 2.0, z0 - 1.0, zt + 1.0) for x, y in layout.tray_screws(p)]
-    return plate.fuse(*adds).clean().cut(cq.Compound.makeCompound(cuts)).clean()
+    flares = [hole_flare(x, y, p.clear_hole_d / 2.0, z0, +1, p.bed_chamfer) for x, y in layout.tray_screws(p)]
+    body = plate.fuse(*adds).clean().cut(cq.Compound.makeCompound(cuts))
+    return body.cut(cq.Compound.makeCompound(flares)).clean()
 
 
 def tray(p: Params) -> cq.Workplane:
@@ -207,9 +216,7 @@ def _clamps(p: Params) -> tuple:
     zt = p.back_plate + p.tray_t
     for n, (spot, h) in enumerate(_boards(p)):
         r = layout.clamp_rect(p, spot)
-        bar = cq.Workplane("XY").box(r.w, r.h, p.clamp_t, centered=(False, False, False)).faces("<Z").chamfer(p.bed_chamfer)
-        bar = bar.translate((r.x0, r.y0, zt + h)).val()
-        cuts = [_cyl(x, y, p.clear_hole_d / 2.0, zt + h - 1.0, zt + h + p.clamp_t + 1.0) for x, y in layout.clamp_points(p, spot)]
+        bar = _box(r, zt + h, zt + h + p.clamp_t)
         if n == 1:  # power board: a gap in the middle, so the plate misses the wires soldered to that end
             k = spot.pocket
             f = p.clamp_finger
@@ -217,8 +224,14 @@ def _clamps(p: Params) -> tuple:
                 k.x1 - p.clamp_overlap - 1.0, k.y0 + f, k.x1, k.y1 - f
             )
             if gap.w > 0 and gap.h > 0:
-                cuts.append(_box(gap, zt + h - 1.0, zt + h + p.clamp_t + 1.0))
-        out.append(bar.cut(cq.Compound.makeCompound(cuts)).clean())
+                bar = bar.cut(_box(gap, zt + h - 1.0, zt + h + p.clamp_t + 1.0)).clean()
+        # chamfered after the gap is cut, so the gap's edges on the bed are chamfered too
+        bar = bar.chamfer(p.bed_chamfer, None, _wp(bar).faces("<Z").edges().vals())
+        cuts = [_cyl(x, y, p.clear_hole_d / 2.0, zt + h - 1.0, zt + h + p.clamp_t + 1.0) for x, y in layout.clamp_points(p, spot)]
+        flares = [
+            hole_flare(x, y, p.clear_hole_d / 2.0, zt + h, +1, p.bed_chamfer) for x, y in layout.clamp_points(p, spot)
+        ]
+        out.append(bar.cut(cq.Compound.makeCompound(cuts)).cut(cq.Compound.makeCompound(flares)).clean())
     return tuple(out)
 
 

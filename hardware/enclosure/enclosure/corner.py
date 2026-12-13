@@ -12,6 +12,7 @@ from functools import lru_cache
 import cadquery as cq
 
 from . import layout
+from .solids import hole_flare, rect_flare, slot_hole_flare
 from .params import Params
 
 PIECES = ("TL", "TR", "BL", "BR")
@@ -177,6 +178,15 @@ def _corner(p: Params, which: str, clip: layout.Rect = None, extra_bosses: tuple
     body = body.chamfer(p.bed_chamfer, None, bed)
 
     body = body.cut(cuts)
+    # holes that open on the bed face get a little room for the squashed first layer
+    bp, c = p.back_plate, p.bed_chamfer
+    flares = [hole_flare(x, y, p.panel_hole_d / 2.0, bp, -1, c) for x, y in layout.inserts(p)]
+    flares += [rect_flare(w.cx, w.cy, w.w, w.h, bp, -1, c) for w in layout.windows(p).values()]
+    slots = layout.vents(p)
+    if slots:
+        one = slot_hole_flare(0.0, 0.0, p.vent_len, p.vent_w, bp, -1, c)
+        flares += [one.translate(cq.Vector(s.cx, s.cy, 0)) for s in slots]
+    body = body.cut(cq.Compound.makeCompound(flares))
 
     # screw bosses hang from the inside of the plate into the panel's hollow back
     r = p.boss_d / 2.0
@@ -188,7 +198,7 @@ def _corner(p: Params, which: str, clip: layout.Rect = None, extra_bosses: tuple
         boss = cq.Solid.makeCylinder(r, p.inside_boss_h + 0.2, cq.Vector(x, y, -p.inside_boss_h))
         pilot = cq.Solid.makeCylinder(p.pilot_d / 2.0, p.inside_boss_h + p.back_plate + 2.0,
                                       cq.Vector(x, y, -p.inside_boss_h - 1.0))
-        body = body.fuse(boss).cut(pilot)
+        body = body.fuse(boss).cut(pilot).cut(hole_flare(x, y, p.pilot_d / 2.0, p.back_plate, -1, p.bed_chamfer))
 
     return body.cut(grooves).clean()
 

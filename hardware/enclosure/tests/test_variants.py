@@ -2,6 +2,7 @@
 pass every check, or stop with a message that names a parameter."""
 
 import dataclasses
+import re
 
 import pytest
 
@@ -9,28 +10,41 @@ from enclosure import assembly
 from enclosure.params import Params
 
 P = Params()
-FIELDS = [f.name for f in dataclasses.fields(Params)]
+# names that cannot be mistaken for ordinary words in a sentence
+FIELDS = [f.name for f in dataclasses.fields(Params) if "_" in f.name]
+
+
+def names_a_parameter(message):
+    return any(re.search(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])", message) for name in FIELDS)
+
+
+def test_the_parameter_name_check_is_not_fooled_by_ordinary_words():
+    assert names_a_parameter("check foot_spacing 100.0 and inserts_photo")
+    assert not names_a_parameter("the rib would recess into the clearance of the cover")
+    assert not names_a_parameter("my_foot_spacing_x is not a parameter")
 
 
 def passes_or_names_a_parameter(p):
     try:
         problems = assembly.check_all(p)
     except ValueError as e:
-        assert any(name in str(e) for name in FIELDS), str(e)
+        assert names_a_parameter(str(e)), str(e)
         return "refused"
     assert problems == []
     return "built"
 
 
 @pytest.mark.parametrize("input_header", ["A", "B"])
-@pytest.mark.parametrize("down_edge", ["left", "right", "top", "bottom"])
-def test_variant_builds_and_passes(down_edge, input_header):
-    passes_or_names_a_parameter(dataclasses.replace(P, down_edge=down_edge, input_header=input_header))
+@pytest.mark.parametrize("down_edge", ["left", "right"])
+def test_left_or_right_edge_down_builds_with_either_header(down_edge, input_header):
+    p = dataclasses.replace(P, down_edge=down_edge, input_header=input_header)
+    assert passes_or_names_a_parameter(p) == "built"
 
 
-def test_the_default_and_its_mirror_do_build():
-    for edge in ("left", "right"):
-        assert passes_or_names_a_parameter(dataclasses.replace(P, down_edge=edge)) == "built"
+@pytest.mark.parametrize("down_edge, input_header", [("top", "A"), ("top", "B"), ("bottom", "A"), ("bottom", "B")])
+def test_top_or_bottom_edge_down_is_refused_with_a_named_parameter(down_edge, input_header):
+    p = dataclasses.replace(P, down_edge=down_edge, input_header=input_header)
+    assert passes_or_names_a_parameter(p) == "refused"
 
 
 @pytest.mark.parametrize("shift", [2.0, -2.0])

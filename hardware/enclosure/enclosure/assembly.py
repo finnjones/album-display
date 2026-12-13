@@ -22,6 +22,7 @@ class Part:
     step: int  # assembly step at which it goes on; 0 for test prints
     copies: int = 1
     export: bool = True  # False for a second copy that exists only so the checks see it in place
+    min_wall: float = None  # thinnest wall this part may have; None for the printer's usual limit
 
 
 @dataclass(frozen=True)
@@ -52,7 +53,10 @@ def parts(p: Params) -> list:
 def test_parts(p: Params) -> list:
     """Small prints to make first."""
     rot = testprints.PRINT_ROTATION_TESTPRINT
-    out = [Part(f"template_{w.lower()}", testprints._template(p, w), rot, 0) for w in testprints.TEMPLATES]
+    out = [
+        Part(f"template_{w.lower()}", testprints._template(p, w), rot, 0, min_wall=p.template_t)  # thin on purpose
+        for w in testprints.TEMPLATES
+    ]
     a, b = testprints._coupon(p)
     return out + [Part("coupon_a", a, rot, 0), Part("coupon_b", b, rot, 0)]
 
@@ -97,9 +101,10 @@ def print_problems(p: Params, items: list) -> list:
         if d > p.bed_circle_d:
             out.append(f"{part.name}: needs a {d:.1f} mm circle on the bed, over the {p.bed_circle_d} mm limit")
         out += [f"{part.name}: {f}" for f in checks.mesh_faults(part.solid)]
+        out += [f"{part.name}: {f}" for f in checks.thin_walls(part.solid, part.min_wall or p.min_wall)]
         out += [f"{part.name}: {f}" for f in checks.overhang_faults(pose, p.max_overhang_deg, p.max_bridge)]
-        if not checks.bed_chamfer_ok(pose):
-            out.append(f"{part.name}: the outline on the bed is not chamfered")
+        for x, y, length in checks.bed_chamfer_gaps(pose):
+            out.append(f"{part.name}: {length:.0f} mm of the outline on the bed is not chamfered, near ({x:.1f}, {y:.1f}) on the bed")
     return out
 
 

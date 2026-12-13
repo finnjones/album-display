@@ -208,3 +208,30 @@ def test_clamp_plates():
             assert not checks.is_inside(bar, (x, y, Z0 + P.tray_t + h + 1.0))  # screw hole
             assert not checks.is_inside(tray, (x, y, Z0 + P.tray_t + h / 2))  # pilot hole
             assert checks.is_inside(tray, (x + P.pilot_d / 2 + 1.0, y, Z0 + P.tray_t + h / 2))
+
+
+def test_holes_on_the_covers_bed_face_are_flared():
+    from conftest import hole_is_flared_at_bed
+
+    c = cover.rear_cover(P)
+    z = P.back_plate + P.cover_h
+    for x, y in layout.cover_screws(P).values():
+        assert hole_is_flared_at_bed(c, x, y, P.well_d / 2, z, -1)
+    for x, y in layout.keyholes(P):
+        assert hole_is_flared_at_bed(c, x, y - P.keyhole_slot_len, P.keyhole_head_d / 2, z, -1)
+        # the slot's straight sides too
+        side = x + P.keyhole_slot_w / 2 + 0.2
+        mid = y - P.keyhole_slot_len / 2 + 1.0
+        assert checks.is_inside(c, (side, mid, z - 0.6)) and not checks.is_inside(c, (side, mid, z - 0.1))
+
+
+def test_screw_holes_on_the_tray_and_clamp_bed_faces_are_flared():
+    from conftest import hole_is_flared_at_bed
+
+    t = cover.tray(P)
+    for x, y in layout.tray_screws(P):
+        assert hole_is_flared_at_bed(t, x, y, P.clear_hole_d / 2, P.back_plate, +1)
+    zt = P.back_plate + P.tray_t
+    for bar, (spot, h) in zip(cover.clamp_bars(P), cover._boards(P)):
+        for x, y in layout.clamp_points(P, spot):
+            assert hole_is_flared_at_bed(bar, x, y, P.clear_hole_d / 2, zt + h, +1)

@@ -66,7 +66,8 @@ def report(p: Params, rows: list, problems: list) -> str:
         lines += ["", "No print files were written. The files in stl/ are from the last build that passed."]
     else:
         lines.append("All checks passed: every part fits the bed, prints without supports, has a chamfered")
-        lines.append("first layer and a clean mesh; no two parts overlap; every screw can be reached.")
+        lines.append("first layer, no wall under the printer's limit and a clean mesh; no two parts overlap;")
+        lines.append("every screw can be reached.")
     return "\n".join(lines) + "\n"
 
 

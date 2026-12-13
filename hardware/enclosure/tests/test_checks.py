@@ -189,3 +189,57 @@ def test_print_pose_rests_exactly_on_the_bed_even_after_meshing():
     low, high = checks.z_range(pose)
     assert low == pytest.approx(0.0, abs=1e-6)
     assert high == pytest.approx(10.0, abs=1e-6)
+
+
+def test_bed_chamfer_must_go_all_the_way_round():
+    # two of the four bed edges chamfered generously: the average looks fine, two edges have none
+    part = box(50, 50, 10).faces("<Z").edges("|X").chamfer(0.8)
+    assert not checks.bed_chamfer_ok(part)
+
+
+def test_bed_chamfer_tolerates_a_tiny_notch_in_the_outline():
+    # a 0.6 mm V groove down one side (like the ones at the frame's joins) is not a missing chamfer
+    part = box(50, 50, 10).faces("<Z").chamfer(0.4)
+    groove = cq.Workplane("XY").polyline([(24.4, -0.6), (25.5, -0.6), (25.5, 0.6)]).close().extrude(12).translate((0, 0, -1))
+    assert checks.bed_chamfer_ok(part.cut(groove))
+
+
+def test_bed_chamfer_ok_under_a_wall_that_leans_inward():
+    part = (
+        cq.Workplane("XZ").polyline([(-2.8, 0), (22.8, 0), (20, 20), (0, 20)]).close().extrude(15)
+        .faces("<Z").chamfer(0.4)
+    )
+    assert checks.bed_chamfer_ok(part)
+
+
+def test_thin_walls_finds_a_thin_plate():
+    faults = checks.thin_walls(box(20, 20, 0.8), 1.2)
+    assert len(faults) == 1 and "0.8 mm" in faults[0]
+
+
+def test_thin_walls_passes_a_plate_at_the_limit_and_a_chamfered_block():
+    assert checks.thin_walls(box(20, 20, 1.2), 1.2) == []
+    # the thin wedge of material behind a chamfer or a sharp edge is not a wall
+    assert checks.thin_walls(box(20, 20, 10).edges().chamfer(1.0), 1.2) == []
+    wedge = cq.Workplane("XZ").polyline([(0, 0), (20, 0), (0, 10)]).close().extrude(10)
+    assert checks.thin_walls(wedge, 1.2) == []
+
+
+def test_thin_walls_finds_a_thin_rib_on_a_thick_base():
+    part = box(30, 30, 3).union(box(1.0, 20, 8).translate((0, 0, 3)))
+    faults = checks.thin_walls(part, 1.2)
+    assert len(faults) == 1 and "1.0 mm" in faults[0]
+
+
+def test_thin_walls_on_a_curved_wall():
+    def tube(wall):
+        return cq.Workplane("XY").circle(10).circle(10 - wall).extrude(10)
+
+    assert checks.thin_walls(tube(1.0), 1.2) != []
+    assert checks.thin_walls(tube(1.5), 1.2) == []
+
+
+def test_thin_walls_finds_thin_skin_left_by_a_blind_pocket():
+    part = box(30, 30, 3).cut(box(10, 10, 5).translate((0, 0, 0.6)))
+    faults = checks.thin_walls(part, 1.2)
+    assert len(faults) == 1 and "0.6 mm" in faults[0]

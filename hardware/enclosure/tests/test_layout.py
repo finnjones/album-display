@@ -229,3 +229,46 @@ def test_feet_clear_the_panel_screw_heads_by_default():
     for f in layout.foot_flanges(P):
         for x, y in layout.inserts(P):
             assert not f.grown(P.screw_head_d / 2).contains_point(x, y)
+
+
+def vent_runs(p):
+    rows = {}
+    for s in layout.vents(p):
+        rows.setdefault(round(s.cy, 3), []).append(s.cx)
+    runs = []
+    for y, xs in rows.items():
+        xs.sort()
+        run = [xs[0]]
+        for x in xs[1:]:
+            if x - run[-1] > p.vent_pitch + 1e-6:
+                runs.append((y, run))
+                run = []
+            run.append(x)
+        runs.append((y, run))
+    return runs
+
+
+def test_vents_come_in_rows_not_lone_slots():
+    # a slot or two on its own looks like a mistake on the back of a product
+    runs = vent_runs(P)
+    assert runs
+    assert min(len(run) for _, run in runs) >= 3
+
+
+def test_vents_still_mirror_left_to_right():
+    slots = {(round(s.cx, 3), round(s.cy, 3)) for s in layout.vents(P)}
+    assert all((-x, y) in slots for x, y in slots)
+    assert len(slots) >= 30
+
+
+@pytest.mark.parametrize(
+    "change, name",
+    [
+        ({"well_d": 30.0}, "well_d"),
+        ({"keyhole_spacing": 150.0}, "keyhole_spacing"),
+        ({"keyhole_patch": 70.0}, "keyhole_patch"),
+    ],
+)
+def test_cover_details_that_cannot_fit_name_their_own_parameter(change, name):
+    with pytest.raises(ValueError, match=name):
+        layout.cover_rect(dataclasses.replace(P, **change))

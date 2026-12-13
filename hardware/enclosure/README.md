@@ -77,7 +77,8 @@ Drive them in gently the first time and stop when they seat.
 
 - PLA, 0.4 mm nozzle, 0.2 mm layers.
 - 3 walls, 20 % infill.
-- No supports, on any part.
+- No supports, on any part. If your slicer's preview shows it adding any, turn
+  supports off rather than turning the part.
 - No brim unless a corner lifts. The first layer's outline is already
   chamfered so a squashed first layer does not spoil the fit.
 - The corner pieces print with the back plate on the bed, the cover with its
@@ -123,10 +124,13 @@ changed.
    leave the screws loose, square the frame up, then tighten.
 2. **Wiring.** Plug in the jumper wires and the power lead.
 3. **Tray.** Three M3 × 8 screws into the bosses on the back plates.
-4. **Boards.** Lay the ESP32 in its pocket with its pins up, and the power
-   board in its pocket with the USB-C socket toward the bottom edge. Fit
-   the two clamp plates (M3 × 8 for the ESP32's, M3 × 6 for the power
-   board's).
+4. **Boards.** Lay the ESP32 in its pocket with its pins up and its USB
+   socket at the walled end of the pocket (the wall has a gap in it for a
+   cable); its other end goes under the clamp plate. Lay the power board in
+   its pocket with the USB-C socket toward the bottom edge. Fit the two
+   clamp plates (M3 × 8 for the ESP32's, M3 × 6 for the power board's; the
+   power board's screws have only about 3 mm of plastic to bite into, so
+   stop as soon as they are snug).
 5. **Rear cover.** Four M3 × 8 countersunk screws down the wells in its
    corners. The USB-C opening is in the cover's bottom wall.
 6. **Feet.** Each foot hooks under the frame and takes two M3 × 8 screws.
