@@ -144,24 +144,30 @@ def _parts(p: Params) -> tuple:
 
 
 @lru_cache(maxsize=64)
-def _corner(p: Params, which: str) -> cq.Shape:
+def _corner(p: Params, which: str, clip: layout.Rect = None, extra_bosses: tuple = ()) -> cq.Shape:
+    """One corner piece. With `clip`, only the part of it inside that rectangle (for the fit coupon)."""
     if which not in PIECES:
         raise ValueError(f"which must be one of {PIECES}, got {which!r}")
     p.validate()
     shell, cuts, grooves = _parts(p)
     body = shell.intersect(_quadrant(p, which))
+    keep = _rect_box(clip, -_BIG, _BIG) if clip is not None else None
+    if keep is not None:
+        body = body.intersect(keep)
 
     # back plate: a tab where a panel screw sits beside a join, a notch for the neighbour's tab
     for tab in layout.tabs(p):
         if tab.owner == which:
-            body = body.fuse(_rect_box(tab.rect, 0.0, p.back_plate))
+            add = _rect_box(tab.rect, 0.0, p.back_plate)
+            body = body.fuse(add if keep is None else add.intersect(keep))
         elif tab.neighbour == which:
             body = body.cut(_rect_box(tab.notch, -1.0, p.back_plate + 1.0))
 
     # frame wall: half-lap joins
     for tongue_piece, pocket_piece, mirrored, turn in JOINS.values():
         if tongue_piece == which:
-            body = body.fuse(_place(_tongue(p), mirrored, turn))
+            add = _place(_tongue(p), mirrored, turn)
+            body = body.fuse(add if keep is None else add.intersect(keep))
         elif pocket_piece == which:
             body = body.cut(_place(_pocket(p), mirrored, turn))
     body = body.clean()
@@ -174,8 +180,10 @@ def _corner(p: Params, which: str) -> cq.Shape:
 
     # screw bosses hang from the inside of the plate into the panel's hollow back
     r = p.boss_d / 2.0
-    for x, y in layout.boss_points(p):
+    for x, y in list(layout.boss_points(p)) + list(extra_bosses):
         if layout.quadrant_of(x, y) != which:
+            continue
+        if clip is not None and not clip.grown(-r).contains_point(x, y):
             continue
         boss = cq.Solid.makeCylinder(r, p.inside_boss_h + 0.2, cq.Vector(x, y, -p.inside_boss_h))
         pilot = cq.Solid.makeCylinder(p.pilot_d / 2.0, p.inside_boss_h + p.back_plate + 2.0,

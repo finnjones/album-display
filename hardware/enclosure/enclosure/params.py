@@ -133,6 +133,14 @@ class Params:
     panel_mass_g: float = 270.0  # PROVISIONAL
     pla_density: float = 1.24  # g per cm3
 
+    # ---- test prints ------------------------------------------------------------
+    template_t: float = 0.8
+    template_lip: float = 1.2
+    template_lip_h: float = 4.0
+    template_mark: float = 5.0  # square holes that tell the two templates apart
+    coupon_len: float = 30.0  # length of frame wall on each half of the fit coupon
+    coupon_plate: float = 22.0  # width of back plate on each half
+
     # ---- printing rules -------------------------------------------------------
     min_wall: float = 1.2
     max_bridge: float = 10.0
