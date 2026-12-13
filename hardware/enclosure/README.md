@@ -1,0 +1,216 @@
+# Album display enclosure
+
+A printed enclosure for the 64 × 64 LED panel, the ESP32 and the USB-C power
+board. Four corner pieces make a frame round the panel and a plate across its
+back; a rear cover hides the electronics; two feet lean it back 8° on a shelf.
+It also hangs on a wall.
+
+Everything here is generated from one file of measurements,
+`enclosure/params.py`. Several of those measurements are still estimates
+(see [Measurements still to confirm](#measurements-still-to-confirm)), so
+**print the test pieces first**.
+
+## What's in this folder
+
+| Path | What it is |
+| --- | --- |
+| `stl/` | The print files. Each is already turned the way it prints and centred on the bed. |
+| `enclosure/params.py` | Every measurement and design number. Change things here. |
+| `enclosure/` | The model: layout, corner pieces, cover, feet, test prints, checks. |
+| `build.py` | Runs every check and writes `stl/` and `out/report.txt`. |
+| `render.py` | Makes the preview pictures in `renders/` (runs inside Blender). |
+| `tests/` | Tests for the model and the checks. |
+
+## Parts to print
+
+All in PLA. Every part fits a 160 mm circle (the bed is 170 mm) and prints
+without supports. Print each file as it loads: do not turn it.
+
+| File | Copies | Bed circle | Height | What it is |
+| --- | --- | --- | --- | --- |
+| `corner_tl.stl` | 1 | 143 mm | 20.1 mm | Frame corner, top left |
+| `corner_tr.stl` | 1 | 147 mm | 20.1 mm | Frame corner, top right |
+| `corner_bl.stl` | 1 | 147 mm | 20.1 mm | Frame corner, bottom left |
+| `corner_br.stl` | 1 | 143 mm | 20.1 mm | Frame corner, bottom right |
+| `tray.stl` | 1 | 107 mm | 7.0 mm | Holds the ESP32 and the power board |
+| `clamp_bar_esp32.stl` | 1 | 35 mm | 3.0 mm | Plate that holds the ESP32 down |
+| `clamp_bar_power.stl` | 1 | 28 mm | 3.0 mm | Plate that holds the power board down |
+| `rear_cover.stl` | 1 | 156 mm | 28.0 mm | Cover over the electronics |
+| `foot.stl` | **2** | 72 mm | 33.7 mm | Foot. Both feet are the same print. |
+
+"Left" and "right" are as you look at the **back** of the unit with it the
+right way up.
+
+Test pieces, printed before any of the above:
+
+| File | Bed circle | Height | What it checks |
+| --- | --- | --- | --- |
+| `template_tl.stl` | 149 mm | 4.8 mm | Where the panel's screw inserts and connectors really are |
+| `template_tr.stl` | 149 mm | 4.8 mm | The same, for the other two corners |
+| `coupon_a.stl`, `coupon_b.stl` | 44 mm | 20.1 mm | How joins, screw holes and the USB-C opening come out on this printer |
+
+Solid, all parts together are about 330 g of PLA; printed with infill it is
+less.
+
+## Hardware to buy
+
+All screws are M3.
+
+| Where | Screw | Count |
+| --- | --- | --- |
+| Corner pieces to the panel's inserts | M3 × 6 pan head, with an M3 washer | 8 |
+| Tray to the back plates | M3 × 8 pan head | 3 |
+| ESP32 clamp plate | M3 × 8 pan head | 2 |
+| Power board clamp plate | M3 × 6 pan head | 2 |
+| Rear cover | M3 × 8 **countersunk** | 4 |
+| Feet | M3 × 8 pan head | 4 |
+
+In total: 10 × M3 × 6 pan head, 9 × M3 × 8 pan head, 4 × M3 × 8 countersunk,
+8 × M3 washers.
+
+Optional: four thin stick-on rubber bumpers (10 mm or smaller) for under the
+feet.
+
+Screws that go into printed plastic cut their own thread in a 2.7 mm hole.
+Drive them in gently the first time and stop when they seat.
+
+## Print settings
+
+- PLA, 0.4 mm nozzle, 0.2 mm layers.
+- 3 walls, 20 % infill.
+- No supports, on any part.
+- No brim unless a corner lifts. The first layer's outline is already
+  chamfered so a squashed first layer does not spoil the fit.
+- The corner pieces print with the back plate on the bed, the cover with its
+  flat back on the bed, and each foot lying on the face it stands on.
+
+## Print order, and what to check
+
+1. **Both corner templates.** Hook `template_tl` over the panel's top-left
+   corner from behind (one square hole marks it; `template_tr` has two).
+   Each round hole should sit over a threaded insert, and each cut-out round
+   a connector. Turn the template half a turn and try the opposite corner
+   too: `template_tl` also fits bottom right, `template_tr` bottom left.
+   - An insert is off centre by more than about half a millimetre: correct
+     `inserts_photo`.
+   - A connector touches the edge of its cut-out: correct `header_a_photo`,
+     `header_b_photo` or `power_header_photo`.
+2. **The fit coupon.** `coupon_a` and `coupon_b` are a short length of two
+   neighbouring corner pieces.
+   - The two halves should slide together by hand and sit flush on the
+     outside. Too tight or too loose: change `clearance` (0.4).
+   - An M3 screw should thread into the round boss on `coupon_a` without
+     splitting it. Too tight: raise `pilot_d` (2.7).
+   - A USB-C plug should pass through the notch in the little wall on
+     `coupon_b`. Too tight: widen `usb_opening`.
+3. **One corner piece** (`corner_tl`). It should drop onto the back of the
+   panel with the wall snug against the panel's sides, and both screws
+   should start in their inserts. Check nothing on the panel's back holds
+   the plate off (`back_proud`, `open_areas_photo`).
+4. **Everything else.**
+
+After changing a number, run the build again (below) and reprint only what
+changed.
+
+## Assembly
+
+1. **Corner pieces.** With the panel face down on something soft, fit
+   `corner_tl` and `corner_br` first, then drop `corner_bl` and `corner_tr`
+   in from behind; their tongues slide into the first two. Fix each piece
+   with two M3 × 6 screws and washers. The holes are oversize on purpose:
+   leave the screws loose, square the frame up, then tighten.
+2. **Wiring.** Plug in the jumper wires and the power lead.
+3. **Tray.** Three M3 × 8 screws into the bosses on the back plates.
+4. **Boards.** Lay the ESP32 in its pocket with its pins up, and the power
+   board in its pocket with the USB-C socket toward the bottom edge. Fit
+   the two clamp plates (M3 × 8 for the ESP32's, M3 × 6 for the power
+   board's).
+5. **Rear cover.** Four M3 × 8 countersunk screws down the wells in its
+   corners. The USB-C opening is in the cover's bottom wall.
+6. **Feet.** Each foot hooks under the frame and takes two M3 × 8 screws.
+   The USB-C cable drops between the feet.
+
+To take it apart, go in the reverse order. No screw is hidden under another
+part.
+
+## Wall hanging
+
+Leave the feet off. The cover's back has two keyhole slots 60 mm apart. Put
+two screws in the wall 60 mm apart and level, with heads up to 8 mm across
+and shanks up to 4 mm, standing about 5 mm proud. The cable leaves from the
+bottom of the cover.
+
+## Optional: brass inserts
+
+For units that will be opened often, the screw bosses are thick enough to
+take M3 heat-set inserts in place of self-cut threads. Raise `pilot_d` to the
+size your inserts ask for (usually about 4.0), rebuild, and check the report
+still says all checks passed.
+
+## Changing a measurement
+
+One-time setup (Python 3.10 or newer):
+
+```powershell
+python -m venv .venv
+```
+
+```powershell
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+Then edit `enclosure/params.py` and run:
+
+```powershell
+.venv\Scripts\python.exe build.py
+```
+
+This checks that every part still fits the bed, prints without supports and
+clears every other part, then rewrites `stl/` and `out/report.txt`. If a
+measurement makes the design impossible it stops and names the numbers to
+look at. The full tests take about three minutes:
+
+```powershell
+.venv\Scripts\python.exe -m pytest -q
+```
+
+The preview pictures in `renders/` are made with Blender:
+
+```powershell
+.venv\Scripts\python.exe build.py --assembled out/assembled
+```
+
+```powershell
+& "C:\Program Files\Blender Foundation\Blender 4.5\blender.exe" --background --python render.py
+```
+
+## Measurements still to confirm
+
+The model builds with these estimates. They need checking against the real
+parts before the final prints; the templates and coupon check several of
+them for you.
+
+| # | What to measure | Parameter | Value now |
+| --- | --- | --- | --- |
+| 1 | Positions of the eight inserts (scaled from a photo, ± 2 mm), including whether the side insert is at 108 or 100 mm | `inserts_photo` | see file; side insert at 108 |
+| 2 | That an M3 screw threads into the inserts, and how deep it goes | screw length (M3 × 6) | about 3 mm of the screw goes into the insert |
+| 3 | How far anything on the panel's back stands above its frame | `back_proud` | 1.5 mm |
+| 3 | Where the panel's back is open, and how deep to its circuit board | `open_areas_photo`, `cavity_depth` | see file; 9 mm |
+| 4 | Whether anything sticks out of the panel's four sides | (none allowed for) | assumed nothing |
+| 5 | ESP32 board: length, width, height with wires on its pins | `esp32_size` | 54 × 28 × 23 mm |
+| 5 | Height of the top of the ESP32's circuit board above the tray, lying pins-up | `esp32_clamp_h` | 5 mm |
+| 6 | USB-C power board: length, width, height | `power_board_size` | 30 × 20 × 12 mm |
+| 6 | Its circuit board's top above the tray, and the socket's centre | `power_clamp_h`, `usb_port_z` | 1.6 mm, 3.2 mm |
+| 7 | Which HUB75E connector the jumpers plug into | `input_header` | "A" |
+| 7 | How far the jumper plugs and power plug stand above the panel's back | `jumper_plug_h`, `power_plug_h` | 16 mm, 15 mm |
+| 7 | Centres of the three connectors | `header_a_photo`, `header_b_photo`, `power_header_photo` | see file |
+| 8 | Which edge of the panel is at the bottom when a cover shows the right way up | `down_edge` | "left" |
+| 9 | USB-C cable: plug length and cable thickness | `usb_plug_len`, `cable_d` | 35 mm, 6 mm |
+| 10 | Printer: nozzle size, heated bed | (print settings) | 0.4 mm assumed |
+| – | Weight of the panel (only affects the balance figure) | `panel_mass_g` | 270 g |
+
+`down_edge` and `input_header` matter most: they decide where the cover, the
+USB-C opening and the feet go. The design builds with `"left"` or `"right"`
+at the bottom. With `"top"`, or `"bottom"`, the build stops and says why (the
+USB-C opening would end up too high above the shelf, or a foot would sit on a
+panel screw); that would need a design change, not just a number.
