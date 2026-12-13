@@ -555,3 +555,90 @@ def foot_screws(p: Params) -> list:
                 f"open_areas_photo, inserts_photo"
             )
     return pts
+
+
+# ---- back plate details ------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Tab:
+    """A tongue of one corner piece's back plate that reaches over a join to carry a panel screw."""
+
+    owner: str
+    neighbour: str
+    rect: Rect
+    notch: Rect  # what the neighbour gives up: the tab plus clearance
+
+
+def tabs(p: Params) -> list:
+    out = []
+    lim = p.inner_half - 2.0
+    c, half = p.clearance, p.tab_width / 2.0
+    for x, y in inserts(p):
+        owner = quadrant_of(x, y)
+        if abs(y) < p.tab_trigger:
+            a = max(x - half, -lim if x < 0 else 0.0)
+            b = min(x + half, 0.0 if x < 0 else lim)
+            if y > 0:
+                rect, notch = Rect(a, -p.tab_reach, b, 0.0), Rect(a - c, -p.tab_reach - c, b + c, 0.0)
+            else:
+                rect, notch = Rect(a, 0.0, b, p.tab_reach), Rect(a - c, 0.0, b + c, p.tab_reach + c)
+            out.append(Tab(owner, ("B" if y > 0 else "T") + owner[1], rect, notch))
+        elif abs(x) < p.tab_trigger:
+            a = max(y - half, -lim if y < 0 else 0.0)
+            b = min(y + half, 0.0 if y < 0 else lim)
+            if x > 0:
+                rect, notch = Rect(-p.tab_reach, a, 0.0, b), Rect(-p.tab_reach - c, a - c, 0.0, b + c)
+            else:
+                rect, notch = Rect(0.0, a, p.tab_reach, b), Rect(0.0, a - c, p.tab_reach + c, b + c)
+            out.append(Tab(owner, owner[0] + ("L" if x > 0 else "R"), rect, notch))
+    return out
+
+
+def boss_points(p: Params) -> list:
+    """Every screw that goes into a boss on the inside of the back plates."""
+    return list(cover_screws(p).values()) + foot_screws(p) + tray_screws(p)
+
+
+def foot_flange(p: Params) -> Rect:
+    return Rect(-p.foot_width / 2.0, -p.outer_half, p.foot_width / 2.0, -p.outer_half + p.foot_flange_h)
+
+
+def _point_rect_distance(r: Rect, x: float, y: float) -> float:
+    return math.hypot(max(r.x0 - x, 0.0, x - r.x1), max(r.y0 - y, 0.0, y - r.y1))
+
+
+def vents(p: Params) -> list:
+    """Upright slots through the back plates, over the panel's open areas, wherever the back is bare."""
+    keep = p.vent_keep
+    cover = cover_rect(p)
+    reach = max(abs(cover.x0), abs(cover.x1))
+    blocked = [Rect(-reach, cover.y0, reach, cover.y1).grown(3.0), foot_flange(p).grown(2.0)]
+    blocked += [w.grown(3.0) for w in windows(p).values()]
+    posts = [(x, y, keep + p.panel_hole_d / 2.0) for x, y in inserts(p)]
+    posts += [(x, y, keep) for x, y in boss_points(p)]
+    hw, hl = p.vent_w / 2.0, p.vent_len / 2.0
+    ok = {}
+    for area in open_areas(p):
+        room = area.grown(-1.0)
+        step = p.vent_len + p.vent_gap
+        rows = int((room.h - p.vent_len) // step) + 1 if room.h >= p.vent_len else 0
+        ys = [(room.y1 - hl - j * step) if area.cy >= 0 else (room.y0 + hl + j * step) for j in range(rows)]
+        cols = int(max(abs(room.x0), abs(room.x1)) // p.vent_pitch) + 1
+        xs = [s * (p.vent_pitch / 2.0 + k * p.vent_pitch) for k in range(cols) for s in (-1, 1)]
+        for y in ys:
+            for x in xs:
+                slot = Rect(x - hw, y - hl, x + hw, y + hl)
+                if not room.contains(slot):
+                    continue
+                if min(abs(slot.x0), abs(slot.x1)) < keep - 1e-6 or slot.x0 * slot.x1 < 0:
+                    continue
+                if min(abs(slot.y0), abs(slot.y1)) < keep - 1e-6 or slot.y0 * slot.y1 < 0:
+                    continue
+                if any(slot.overlaps(b) for b in blocked):
+                    continue
+                if any(_point_rect_distance(slot, px, py) < d for px, py, d in posts):
+                    continue
+                ok[(round(x, 3), round(y, 3))] = slot
+    # keep only slots whose mirror image also survived, so the pattern looks deliberate
+    return [s for (x, y), s in sorted(ok.items()) if (round(-x, 3), y) in ok]

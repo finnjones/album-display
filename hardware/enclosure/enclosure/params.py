@@ -82,8 +82,9 @@ class Params:
     vent_w: float = 2.0
     vent_len: float = 14.0
     vent_pitch: float = 6.0
+    vent_gap: float = 4.0  # between one row of slots and the next
+    vent_keep: float = 8.0  # slots stay this far from joins, screws and connectors
     header_margin: float = 3.0
-    relief_depth: float = 1.2
 
     # ---- rear cover and tray ------------------------------------------------
     cover_h: float = 28.0

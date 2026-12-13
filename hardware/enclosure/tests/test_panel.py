@@ -77,3 +77,12 @@ def test_keepouts_do_not_overlap_each_other():
     )
     for a, b in itertools.combinations(solids, 2):
         assert checks.interference(a, b) < 0.01
+
+
+def test_panel_back_is_hollow_over_open_areas():
+    body = panel.panel_body(P)
+    free = P.cavity_depth - P.component_allowance
+    for area in layout.open_areas(P):
+        assert not checks.is_inside(body, (area.cx, area.cy, -free + 0.5))
+        assert checks.is_inside(body, (area.cx, area.cy, -free - 0.5))
+    assert checks.is_inside(body, (0, 0, -1.0))  # the rib between the open areas is solid

@@ -182,3 +182,26 @@ def test_cover_screws_mirror_left_to_right():
     for a, b in (("TL", "TR"), ("BL", "BR")):
         assert s[a][0] - cx == pytest.approx(-(s[b][0] - cx), abs=0.01)
         assert s[a][1] == pytest.approx(s[b][1], abs=0.01)
+
+
+def test_vents_are_clear_of_everything_and_mirrored():
+    slots = layout.vents(P)
+    assert len(slots) >= 20
+    cover = layout.cover_rect(P)
+    keys = {(round(s.cx, 2), round(s.cy, 2)) for s in slots}
+    for s in slots:
+        assert (s.w, s.h) == pytest.approx((P.vent_w, P.vent_len))
+        assert any(a.contains(s) for a in layout.open_areas(P))
+        assert not s.grown(2.0).overlaps(cover)
+        assert min(abs(s.x0), abs(s.x1)) >= P.vent_keep - 1e-6 and min(abs(s.y0), abs(s.y1)) >= P.vent_keep - 1e-6
+        for ix, iy in layout.inserts(P):
+            assert not s.grown(P.vent_keep).contains_point(ix, iy)
+        assert (round(-s.cx, 2), round(s.cy, 2)) in keys
+
+
+def test_tabs_for_inserts_beside_a_seam():
+    tabs = layout.tabs(P)
+    assert {(t.owner, t.neighbour) for t in tabs} == {("TL", "BL"), ("BR", "TR")}
+    for t in tabs:
+        assert t.rect.h == pytest.approx(P.tab_reach) and t.rect.w <= P.tab_width + 1e-6
+        assert t.notch.contains(t.rect)

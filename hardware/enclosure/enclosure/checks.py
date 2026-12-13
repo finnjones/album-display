@@ -300,3 +300,18 @@ def mesh_faults(obj) -> list:
     if mesh.volume <= 0:
         faults.append("mesh has no positive volume")
     return faults
+
+
+# ---- print pose ---------------------------------------------------------------------
+
+
+def print_pose(obj, rotation) -> cq.Shape:
+    """The part turned the way it prints and resting on the bed.
+
+    `rotation` is ((axis x, y, z), degrees), or None for a part that prints as modelled.
+    """
+    shape = shape_of(obj)
+    if rotation is not None:
+        axis, degrees = rotation
+        shape = shape.rotate(cq.Vector(0, 0, 0), cq.Vector(*axis), degrees)
+    return shape.translate(cq.Vector(0, 0, -shape.BoundingBox().zmin))

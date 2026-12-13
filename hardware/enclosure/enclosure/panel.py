@@ -20,8 +20,13 @@ def _box(r: layout.Rect, z0: float, z1: float) -> cq.Workplane:
 
 
 def panel_body(p: Params) -> cq.Workplane:
+    """The panel, hollow at the back where its circuit board shows."""
     h = p.half
-    return _box(layout.Rect(-h, -h, h, h), p.z_face, 0.0)
+    body = _box(layout.Rect(-h, -h, h, h), p.z_face, 0.0)
+    free = p.cavity_depth - p.component_allowance  # depth that is certain to be empty
+    for area in layout.open_areas(p):
+        body = body.cut(_box(area, -free, 1.0))
+    return body
 
 
 def header_keepouts(p: Params) -> list:

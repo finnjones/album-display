@@ -92,3 +92,14 @@ def test_mesh_faults_clean_box():
 def test_mesh_faults_two_bodies():
     two = box(10, 10, 10).val().fuse(box(10, 10, 10).translate((30, 0, 0)).val())
     assert any("solid" in f for f in checks.mesh_faults(two))
+
+
+def test_print_pose_flips_and_rests_on_bed():
+    # a post with a wide cap at the top, modelled upside down from how it prints
+    part = box(20, 20, 3).translate((5, 5, 10)).union(box(6, 6, 10).translate((5, 5, 0)))
+    posed = checks.print_pose(part, ((1, 0, 0), 180))
+    bb = posed.BoundingBox()
+    assert bb.zmin == pytest.approx(0.0, abs=1e-6)
+    assert bb.zlen == pytest.approx(13.0)
+    assert checks.is_inside(posed, (5, -5, 1.5))  # the cap is now on the bed
+    assert checks.overhang_faults(posed, 45, 10) == []
