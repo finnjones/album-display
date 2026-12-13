@@ -142,10 +142,22 @@ def test_input_header_b_still_enclosed():
     assert inner.contains(layout.power_header(p).grown(p.header_margin))
 
 
-def test_foot_screws_in_bottom_corners():
-    a, b = layout.foot_screws(P)
-    assert layout.quadrant_of(*a) == "BL"
-    assert layout.quadrant_of(*b) == "BR"
+def test_two_feet_two_screws_each_in_the_bottom_corners():
+    pts = layout.foot_screws(P)
+    assert [layout.quadrant_of(*q) for q in pts] == ["BL", "BL", "BR", "BR"]
+    flanges = layout.foot_flanges(P)
+    assert len(flanges) == 2
+    for q in pts:
+        assert any(f.grown(-5.0).contains_point(*q) for f in flanges)
+    # the cable drops between the feet
+    usb_x = layout.usb_port(P)[0]
+    assert flanges[0].x1 + 3.0 <= usb_x - P.usb_opening[0] / 2
+    assert flanges[1].x0 - 3.0 >= usb_x + P.usb_opening[0] / 2
+
+
+def test_feet_too_close_for_the_cable_names_the_parameter():
+    with pytest.raises(ValueError, match="foot_spacing"):
+        layout.foot_screws(dataclasses.replace(P, foot_spacing=50.0))
 
 
 def test_oversized_board_names_parameter():

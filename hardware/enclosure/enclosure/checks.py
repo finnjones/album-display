@@ -14,6 +14,7 @@ import trimesh
 
 TESS_TOL = 0.05
 TESS_ANG = 0.2
+BED_CHAMFER_MAX = 0.8  # a face that starts on the bed and ends below this is a bed chamfer
 FACET_TOL_DEG = 2.0  # flat facets on a curved face wobble about its true slope
 
 
@@ -195,16 +196,23 @@ def _min_rect(points: np.ndarray):
 
 
 def _supported(obj, centre, axis, other, extent, other_extent, z) -> bool:
-    """True when both ends of a span along `axis` rest on solid just below height z."""
+    """True when both ends of a span along `axis` rest on solid just below height z.
+
+    Each end is probed a little way beyond the span, at two distances: where the span is the
+    roof of a round hole, the nearer probe can land on the curve itself.
+    """
+    samples = 7
     for sign in (-1.0, 1.0):
-        hits = 0
-        samples = 7
-        for k in range(samples):
-            frac = -0.4 + 0.8 * k / (samples - 1)
-            p = centre + axis * sign * (extent / 2 + 0.3) + other * frac * other_extent
-            if is_inside(obj, (p[0], p[1], z - 0.15)):
-                hits += 1
-        if hits < math.ceil(0.7 * samples):
+        best = 0
+        for beyond in (0.3, 0.8):
+            hits = 0
+            for k in range(samples):
+                frac = -0.4 + 0.8 * k / (samples - 1)
+                p = centre + axis * sign * (extent / 2 + beyond) + other * frac * other_extent
+                if is_inside(obj, (p[0], p[1], z - 0.15)):
+                    hits += 1
+            best = max(best, hits)
+        if best < math.ceil(0.7 * samples):
             return False
     return True
 
@@ -258,7 +266,10 @@ def overhang_faults(obj, max_deg: float, max_bridge: float) -> list:
     centroid_z = (a[:, 2] + b[:, 2] + c[:, 2]) / 3.0
     # a face leaning a degrees from vertical has a normal pointing down by sin(a)
     limit = -math.sin(math.radians(max_deg + FACET_TOL_DEG))
-    flagged = np.where(ok & (normals[:, 2] < limit) & (centroid_z > zmin + 0.05))[0]
+    # a chamfer rising from the bed's outline is only the first layers, whatever its slope
+    tri_z = np.stack([a[:, 2], b[:, 2], c[:, 2]], axis=1)
+    bed_chamfer = (tri_z.min(axis=1) <= zmin + 0.01) & (tri_z.max(axis=1) <= zmin + BED_CHAMFER_MAX)
+    flagged = np.where(ok & (normals[:, 2] < limit) & (centroid_z > zmin + 0.05) & ~bed_chamfer)[0]
     if len(flagged) == 0:
         return []
     faults = []

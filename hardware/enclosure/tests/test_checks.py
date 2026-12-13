@@ -150,3 +150,20 @@ def test_overhang_limit_is_measured_from_vertical():
     )  # underside leans 60 degrees from vertical
     assert len(checks.overhang_faults(wedge, 55, 10)) == 1
     assert checks.overhang_faults(wedge, 65, 10) == []
+
+
+def test_overhang_ignores_bed_chamfer_under_a_leaning_wall():
+    # walls leaning out 8 degrees: the little chamfer where they meet the bed is steeper than 45,
+    # but it is only the first two layers
+    part = (
+        cq.Workplane("XZ").polyline([(0, 0), (20, 0), (22.8, 20), (-2.8, 20)]).close().extrude(15)
+        .faces("<Z").chamfer(0.4)
+    )
+    assert checks.overhang_faults(part, 45, 10) == []
+
+
+def test_overhang_allows_small_hole_through_a_leaning_wall():
+    # a screw hole printed on its side, through a plate that leans 8 degrees: its roof is a 3.4 mm bridge
+    plate = box(30, 3, 30).cut(cq.Workplane("XZ").center(0, 15).circle(1.7).extrude(-10, both=True))
+    leaning = plate.rotate((0, 0, 0), (1, 0, 0), 8)
+    assert checks.overhang_faults(checks.print_pose(leaning, None), 45, 10) == []

@@ -57,16 +57,17 @@ def test_panel_screw_keepouts_one_per_insert():
     assert len(panel.panel_screw_keepouts(P)) == 8
 
 
-def test_shelf_touches_rear_bottom_edge_only():
+def test_shelf_slopes_under_the_leaning_unit():
     shelf = panel.shelf_plane(P)
-    # just above the frame's rear-bottom edge is free, just below is shelf
-    assert not checks.is_inside(shelf, (0, -P.outer_half + 0.2, P.back_plate))
-    assert checks.is_inside(shelf, (0, -P.outer_half - 0.2, P.back_plate))
-    # the front edge of the frame's underside is lifted clear by the lean
-    assert not checks.is_inside(shelf, (0, -P.outer_half - 0.2, P.z_rim + 15))
-    # 40 mm behind the frame the shelf has risen about 40 * tan(8 deg) = 5.6 mm
-    assert checks.is_inside(shelf, (0, -P.outer_half + 5.0, P.back_plate + 40))
-    assert not checks.is_inside(shelf, (0, -P.outer_half + 6.2, P.back_plate + 40))
+    low = -P.outer_half - P.foot_lift  # the feet hold the frame's rear-bottom edge this far up
+    assert not checks.is_inside(shelf, (0, low + 0.2, P.back_plate))
+    assert checks.is_inside(shelf, (0, low - 0.2, P.back_plate))
+    # the unit leans back, so the shelf is further below the front of the frame: 20.1 * tan(8 deg) = 2.8 mm
+    assert not checks.is_inside(shelf, (0, low - 2.6, P.z_rim))
+    assert checks.is_inside(shelf, (0, low - 3.0, P.z_rim))
+    # and 40 mm behind the frame it has risen 40 * tan(8 deg) = 5.6 mm
+    assert checks.is_inside(shelf, (0, low + 5.4, P.back_plate + 40))
+    assert not checks.is_inside(shelf, (0, low + 5.8, P.back_plate + 40))
 
 
 def test_keepouts_do_not_overlap_each_other():

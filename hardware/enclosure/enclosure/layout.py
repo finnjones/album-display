@@ -436,7 +436,7 @@ def _plan(p: Params, enclose: bool) -> Layout:
     wins = windows(p)
     need = [wins["input"], wins["power"]] + ([wins["output"]] if enclose else [])
     inner_y0 = min(r.y0 for r in need)
-    usb_height = inner_y0 - p.cover_wall + p.outer_half
+    usb_height = inner_y0 - p.cover_wall + p.outer_half + p.foot_lift
     if usb_height < p.usb_min_height - 1e-9:
         raise ValueError(
             f"the USB-C opening would be {usb_height:.1f} mm above the shelf, under usb_min_height "
@@ -542,17 +542,34 @@ def usb_port(p: Params) -> tuple:
     return (lay.power.pocket.cx, lay.cover.y0, p.back_plate + p.tray_t + p.usb_port_z)
 
 
+def foot_centres(p: Params) -> list:
+    return [-p.foot_spacing / 2.0, p.foot_spacing / 2.0]
+
+
+def foot_flanges(p: Params) -> list:
+    """Where each foot lies against the back plates."""
+    hw = p.foot_flange_w / 2.0
+    return [Rect(x - hw, -p.outer_half, x + hw, -p.outer_half + p.foot_flange_h) for x in foot_centres(p)]
+
+
 def foot_screws(p: Params) -> list:
-    x = p.foot_width / 2.0 - p.prong_w - 8.0
+    """Two screws for each foot, either side of its fin."""
     y = -p.outer_half + p.foot_flange_h - p.foot_screw_edge
-    pts = [(-x, y), (x, y)]
+    pts = [(x + s * p.foot_screw_offset, y) for x in foot_centres(p) for s in (-1, 1)]
     if p.foot_flange_h > cover_rect(p).y0 + p.outer_half - 1.0:
         raise ValueError(f"foot_flange_h {p.foot_flange_h} mm reaches the rear cover")
+    usb_x, half = usb_port(p)[0], p.usb_opening[0] / 2.0 + 3.0
+    left, right = foot_flanges(p)
+    if left.x1 > usb_x - half or right.x0 < usb_x + half:
+        raise ValueError(
+            f"the feet leave no gap for the USB-C cable at x = {usb_x:.1f}; check foot_spacing {p.foot_spacing} "
+            f"and foot_flange_w {p.foot_flange_w}"
+        )
     for px, py in pts:
         if not boss_ok(p, px, py):
             raise ValueError(
-                f"a foot screw at ({px:.1f}, {py:.1f}) has nowhere to go; check foot_flange_h, foot_width, "
-                f"open_areas_photo, inserts_photo"
+                f"a foot screw at ({px:.1f}, {py:.1f}) has nowhere to go; check foot_spacing, foot_flange_h, "
+                f"foot_screw_offset, open_areas_photo, inserts_photo"
             )
     return pts
 
@@ -600,10 +617,6 @@ def boss_points(p: Params) -> list:
     return list(cover_screws(p).values()) + foot_screws(p) + tray_screws(p)
 
 
-def foot_flange(p: Params) -> Rect:
-    return Rect(-p.foot_width / 2.0, -p.outer_half, p.foot_width / 2.0, -p.outer_half + p.foot_flange_h)
-
-
 def _point_rect_distance(r: Rect, x: float, y: float) -> float:
     return math.hypot(max(r.x0 - x, 0.0, x - r.x1), max(r.y0 - y, 0.0, y - r.y1))
 
@@ -613,7 +626,7 @@ def vents(p: Params) -> list:
     keep = p.vent_keep
     cover = cover_rect(p)
     reach = max(abs(cover.x0), abs(cover.x1))
-    blocked = [Rect(-reach, cover.y0, reach, cover.y1).grown(3.0), foot_flange(p).grown(2.0)]
+    blocked = [Rect(-reach, cover.y0, reach, cover.y1).grown(3.0)] + [f.grown(2.0) for f in foot_flanges(p)]
     blocked += [w.grown(3.0) for w in windows(p).values()]
     posts = [(x, y, keep + p.panel_hole_d / 2.0) for x, y in inserts(p)]
     posts += [(x, y, keep) for x, y in boss_points(p)]

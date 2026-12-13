@@ -63,7 +63,7 @@ def panel_screw_keepouts(p: Params) -> list:
 
 def shelf_y(p: Params, z: float) -> float:
     """Height of the shelf at depth z, in the unit's own (leaning) coordinates."""
-    return -p.outer_half + (z - p.back_plate) * math.tan(math.radians(p.lean_deg))
+    return -p.outer_half - p.foot_lift + (z - p.back_plate) * math.tan(math.radians(p.lean_deg))
 
 
 def usb_plug_keepout(p: Params) -> cq.Workplane:
@@ -85,4 +85,4 @@ def usb_plug_keepout(p: Params) -> cq.Workplane:
 def shelf_plane(p: Params) -> cq.Workplane:
     """The shelf, as a thick slab. The unit leans back, so in its own coordinates the shelf tilts."""
     slab = cq.Workplane("XY").box(600.0, 200.0, 600.0, centered=(True, False, True)).translate((0, -200.0, 0))
-    return slab.rotate((0, 0, 0), (1, 0, 0), -p.lean_deg).translate((0, -p.outer_half, p.back_plate))
+    return slab.rotate((0, 0, 0), (1, 0, 0), -p.lean_deg).translate((0, -p.outer_half - p.foot_lift, p.back_plate))

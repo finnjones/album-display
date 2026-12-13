@@ -117,15 +117,21 @@ class Params:
     toe_zone: float = 9.0  # strip of tray beyond one end of each board, for its clamp
     lug_w: float = 9.0  # strip of tray beside the power board, for a tray screw
 
-    # ---- foot ---------------------------------------------------------------
+    # ---- feet (two the same) --------------------------------------------------
     lean_deg: float = 8.0
-    foot_depth: float = 45.0
-    foot_width: float = 140.0
+    foot_spacing: float = 100.0  # centre to centre; the cable drops between them
+    foot_flange_w: float = 44.0  # the part that screws to the back
     foot_flange_t: float = 3.0
     foot_flange_h: float = 32.0
-    foot_screw_edge: float = 6.0  # foot screw centre below the top of the flange
-    prong_w: float = 12.0
-    cable_gap: float = 30.0
+    foot_screw_edge: float = 6.0  # screw centres below the top of the flange
+    foot_screw_offset: float = 14.0  # screw centres either side of the fin
+    foot_depth: float = 45.0  # how far the fin reaches behind the back plate
+    foot_tip_h: float = 6.0
+    prong_w: float = 12.0  # thickness of the fin
+    foot_lift: float = 2.0  # how far the feet hold the frame's rear-bottom edge above the shelf
+    foot_setback: float = 3.0  # the feet stop this far behind the front of the frame
+    panel_mass_g: float = 270.0  # PROVISIONAL
+    pla_density: float = 1.24  # g per cm3
 
     # ---- printing rules -------------------------------------------------------
     min_wall: float = 1.2
