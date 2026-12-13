@@ -12,3 +12,9 @@ keystore.properties
 release-out/
 android/.kotlin/
 *.pem
+
+# enclosure CAD
+hardware/enclosure/.venv/
+hardware/enclosure/out/
+__pycache__/
+.pytest_cache/
