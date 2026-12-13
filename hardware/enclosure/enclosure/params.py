@@ -50,12 +50,15 @@ class Params:
     # ---- electronics (PROVISIONAL until measured) --------------------------
     jumper_plug_h: float = 16.0  # jumper plugs above the frame's back face
     power_plug_h: float = 15.0
-    esp32_size: tuple = (54.0, 28.0, 25.0)  # length, width, height with jumper wires on its pins
+    esp32_size: tuple = (54.0, 28.0, 23.0)  # length, width, height with jumper wires on its pins
     power_board_size: tuple = (30.0, 20.0, 12.0)  # length (port end first), width, height
     usb_opening: tuple = (13.0, 7.5)  # width, height of the hole for the USB-C plug
     usb_plug_len: float = 35.0
     usb_min_height: float = 45.0  # opening to shelf, at least
     cable_d: float = 6.0
+    usb_port_z: float = 3.2  # centre of the USB-C socket above the tray
+    screw_head_d: float = 8.0  # room kept clear round each panel screw (head and washer)
+    screw_head_h: float = 3.5
 
     # ---- frame --------------------------------------------------------------
     clearance: float = 0.4
@@ -103,14 +106,17 @@ class Params:
     rib: float = 1.6
     rib_h: float = 3.0
     board_clear: float = 0.5
-    board_slide: float = 4.0
+    clamp_overlap: float = 4.0  # how far a clamp plate reaches over the end of its board
+    toe_zone: float = 9.0  # strip of tray beyond one end of each board, for its clamp
+    lug_w: float = 9.0  # strip of tray beside the power board, for a tray screw
 
     # ---- foot ---------------------------------------------------------------
     lean_deg: float = 8.0
     foot_depth: float = 45.0
     foot_width: float = 140.0
     foot_flange_t: float = 3.0
-    foot_flange_h: float = 25.0
+    foot_flange_h: float = 32.0
+    foot_screw_edge: float = 6.0  # foot screw centre below the top of the flange
     prong_w: float = 12.0
     cable_gap: float = 30.0
 
@@ -148,6 +154,16 @@ class Params:
     def z_rim(self) -> float:
         """The front of the frame."""
         return -(self.panel_thickness + self.recess)
+
+    @property
+    def well_wall_r(self) -> float:
+        """Outer radius of the column round a cover screw well."""
+        return self.well_d / 2.0 + self.cover_wall
+
+    @property
+    def well_inset(self) -> float:
+        """Centre of a cover screw well, in from the cover's outer face."""
+        return self.well_d / 2.0 + max(self.cover_wall, self.cover_chamfer + self.min_wall)
 
     @property
     def lap_half(self) -> float:
