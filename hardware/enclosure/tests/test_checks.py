@@ -103,3 +103,50 @@ def test_print_pose_flips_and_rests_on_bed():
     assert bb.zlen == pytest.approx(13.0)
     assert checks.is_inside(posed, (5, -5, 1.5))  # the cap is now on the bed
     assert checks.overhang_faults(posed, 45, 10) == []
+
+
+def ring_groove(width):
+    """A plate with a groove ring cut into its underside, like an engraved outline on the bed face."""
+    plate = box(60, 40, 3)
+    outer = cq.Workplane("XY").rect(40 + width, 20 + width).extrude(0.4)
+    inner = cq.Workplane("XY").rect(40 - width, 20 - width).extrude(0.4)
+    return plate.cut(outer.cut(inner))
+
+
+def test_overhang_allows_narrow_groove_ring():
+    assert checks.overhang_faults(ring_groove(0.8), 45, 10) == []
+
+
+def test_overhang_flags_wide_groove_ring():
+    assert len(checks.overhang_faults(ring_groove(14.0), 45, 10)) == 1
+
+
+def test_overhang_flags_round_ceiling():
+    # an 18 mm round pocket in the underside: no straight bridge spans it
+    part = box(40, 40, 5).cut(cq.Workplane("XY").circle(9).extrude(2))
+    assert len(checks.overhang_faults(part, 45, 10)) == 1
+
+
+def test_bed_chamfer_ok_with_an_engraved_outline_on_the_bed_face():
+    # the engraving splits the first layer into an outer part and an island; only the outer outline counts
+    plate = box(60, 40, 3).faces("<Z").chamfer(0.4)
+    outer = cq.Workplane("XY").rect(40.8, 20.8).extrude(0.4)
+    inner = cq.Workplane("XY").rect(39.2, 19.2).extrude(0.4)
+    assert checks.bed_chamfer_ok(plate.cut(outer.cut(inner))) is True
+
+
+def test_overhang_allows_45_degree_cone():
+    # a countersink seen from below: curved, so its facets wobble a little either side of 45 degrees
+    part = box(20, 20, 6).cut(cq.Workplane("XY").add(cq.Solid.makeCone(5.0, 1.0, 4.0)))
+    assert checks.overhang_faults(part, 45, 10) == []
+
+
+def test_overhang_limit_is_measured_from_vertical():
+    wedge = (
+        cq.Workplane("XZ")
+        .polyline([(0, 0), (5, 0), (25, 11.55), (25, 14), (0, 14)])
+        .close()
+        .extrude(10)
+    )  # underside leans 60 degrees from vertical
+    assert len(checks.overhang_faults(wedge, 55, 10)) == 1
+    assert checks.overhang_faults(wedge, 65, 10) == []

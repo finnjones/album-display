@@ -642,3 +642,46 @@ def vents(p: Params) -> list:
                 ok[(round(x, 3), round(y, 3))] = slot
     # keep only slots whose mirror image also survived, so the pattern looks deliberate
     return [s for (x, y), s in sorted(ok.items()) if (round(-x, 3), y) in ok]
+
+
+# ---- tray details ---------------------------------------------------------------------------
+
+
+def rib_rects(p: Params, spot: BoardSpot) -> list:
+    """Low walls that locate a board: along both long sides, and stubs across its closed end."""
+    part, pocket = spot.part, spot.pocket
+    gap = p.usb_opening[0]  # left open in the end wall, so a cable can reach a socket on that end
+    out = []
+    if spot.axis == "x":
+        stop = pocket.x1 - p.clamp_overlap - p.board_clear
+        out += [Rect(part.x0, part.y0, stop, pocket.y0), Rect(part.x0, pocket.y1, stop, part.y1)]
+        if spot.end_rib:
+            if part.h - gap >= 6.0:
+                out += [Rect(part.x0, part.y0, pocket.x0, part.cy - gap / 2), Rect(part.x0, part.cy + gap / 2, pocket.x0, part.y1)]
+            else:
+                out.append(Rect(part.x0, part.y0, pocket.x0, part.y1))
+    else:
+        stop = pocket.y1 - p.clamp_overlap - p.board_clear
+        out += [Rect(part.x0, part.y0, pocket.x0, stop), Rect(pocket.x1, part.y0, part.x1, stop)]
+        if spot.end_rib:
+            if part.w - gap >= 6.0:
+                out += [Rect(part.x0, part.y0, part.cx - gap / 2, pocket.y0), Rect(part.cx + gap / 2, part.y0, part.x1, pocket.y0)]
+            else:
+                out.append(Rect(part.x0, part.y0, part.x1, pocket.y0))
+    return out
+
+
+def clamp_rect(p: Params, spot: BoardSpot) -> Rect:
+    """Footprint of the plate that screws to the toe strip and reaches over the end of the board."""
+    if spot.axis == "x":
+        return Rect(spot.pocket.x1 - p.clamp_overlap, spot.part.y0, spot.toe.x1, spot.part.y1)
+    return Rect(spot.part.x0, spot.pocket.y1 - p.clamp_overlap, spot.part.x1, spot.toe.y1)
+
+
+def clamp_points(p: Params, spot: BoardSpot) -> list:
+    """The clamp plate's two screws."""
+    if spot.axis == "x":
+        d = spot.part.h / 2.0 - 5.0
+        return [(spot.toe.cx, spot.part.cy - d), (spot.toe.cx, spot.part.cy + d)]
+    d = spot.part.w / 2.0 - 5.0
+    return [(spot.part.cx - d, spot.toe.cy), (spot.part.cx + d, spot.toe.cy)]

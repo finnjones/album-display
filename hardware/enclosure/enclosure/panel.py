@@ -70,7 +70,7 @@ def usb_plug_keepout(p: Params) -> cq.Workplane:
     """The USB-C plug pushed into the cover from below, and its cable bending back along the shelf."""
     x, y, z = layout.usb_port(p)
     w, t = p.usb_opening
-    plug = cq.Workplane("XY").box(w, p.usb_plug_len + p.cover_wall + 1.0, t, centered=(True, False, True))
+    plug = cq.Workplane("XY").box(w, p.usb_plug_len + p.cover_wall, t, centered=(True, False, True))
     plug = plug.translate((x, y - p.usb_plug_len, z))
     r = p.cable_d / 2.0
     lean = math.radians(p.lean_deg)

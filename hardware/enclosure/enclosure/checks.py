@@ -14,6 +14,7 @@ import trimesh
 
 TESS_TOL = 0.05
 TESS_ANG = 0.2
+FACET_TOL_DEG = 2.0  # flat facets on a curved face wobble about its true slope
 
 
 def shape_of(obj) -> cq.Shape:
@@ -208,6 +209,37 @@ def _supported(obj, centre, axis, other, extent, other_extent, z) -> bool:
     return True
 
 
+def _narrow_strip(obj, verts, tris, area: float, z: float, max_bridge: float) -> bool:
+    """True for a ceiling that is a narrow strip (a groove's roof, say) held up along both sides.
+
+    Its width is taken as 2 x area / outline length, which is exact for a long strip. Each
+    triangle must then have solid on both sides of it, in some direction, within that width.
+    """
+    edges: dict = {}
+    for tri in tris:
+        keys = [tuple(np.round(verts[i], 3)) for i in tri]
+        for a, b in ((0, 1), (1, 2), (2, 0)):
+            k = tuple(sorted((keys[a], keys[b])))
+            edges[k] = edges.get(k, 0) + 1
+    outline = sum(math.dist(a, b) for (a, b), n in edges.items() if n == 1)
+    if outline <= 0:
+        return False
+    width = 2.0 * area / outline
+    if width > max_bridge:
+        return False
+    reach = width * 2.0 / 3.0 + 0.3
+    dirs = [(math.cos(math.radians(a)), math.sin(math.radians(a))) for a in (0, 90, 45, 135, 22.5, 67.5, 112.5, 157.5)]
+    for tri in tris:
+        c = verts[tri].mean(axis=0)
+        if not any(
+            is_inside(obj, (c[0] + dx * reach, c[1] + dy * reach, z - 0.15))
+            and is_inside(obj, (c[0] - dx * reach, c[1] - dy * reach, z - 0.15))
+            for dx, dy in dirs
+        ):
+            return False
+    return True
+
+
 def overhang_faults(obj, max_deg: float, max_bridge: float) -> list:
     """Describe each downward-facing area that would need support.
 
@@ -224,7 +256,8 @@ def overhang_faults(obj, max_deg: float, max_bridge: float) -> list:
     normals[ok] = cross[ok] / (2.0 * area[ok])[:, None]
     zmin = v[:, 2].min()
     centroid_z = (a[:, 2] + b[:, 2] + c[:, 2]) / 3.0
-    limit = -math.cos(math.radians(max_deg)) - 1e-3
+    # a face leaning a degrees from vertical has a normal pointing down by sin(a)
+    limit = -math.sin(math.radians(max_deg + FACET_TOL_DEG))
     flagged = np.where(ok & (normals[:, 2] < limit) & (centroid_z > zmin + 0.05))[0]
     if len(flagged) == 0:
         return []
@@ -243,6 +276,8 @@ def overhang_faults(obj, max_deg: float, max_bridge: float) -> list:
         elif ew <= max_bridge + 1e-6 and _supported(obj, centre, w, u, ew, eu, z_low):
             bridged = True
         if not bridged:
+            bridged = _narrow_strip(obj, v, t[tri_ids], g_area, z_low, max_bridge)
+        if not bridged:
             faults.append(
                 f"overhang of {g_area:.1f} mm^2 at z={z_low - zmin:.1f} mm above the bed, "
                 f"about {eu:.1f} x {ew:.1f} mm, centred near ({centre[0]:.1f}, {centre[1]:.1f})"
@@ -259,12 +294,13 @@ def _outline(obj, z: float):
     bb = shape.BoundingBox()
     size = 4 * max(bb.xlen, bb.ylen, 1.0)
     plane = cq.Face.makePlane(size, size, basePnt=(bb.center.x, bb.center.y, z), dir=(0, 0, 1))
-    area = length = 0.0
-    for face in shape.intersect(plane).Faces():
-        outer = face.outerWire()
-        area += cq.Face.makeFromWires(outer).Area()
-        length += outer.Length()
-    return area, length
+    filled = [cq.Face.makeFromWires(face.outerWire()) for face in shape.intersect(plane).Faces()]
+    if not filled:
+        return 0.0, 0.0
+    # an island inside another outline (an engraving does this) must not count twice
+    whole = filled[0].fuse(*filled[1:]).clean() if len(filled) > 1 else filled[0]
+    faces = whole.Faces()
+    return sum(f.Area() for f in faces), sum(f.outerWire().Length() for f in faces)
 
 
 def bed_chamfer_ok(obj) -> bool:

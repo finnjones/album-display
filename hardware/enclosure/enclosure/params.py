@@ -101,13 +101,19 @@ class Params:
     keyhole_patch: float = 16.0
     keyhole_clear: float = 8.0
     label_size: tuple = (50.0, 30.0)
-    label_groove_w: float = 0.4
-    label_groove_d: float = 0.3
+    label_groove_w: float = 0.8
+    label_groove_d: float = 0.4
+    usb_chamfer: float = 1.0  # round the outside of the USB-C opening
+    slit_rim: float = 6.0  # vent slits in the cover walls start this far above its rim
     tray_t: float = 2.0
     rib: float = 1.6
     rib_h: float = 3.0
     board_clear: float = 0.5
     clamp_overlap: float = 4.0  # how far a clamp plate reaches over the end of its board
+    clamp_t: float = 3.0
+    clamp_finger: float = 5.0  # the power board's clamp presses only on this much of each corner, leaving its wires free
+    esp32_clamp_h: float = 5.0  # top of the ESP32's circuit board above the tray (it lies pins-up). PROVISIONAL.
+    power_clamp_h: float = 1.6  # top of the power board's circuit board above the tray. PROVISIONAL.
     toe_zone: float = 9.0  # strip of tray beyond one end of each board, for its clamp
     lug_w: float = 9.0  # strip of tray beside the power board, for a tray screw
 
