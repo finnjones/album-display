@@ -45,12 +45,11 @@ Test pieces, printed before any of the above:
 
 | File | Bed circle | Height | What it checks |
 | --- | --- | --- | --- |
-| `template_tl.stl` | 149 mm | 4.8 mm | Where the panel's screw inserts and connectors really are |
-| `template_tr.stl` | 149 mm | 4.8 mm | The same, for the other two corners |
+| `template_tl.stl`, `template_tr.stl`, `template_bl.stl`, `template_br.stl` | 149 mm | 4.8 mm | Where the panel's screw inserts and connectors really are, one template for each corner |
 | `coupon_a.stl`, `coupon_b.stl` | 44 mm | 20.1 mm | How joins, screw holes and the USB-C opening come out on this printer |
 
-Solid, all parts together are about 330 g of PLA; printed with infill it is
-less.
+Printed solid, the enclosure is about 295 g of PLA and the test pieces about
+55 g; with infill it is less.
 
 ## Hardware to buy
 
@@ -86,15 +85,18 @@ Drive them in gently the first time and stop when they seat.
 
 ## Print order, and what to check
 
-1. **Both corner templates.** Hook `template_tl` over the panel's top-left
-   corner from behind (one square hole marks it; `template_tr` has two).
-   Each round hole should sit over a threaded insert, and each cut-out round
-   a connector. Turn the template half a turn and try the opposite corner
-   too: `template_tl` also fits bottom right, `template_tr` bottom left.
-   - An insert is off centre by more than about half a millimetre: correct
-     `inserts_photo`.
-   - A connector touches the edge of its cut-out: correct `header_a_photo`,
-     `header_b_photo` or `power_header_photo`.
+1. **The four corner templates.** Each is a thin plate that hooks over one
+   corner of the panel from behind. Square holes say which is which: one for
+   top left, two for top right, three for bottom left, four for bottom
+   right (left and right as you look at the back). On each:
+   - Every round hole should sit over a threaded insert. If one is off
+     centre by more than about half a millimetre, correct that insert's
+     entry in `inserts_photo`.
+   - Every rectangular cut-out should sit round a connector with a gap all
+     the way round. If a connector touches an edge, correct
+     `header_a_photo`, `header_b_photo` or `power_header_photo`.
+   - The plate should lie flat. If something on the panel's back holds it
+     up, see `back_proud` and `open_areas_photo`.
 2. **The fit coupon.** `coupon_a` and `coupon_b` are a short length of two
    neighbouring corner pieces.
    - The two halves should slide together by hand and sit flush on the
@@ -166,9 +168,10 @@ Then edit `enclosure/params.py` and run:
 ```
 
 This checks that every part still fits the bed, prints without supports and
-clears every other part, then rewrites `stl/` and `out/report.txt`. If a
-measurement makes the design impossible it stops and names the numbers to
-look at. The full tests take about three minutes:
+clears every other part, then rewrites `out/report.txt` and `stl/`. If any
+check fails, the report lists what failed and `stl/` is left untouched, so it
+never holds a part that failed. If a measurement makes the design impossible
+the build stops and names the numbers to look at. The full tests take about three minutes:
 
 ```powershell
 .venv\Scripts\python.exe -m pytest -q
@@ -210,7 +213,12 @@ them for you.
 | – | Weight of the panel (only affects the balance figure) | `panel_mass_g` | 270 g |
 
 `down_edge` and `input_header` matter most: they decide where the cover, the
-USB-C opening and the feet go. The design builds with `"left"` or `"right"`
-at the bottom. With `"top"`, or `"bottom"`, the build stops and says why (the
-USB-C opening would end up too high above the shelf, or a foot would sit on a
-panel screw); that would need a design change, not just a number.
+USB-C opening and the feet go.
+
+- `"left"` (as now) or `"right"` at the bottom: builds as it is.
+- `"bottom"` with `input_header` "A": a foot would sit on a panel screw. The
+  build says so; moving the feet closer (`foot_spacing` 90) fixes it.
+- `"top"`, or `"bottom"` with `input_header` "B": the power connector ends up
+  low on the panel, so the USB-C opening would be too close to the shelf for
+  the plug and cable (40 mm or less; `usb_min_height` is 45). The build
+  stops and says so. That needs a design change, not just a number.

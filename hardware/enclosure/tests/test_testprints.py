@@ -21,20 +21,28 @@ def test_template_holes_match_inserts(which):
         assert checks.is_inside(t, (x + P.clear_hole_d / 2 + 1.0, y, z))
 
 
-def test_templates_also_fit_the_opposite_corners():
-    # the insert pattern repeats when the panel is turned half a turn, so two templates cover four corners
-    for which, opposite in (("TL", "BR"), ("TR", "BL")):
-        mine = layout.inserts_by_corner(P)[which]
-        for x, y in layout.inserts_by_corner(P)[opposite]:
-            assert min(math.hypot(-x - mx, -y - my) for mx, my in mine) <= 2.5
+def test_there_is_a_template_for_every_corner():
+    # the insert pattern is only roughly the same on opposite corners, so each corner gets its own
+    assert testprints.TEMPLATES == ("TL", "TR", "BL", "BR")
+
+
+def test_every_connector_has_a_cut_out_in_the_template_over_it():
+    for name, w in layout.windows(P).items():
+        which = layout.quadrant_of(w.cx, w.cy)
+        t = testprints.corner_template(P, which)
+        assert not checks.is_inside(t, (w.cx, w.cy, P.template_t / 2)), name
+        assert checks.is_inside(t, (w.x0 - 1.5, w.cy, P.template_t / 2)) or checks.is_inside(
+            t, (w.x1 + 1.5, w.cy, P.template_t / 2)
+        ), name
 
 
 @pytest.mark.parametrize("which", testprints.TEMPLATES)
 def test_template_hooks_over_the_panel_corner(which):
     t = testprints.corner_template(P, which)
     sx = -1 if which[1] == "L" else 1
-    assert checks.is_inside(t, (sx * (P.inner_half + P.template_lip / 2), 50.0, -2.0))
-    assert checks.is_inside(t, (sx * 50.0, P.inner_half + P.template_lip / 2, -2.0))
+    sy = 1 if which[0] == "T" else -1
+    assert checks.is_inside(t, (sx * (P.inner_half + P.template_lip / 2), sy * 50.0, -2.0))
+    assert checks.is_inside(t, (sx * 50.0, sy * (P.inner_half + P.template_lip / 2), -2.0))
     for other in [panel.panel_body(P)] + panel.header_keepouts(P):
         assert checks.interference(t, other) < 0.01
 
@@ -49,12 +57,14 @@ def test_template_fits_bed_and_prints_flat(which):
 
 
 def test_templates_are_marked_differently():
-    a, b = (testprints.corner_template(P, w) for w in testprints.TEMPLATES)
     marks = [len(testprints.template_marks(P, w)) for w in testprints.TEMPLATES]
-    assert marks == [1, 2]
-    for which, t in zip(testprints.TEMPLATES, (a, b)):
+    assert marks == [1, 2, 3, 4]
+    for which in testprints.TEMPLATES:
+        t = testprints.corner_template(P, which)
         for x, y in testprints.template_marks(P, which):
+            assert layout.quadrant_of(x, y) == which
             assert not checks.is_inside(t, (x, y, P.template_t / 2))
+            assert checks.is_inside(t, (x + P.template_mark / 2 + 1.0, y, P.template_t / 2))
 
 
 def test_coupon_halves_join_like_real_seam():
@@ -97,4 +107,15 @@ def test_coupon_fits_bed_no_overhang():
         assert checks.mesh_faults(part) == []
         assert checks.min_circle_diameter(posed(part)) <= P.bed_circle_d
         assert checks.overhang_faults(posed(part), P.max_overhang_deg, P.max_bridge) == []
+        assert checks.bed_chamfer_ok(posed(part))
+
+
+def test_wider_usb_opening_still_gives_a_printable_coupon():
+    # the README tells the owner to widen usb_opening if the plug is tight
+    import dataclasses
+
+    wide = dataclasses.replace(P, usb_opening=(15.0, 8.0))
+    for part in testprints.fit_coupon(wide):
+        assert checks.mesh_faults(part) == []
+        assert checks.overhang_faults(posed(part), wide.max_overhang_deg, wide.max_bridge) == []
         assert checks.bed_chamfer_ok(posed(part))

@@ -1,6 +1,6 @@
 """Small prints to make before the long ones.
 
-Two corner templates check where the panel's threaded inserts really are. A
+Four corner templates check where the panel's threaded inserts and connectors really are. A
 two-piece fit coupon, cut from the real corner pieces at a join, checks how
 this printer's joins, screw holes and USB-C opening come out.
 """
@@ -15,7 +15,7 @@ from . import corner, layout
 from .layout import Rect
 from .params import Params
 
-TEMPLATES = ("TL", "TR")  # TL also fits the opposite corner (BR), and TR fits BL
+TEMPLATES = ("TL", "TR", "BL", "BR")  # one for each corner: the insert pattern is not quite the same on any two
 PRINT_ROTATION_TESTPRINT = ((1, 0, 0), 180)  # like the corner pieces: back face down
 
 
@@ -30,44 +30,73 @@ def _wp(shape: cq.Shape) -> cq.Workplane:
 # ---- corner templates -------------------------------------------------------------------
 
 
+def _check(which: str) -> None:
+    if which not in TEMPLATES:
+        raise ValueError(f"which must be one of {TEMPLATES}, got {which!r}")
+
+
 def _template_plate(p: Params, which: str) -> Rect:
     """A quadrant of the panel's back, carried a little past the centre lines and over the panel's edges."""
     out = p.inner_half + p.template_lip
     x0, x1 = (-out, p.tab_reach) if which[1] == "L" else (-p.tab_reach, out)
-    return Rect(x0, -p.tab_reach, x1, out)
+    y0, y1 = (-p.tab_reach, out) if which[0] == "T" else (-out, p.tab_reach)
+    return Rect(x0, y0, x1, y1)
+
+
+def _template_windows(p: Params, which: str) -> list:
+    """Cut-outs for every connector the template lies over, so it sits flat and shows where they are."""
+    plate = _template_plate(p, which)
+    return [w for w in layout.windows(p).values() if w.overlaps(plate)]
 
 
 def template_marks(p: Params, which: str) -> list:
-    """Centres of the square holes that tell the templates apart: one for TL, two for TR."""
-    if which not in TEMPLATES:
-        raise ValueError(f"which must be one of {TEMPLATES}, got {which!r}")
+    """Centres of the square holes that name the template: one for TL, two for TR, three for BL, four for BR."""
+    _check(which)
     plate = _template_plate(p, which)
     n = TEMPLATES.index(which) + 1
-    spots = [(plate.cx + (k - (n - 1) / 2.0) * 2.5 * p.template_mark, plate.cy) for k in range(n)]
-    busy = list(layout.windows(p).values()) + [Rect.around(x, y, 4.0) for x, y in layout.inserts(p)]
-    step = 0.0
-    while any(Rect.around(x, y + step, p.template_mark).overlaps(b) for x, y in spots for b in busy):
-        step += 5.0
-        if step > plate.h / 2 - 2 * p.template_mark:
-            raise ValueError("no room on the corner template for its marks; check template_mark")
-    return [(x, y + step) for x, y in spots]
+    pitch = 2.5 * p.template_mark
+    busy = _template_windows(p, which) + [Rect.around(x, y, 4.0) for x, y in layout.inserts(p)]
+    sx = -1 if which[1] == "L" else 1
+    sy = 1 if which[0] == "T" else -1
+    half_row = (n - 1) * pitch / 2.0
+    best = None
+    step = 5.0
+    cy = sy * 3 * p.template_mark
+    while abs(cy) < p.inner_half - 3 * p.template_mark:
+        cx = sx * (half_row + 3 * p.template_mark)
+        while abs(cx) + half_row < p.inner_half - 3 * p.template_mark:
+            spots = [(cx + (k - (n - 1) / 2.0) * pitch, cy) for k in range(n)]
+            free = not any(Rect.around(x, y, p.template_mark).overlaps(q) for x, y in spots for q in busy)
+            if free:
+                score = (cx - plate.cx) ** 2 + (cy - plate.cy) ** 2
+                if best is None or score < best[0]:
+                    best = (score, spots)
+            cx += sx * step
+        cy += sy * step
+    if best is None:
+        raise ValueError(
+            f"no room on corner template {which} for its {n} marks; check template_mark, header_a_photo, "
+            f"header_b_photo, power_header_photo, inserts_photo"
+        )
+    return best[1]
 
 
 @lru_cache(maxsize=8)
 def _template(p: Params, which: str) -> cq.Shape:
+    _check(which)
     p.validate()
     plate = _template_plate(p, which)
     t, ih = p.template_t, p.inner_half
     body = cq.Workplane("XY").box(plate.w, plate.h, t, centered=(False, False, False)).faces(">Z").chamfer(p.bed_chamfer)
     body = body.translate((plate.x0, plate.y0, 0.0)).val()
     side = Rect(plate.x0, plate.y0, -ih, plate.y1) if which[1] == "L" else Rect(ih, plate.y0, plate.x1, plate.y1)
-    top = Rect(plate.x0, ih, plate.x1, plate.y1)
-    body = body.fuse(_box(side, -p.template_lip_h, 0.1), _box(top, -p.template_lip_h, 0.1)).clean()
+    end = Rect(plate.x0, ih, plate.x1, plate.y1) if which[0] == "T" else Rect(plate.x0, plate.y0, plate.x1, -ih)
+    body = body.fuse(_box(side, -p.template_lip_h, 0.1), _box(end, -p.template_lip_h, 0.1)).clean()
     cuts = [
         cq.Solid.makeCylinder(p.clear_hole_d / 2.0, t + 2.0, cq.Vector(x, y, -1.0))
         for x, y in layout.inserts_by_corner(p)[which]
     ]
-    cuts += [_box(w, -1.0, t + 1.0) for w in layout.windows(p).values() if w.overlaps(plate)]
+    cuts += [_box(w, -1.0, t + 1.0) for w in _template_windows(p, which)]
     cuts += [_box(Rect.around(x, y, p.template_mark / 2.0), -1.0, t + 1.0) for x, y in template_marks(p, which)]
     return body.cut(*cuts).clean()
 
@@ -80,8 +109,14 @@ def corner_template(p: Params, which: str) -> cq.Workplane:
 # ---- fit coupon ----------------------------------------------------------------------------
 
 
+def _coupon_half_len(p: Params) -> float:
+    """Length of each half: coupon_len, or more when a wider USB-C opening needs the room."""
+    return max(p.coupon_len, p.tab_reach + p.usb_opening[0] + 9.0)
+
+
 def _coupon_clip(p: Params) -> Rect:
-    return Rect(-p.outer_half - 1.0, -p.coupon_len, -p.inner_half + p.coupon_plate, p.coupon_len)
+    n = _coupon_half_len(p)
+    return Rect(-p.outer_half - 1.0, -n, -p.inner_half + p.coupon_plate, n)
 
 
 def coupon_boss(p: Params) -> tuple:

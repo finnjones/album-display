@@ -2,8 +2,8 @@
 
     .venv/Scripts/python.exe build.py
 
-Runs every check, writes one STL per part into stl/ (each turned the way it
-prints and centred on the bed), and writes out/report.txt. Change a number in
+Runs every check, writes out/report.txt and, only if every check passed, one STL
+per part into stl/ (each turned the way it prints and centred on the bed). Change a number in
 enclosure/params.py, run this again, and every part follows.
 """
 
@@ -63,6 +63,7 @@ def report(p: Params, rows: list, problems: list) -> str:
     if problems:
         lines.append(f"{len(problems)} PROBLEMS:")
         lines += [f"  - {q}" for q in problems]
+        lines += ["", "No print files were written. The files in stl/ are from the last build that passed."]
     else:
         lines.append("All checks passed: every part fits the bed, prints without supports, has a chamfered")
         lines.append("first layer and a clean mesh; no two parts overlap; every screw can be reached.")
@@ -92,7 +93,8 @@ def main(argv=None) -> int:
         export_assembled(p, args.assembled)
         return 0
     problems = assembly.check_all(p)
-    rows = [export(q, p, args.stl) for q in assembly.parts(p) + assembly.test_parts(p) if q.export]
+    # parts that failed a check must never reach the printer
+    rows = [] if problems else [export(q, p, args.stl) for q in assembly.parts(p) + assembly.test_parts(p) if q.export]
     text = report(p, rows, problems)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

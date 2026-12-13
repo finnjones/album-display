@@ -15,7 +15,11 @@ where it and the text below differ, the model wins):
   other two have tongues and drop in from behind.
 - The rear cover encloses all three connectors; its USB-C opening is a notch
   up from its rim; its screws are M3 countersunk in wells.
-- The boards sit on a tray under toe-clamp plates, one per board.
+- The boards sit on a tray under toe-clamp plates, one per board. There is
+  no slide slot to adjust the power board; change its numbers and reprint
+  the tray instead.
+- Four corner templates, one per corner, not two: the insert pattern is not
+  exactly the same on opposite corners.
 - If the USB-C opening cannot sit on the cover's bottom wall, the build
   stops with a message; there is no side-wall fallback.
 

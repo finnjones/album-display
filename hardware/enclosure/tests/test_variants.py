@@ -51,3 +51,9 @@ def test_larger_power_board_passes_or_names_parameter():
 def test_taller_wiring_with_a_deeper_cover_passes():
     p = dataclasses.replace(P, jumper_plug_h=20.0, esp32_size=(54.0, 28.0, 27.0), cover_h=32.0)
     assert passes_or_names_a_parameter(p) == "built"
+
+
+def test_bottom_edge_down_builds_once_the_feet_are_moved_closer():
+    # the README says this orientation needs only foot_spacing changed
+    p = dataclasses.replace(P, down_edge="bottom", input_header="A", foot_spacing=90.0)
+    assert passes_or_names_a_parameter(p) == "built"

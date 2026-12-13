@@ -12,7 +12,7 @@ NAMES = [
     "corner_tl", "corner_tr", "corner_bl", "corner_br", "tray", "clamp_bar_esp32", "clamp_bar_power",
     "rear_cover", "foot",
 ]
-TEST_NAMES = ["template_tl", "template_tr", "coupon_a", "coupon_b"]
+TEST_NAMES = ["template_tl", "template_tr", "template_bl", "template_br", "coupon_a", "coupon_b"]
 
 
 def test_part_list():
@@ -99,3 +99,13 @@ def test_assembled_export_for_previews(tmp_path):
     assert cover.bounds[1][2] == pytest.approx(P.back_plate + P.cover_h, abs=0.01)
     panel = trimesh.load(tmp_path / "panel.stl")
     assert panel.bounds[0][2] == pytest.approx(P.z_face, abs=0.01)
+
+
+def test_a_failing_build_writes_no_print_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(assembly, "check_all", lambda p: ["corner_tl: made-up problem"])
+    code = build.main(["--stl", str(tmp_path / "stl"), "--out", str(tmp_path / "out")])
+    assert code == 1
+    assert not (tmp_path / "stl").exists() or list((tmp_path / "stl").iterdir()) == []
+    report = (tmp_path / "out" / "report.txt").read_text(encoding="utf-8")
+    assert "made-up problem" in report
+    assert "No print files were written" in report
