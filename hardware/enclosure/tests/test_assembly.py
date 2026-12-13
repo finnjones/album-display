@@ -87,3 +87,15 @@ def test_build_writes_every_part_and_a_report(tmp_path):
         assert mesh.is_watertight, n
         assert mesh.bounds[0][2] == pytest.approx(0.0, abs=1e-3), n  # resting on the bed
     assert "foot" in report and "x2" in report
+
+
+def test_assembled_export_for_previews(tmp_path):
+    code = build.main(["--assembled", str(tmp_path)])
+    assert code == 0
+    files = sorted(f.name for f in tmp_path.iterdir())
+    assert files == sorted(n + ".stl" for n in NAMES + ["foot_right", "panel"])
+    # parts stay where they sit on the unit: the cover's back is 30.4 mm behind the panel's back
+    cover = trimesh.load(tmp_path / "rear_cover.stl")
+    assert cover.bounds[1][2] == pytest.approx(P.back_plate + P.cover_h, abs=0.01)
+    panel = trimesh.load(tmp_path / "panel.stl")
+    assert panel.bounds[0][2] == pytest.approx(P.z_face, abs=0.01)

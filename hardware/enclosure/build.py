@@ -69,13 +69,28 @@ def report(p: Params, rows: list, problems: list) -> str:
     return "\n".join(lines) + "\n"
 
 
+def export_assembled(p: Params, folder) -> None:
+    """Every part where it sits on the finished unit, plus a stand-in for the panel. For preview pictures."""
+    from enclosure import panel
+
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    for part in assembly.parts(p):
+        part.solid.exportStl(str(folder / f"{part.name}.stl"), 0.01, 0.1)
+    checks.shape_of(panel.panel_body(p)).exportStl(str(folder / "panel.stl"), 0.01, 0.1)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--stl", default=str(HERE / "stl"), help="folder for the STL files")
     ap.add_argument("--out", default=str(HERE / "out"), help="folder for report.txt")
+    ap.add_argument("--assembled", metavar="FOLDER", help="instead, write the parts in their assembled positions (for preview pictures; no checks)")
     args = ap.parse_args(argv)
     p = Params()
     p.validate()
+    if args.assembled:
+        export_assembled(p, args.assembled)
+        return 0
     problems = assembly.check_all(p)
     rows = [export(q, p, args.stl) for q in assembly.parts(p) + assembly.test_parts(p) if q.export]
     text = report(p, rows, problems)
