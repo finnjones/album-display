@@ -43,10 +43,33 @@ def test_two_inserts_per_corner(edge):
 def test_default_corner_assignment():
     by_corner = layout.inserts_by_corner(P)
     bl = sorted(by_corner["BL"])
-    assert bl[0] == pytest.approx((-87.0, -73.0))
-    assert bl[1] == pytest.approx((-13.0, -86.5))
-    near_seam = [(x, y) for x, y in layout.inserts(P) if min(abs(x), abs(y)) < 3.0]
-    assert sorted(near_seam) == [pytest.approx((-86.5, 2.0)), pytest.approx((86.0, -2.0))]
+    assert bl[0] == pytest.approx((-85.0, -73.0))
+    assert bl[1] == pytest.approx((-12.0, -85.0))
+    on_seam = [(x, y) for x, y in layout.inserts(P) if min(abs(x), abs(y)) < 3.0]
+    assert sorted(on_seam) == [pytest.approx((-85.0, 0.0)), pytest.approx((85.0, 0.0))]
+
+
+def test_inserts_follow_the_makers_drawing():
+    # rows of three 85 mm from the centre line and 73 mm apart; one on each other side, 12 mm off centre
+    assert sorted(layout.inserts(P)) == [
+        pytest.approx(q)
+        for q in [(-85, -73), (-85, 0), (-85, 73), (-12, -85), (12, 85), (85, -73), (85, 0), (85, 73)]
+    ]
+
+
+def test_an_insert_exactly_on_a_join_goes_to_one_piece_so_each_piece_has_two():
+    assert layout.quadrant_of(-85.0, 0.0) == "TL" and layout.quadrant_of(85.0, 0.0) == "BR"
+    assert layout.quadrant_of(0.0, -85.0) == "BL" and layout.quadrant_of(0.0, 85.0) == "TR"
+
+
+def test_a_tab_reaches_past_its_screw_far_enough_to_seat_the_washer():
+    tabs = layout.tabs(P)
+    assert tabs
+    for t in tabs:
+        x, y = [q for q in layout.inserts_by_corner(P)[t.owner] if abs(q[1]) < P.tab_trigger][0]
+        far_end = t.rect.y0 if t.owner[0] == "T" else t.rect.y1
+        assert t.rect.x0 < x < t.rect.x1
+        assert abs(far_end - y) >= P.screw_head_d / 2.0 + 1.0
 
 
 def test_headers_default():

@@ -135,6 +135,17 @@ def inserts(p: Params) -> list:
 
 
 def quadrant_of(x: float, y: float) -> str:
+    """Which corner piece a point belongs to.
+
+    A point exactly on a join goes to the piece on one fixed side of it, chosen so that the
+    choice is the same after a half turn: the panel's screw pattern has that symmetry, and
+    this keeps two screws in every piece when a screw sits on a join.
+    """
+    eps = 1e-6
+    if abs(y) <= eps and abs(x) > eps:
+        return ("T" if x < 0 else "B") + ("L" if x < 0 else "R")
+    if abs(x) <= eps and abs(y) > eps:
+        return ("T" if y > 0 else "B") + ("R" if y > 0 else "L")
     return ("T" if y > 0 else "B") + ("L" if x < 0 else "R")
 
 
@@ -629,19 +640,19 @@ def tabs(p: Params) -> list:
         if abs(y) < p.tab_trigger:
             a = max(x - half, -lim if x < 0 else 0.0)
             b = min(x + half, 0.0 if x < 0 else lim)
-            if y > 0:
+            if owner[0] == "T":
                 rect, notch = Rect(a, -p.tab_reach, b, 0.0), Rect(a - c, -p.tab_reach - c, b + c, 0.0)
             else:
                 rect, notch = Rect(a, 0.0, b, p.tab_reach), Rect(a - c, 0.0, b + c, p.tab_reach + c)
-            out.append(Tab(owner, ("B" if y > 0 else "T") + owner[1], rect, notch))
+            out.append(Tab(owner, ("B" if owner[0] == "T" else "T") + owner[1], rect, notch))
         elif abs(x) < p.tab_trigger:
             a = max(y - half, -lim if y < 0 else 0.0)
             b = min(y + half, 0.0 if y < 0 else lim)
-            if x > 0:
+            if owner[1] == "R":
                 rect, notch = Rect(-p.tab_reach, a, 0.0, b), Rect(-p.tab_reach - c, a - c, 0.0, b + c)
             else:
                 rect, notch = Rect(0.0, a, p.tab_reach, b), Rect(0.0, a - c, p.tab_reach + c, b + c)
-            out.append(Tab(owner, owner[0] + ("L" if x > 0 else "R"), rect, notch))
+            out.append(Tab(owner, owner[0] + ("L" if owner[1] == "R" else "R"), rect, notch))
     return out
 
 

@@ -22,16 +22,19 @@ class Params:
     # ---- panel (owner's measurements) -------------------------------------
     panel_size: float = 192.0
     panel_thickness: float = 14.7
-    # (L, T) of the eight threaded inserts. PROVISIONAL: scaled from a photo, +/- 2 mm.
+    # (L, T) of the eight threaded inserts, from the maker's drawing of this module (the CAD
+    # drawing published for Adafruit product 4732): two rows of three 85 mm either side of the
+    # centre line with the holes 73 mm apart, and one hole on each other side, 85 mm out and
+    # 12 mm off the centre line. The owner confirmed it with calipers on the panel itself.
     inserts_photo: tuple = (
-        (23.0, 9.0),
-        (98.0, 9.5),
-        (172.0, 9.5),
-        (9.5, 83.0),
-        (182.0, 108.0),
-        (19.0, 182.5),
-        (94.0, 182.0),
-        (168.0, 181.5),
+        (23.0, 11.0),
+        (96.0, 11.0),
+        (169.0, 11.0),
+        (11.0, 84.0),
+        (181.0, 108.0),
+        (23.0, 181.0),
+        (96.0, 181.0),
+        (169.0, 181.0),
     )
     # Centres of the connectors, (L, T). PROVISIONAL.
     header_a_photo: tuple = (60.0, 44.0)  # HUB75E header nearer the photo's top (silkscreen J1)

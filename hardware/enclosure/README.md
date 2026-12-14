@@ -89,7 +89,8 @@ Drive them in gently the first time and stop when they seat.
 
 `paper/panel-back-template.pdf` is a true-size drawing of the panel's back:
 the eight screw inserts, the three connectors and the edge that is assumed
-to be at the bottom. Print it on A4 at actual size (100 %), check its 100 mm
+to be at the bottom. The insert positions are settled (see the table of
+measurements below); the connector positions are still estimates. Print it on A4 at actual size (100 %), check its 100 mm
 bar with a ruler, cut it out and lay it on the panel. It checks the same
 things as the four plastic corner templates and costs no filament; its
 instructions are on the sheet. Remake it after changing a measurement with:
@@ -216,7 +217,7 @@ them for you.
 
 | # | What to measure | Parameter | Value now |
 | --- | --- | --- | --- |
-| 1 | Positions of the eight inserts (scaled from a photo, ± 2 mm), including whether the side insert is at 108 or 100 mm | `inserts_photo` | see file; side insert at 108 |
+| 1 | Positions of the eight inserts. **Settled:** taken from the maker's drawing of this module and confirmed with calipers on the panel (rows of three 73 mm apart and 11 mm in from the edge; side inserts 11 mm in and 12 mm off centre) | `inserts_photo` | see file |
 | 2 | That an M3 screw threads into the inserts, and how deep it goes | screw length (M3 × 6) | about 3 mm of the screw goes into the insert |
 | 3 | How far anything on the panel's back stands above its frame | `back_proud` | 1.5 mm |
 | 3 | Where the panel's back is open, and how deep to its circuit board | `open_areas_photo`, `cavity_depth` | see file; 9 mm |

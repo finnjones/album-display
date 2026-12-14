@@ -7,6 +7,11 @@ where it and the text below differ, the model wins):
 
 - The owner asked for STL files only (they slice on another computer), so no
   STEP files are exported and nothing is sliced in Cura.
+- Insert positions now come from the maker's drawing of the module (the CAD
+  drawing published for Adafruit product 4732), which the owner confirmed
+  with calipers after a paper template showed the photo-scaled positions
+  were 1 to 4 mm out. Two inserts sit exactly on the join between corner
+  pieces; each belongs to one piece, whose tab carries it across the join.
 - Two identical feet, each hooking under the frame and holding it 2 mm off
   the shelf, in place of one foot; the cable drops between them.
 - Screw bosses are on the inside of the back plates, reaching into the
@@ -103,26 +108,28 @@ USB-C cable leaving the back and no wiring visible.
   two large areas either side of the bar are open to the circuit board.
 - **8 brass threaded inserts**, believed M3 (unconfirmed). The pattern is
   the same after a 180° turn.
-- Insert positions below are **scaled from a photo, ±2 mm**. Back view,
+- Insert positions below are **from the maker's drawing, confirmed by the
+  owner's calipers** (they replace the photo-scaled estimates). Back view,
   oriented as in the owner's photo (power header in the right half),
   measured from the left and top outer edges:
 
   | Insert | From left | From top |
   | --- | --- | --- |
-  | Top left | 23 | 9 |
-  | Top centre | 98 | 9.5 |
-  | Top right | 172 | 9.5 |
-  | Left side | 9.5 | 83 |
-  | Right side | 182 | 108 |
-  | Bottom left | 19 | 182.5 |
-  | Bottom centre | 94 | 182 |
-  | Bottom right | 168 | 181.5 |
+  | Top left | 23 | 11 |
+  | Top centre | 96 | 11 |
+  | Top right | 169 | 11 |
+  | Left side | 11 | 84 |
+  | Right side | 181 | 108 |
+  | Bottom left | 23 | 181 |
+  | Bottom centre | 96 | 181 |
+  | Bottom right | 169 | 181 |
 
 - Caliper checks so far: outer edge to the near wall of an insert hole is
   **9.05 mm**, so the hole centre is about 10.3 mm in from the edge if the
-  thread is M3. One side insert's centre is about **108 mm** from the far
-  edge (the caliper photo was read as 100.09, but the scaled photo says
-  108; awaiting the owner's confirmation).
+  thread is M3. One side insert's centre is **108 mm** from the far
+  edge (caliper 108.09; the maker's drawing gives 107.85). The owner also
+  measured about 23 mm from the edge to the first insert of a row and about
+  73 mm between neighbours in a row, as the drawing says.
 - Connectors, back view, ±2 mm from the photo. All three have their long
   side running left to right in that view:
   - two HUB75E headers (each about 25 × 10 mm) centred about 60 mm from the
@@ -409,9 +416,8 @@ Under `hardware/enclosure/` in this repo:
 The model can be built and rendered with the provisional numbers above.
 These are needed before printing real parts:
 
-1. **Insert pattern**, by caliper, along the edge with three inserts: outer
-   edge to the first insert's centre; first to second; second to third.
-   Plus confirmation of the side insert reading (108.09 or 100.09).
+1. **Insert pattern:** done. Taken from the maker's drawing and confirmed
+   by caliper (see the table above).
 2. **Thread and depth:** confirm an M3 screw threads in, and how deep it
    goes before bottoming.
 3. **Back clearance:** whether anything on the panel's back (each header's
