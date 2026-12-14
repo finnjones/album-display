@@ -19,6 +19,7 @@ Everything here is generated from one file of measurements,
 | `enclosure/` | The model: layout, corner pieces, cover, feet, test prints, checks. |
 | `build.py` | Runs every check and writes `stl/` and `out/report.txt`. |
 | `render.py` | Makes the preview pictures in `renders/` (runs inside Blender). |
+| `paper_template.py` | Makes `paper/panel-back-template.pdf`, a true-size drawing of the panel's back to print on paper. |
 | `tests/` | Tests for the model and the checks. |
 
 ## Parts to print
@@ -83,6 +84,22 @@ Drive them in gently the first time and stop when they seat.
   chamfered so a squashed first layer does not spoil the fit.
 - The corner pieces print with the back plate on the bed, the cover with its
   flat back on the bed, and each foot lying on the face it stands on.
+
+## Check on paper first
+
+`paper/panel-back-template.pdf` is a true-size drawing of the panel's back:
+the eight screw inserts, the three connectors and the edge that is assumed
+to be at the bottom. Print it on A4 at actual size (100 %), check its 100 mm
+bar with a ruler, cut it out and lay it on the panel. It checks the same
+things as the four plastic corner templates and costs no filament; its
+instructions are on the sheet. Remake it after changing a measurement with:
+
+```powershell
+.venv\Scripts\python.exe paper_template.py
+```
+
+If the paper template agrees with the panel, you can skip the plastic
+templates in step 1 below.
 
 ## Print order, and what to check
 
