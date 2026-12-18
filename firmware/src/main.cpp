@@ -21,6 +21,7 @@
 #include "hw/panel.h"
 #include "hw/provisioning.h"
 #include "hw/setup_qr_hw.h"
+#include "hw/setup_show_hw.h"
 #include "hw/shared_state.h"
 #include "hw/spotify_task.h"
 #include "hw/update_receiver.h"
@@ -66,7 +67,7 @@ Settings loadSettings() {
 }
 
 // Power decision and what the panel shows. Runs every TICK_MS on core 1.
-void tick() {
+void tick(bool showOwns) {
   static bool lastOn = false, lastOnline = false, firstTick = true;
   static PowerReason lastReason = PowerReason::ClockNotSynced;
   static bool lastSetup = false;
@@ -113,8 +114,9 @@ void tick() {
   lastSetup = setupMode;
   firstTick = false;
 
-  PanelTarget t = panelTarget(setupMode, pd.on, hasCover, brightness);
+  PanelTarget t = panelTarget(setupMode, pd.on || setup_show_hw::forcesOn(), hasCover, brightness);
   uint8_t pct = t.brightnessPct;
+  if (showOwns) return;  // the setup show draws and sets brightness itself
   if (update_receiver::active()) {  // an update owns the panel: keep its brightness following power, draw nothing else
     panel::setBrightnessPct(pct);
     return;
@@ -249,6 +251,7 @@ void setup() {
   prov::begin();
   Serial.printf("device name %s\n", prov::deviceName().c_str());
   setup_qr_hw::build();
+  setup_show_hw::begin(gState);
 #endif
 #ifdef SHOW_BENCH
   runShowBench();
@@ -275,9 +278,10 @@ void loop() {
   ota::markGoodIfReady(prov::online());
 
   const uint32_t now = millis();
+  const bool showOwns = setup_show_hw::loop(now);
   if (now - lastTick >= TICK_MS) {
     lastTick = now;
-    tick();
+    tick(showOwns);
   }
-  delay(LOOP_IDLE_MS);
+  delay(showOwns ? 1 : LOOP_IDLE_MS);
 }

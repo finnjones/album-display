@@ -59,7 +59,7 @@ constexpr float SWIRL_FADE_POW = 1.3f;
 constexpr int PULSE_BAND = 24;  // pulse profiles are zero beyond this many quarter pixels
 
 // ---- helpers
-constexpr float TWO_PI = 6.2831853f;
+constexpr float TAU_F = 6.2831853f;
 
 inline int mul255(int a, int b) { return (a * b + 127) / 255; }
 inline int imin(int a, int b) { return a < b ? a : b; }
@@ -127,7 +127,7 @@ void renderRow(const Scene& s, const Source& src, int y, uint8_t* rgb) {
   const int coverShift = imax(0, W - edge);
 
   const float cy = static_cast<float>(y) - 31.5f;
-  const float th = static_cast<float>(s.angle) * (TWO_PI / 65536.f);
+  const float th = static_cast<float>(s.angle) * (TAU_F / 65536.f);
   const bool labelRow = cy > -9.5f && cy < 9.5f;
   float cosT = 1.f, sinT = 0.f;  // label turns with the record: rotate by -th
   if (labelRow) {
@@ -163,7 +163,7 @@ void renderRow(const Scene& s, const Source& src, int y, uint8_t* rgb) {
   const float p1 = static_cast<float>(s.swirl) * (1.f / 256.f);
   const int reach4 = static_cast<int>(4.f * SWIRL_REACH);
   // twist in 1024-per-turn units, per quarter pixel short of the reach
-  const float swirlK = p1 * p1 * SWIRL_TWIST * (1024.f / TWO_PI) / static_cast<float>(reach4);
+  const float swirlK = p1 * p1 * SWIRL_TWIST * (1024.f / TAU_F) / static_cast<float>(reach4);
   const float swirlZoom = 1.f + p1 * SWIRL_ZOOM;
   const int swirlQ = swirling ? static_cast<int>(255.f * powf(1.f - p1, SWIRL_FADE_POW) + 0.5f) : 0;
 

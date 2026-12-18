@@ -89,7 +89,7 @@ void Show::enter(State s, uint32_t atMs) {
 }
 
 void Show::beginShow(uint32_t atMs) {
-  *this = Show();  // a new show starts a new clock: angle 0, swirl 0, nothing remembered
+  *this = Show();  // a fresh show starts a fresh clock: angle 0, swirl 0, nothing remembered
   swirlStart_ = atMs;
   enter(State::Swirl, atMs);
 }

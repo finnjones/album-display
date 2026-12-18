@@ -46,6 +46,10 @@ std::atomic<bool> evOk{false};       // credentials from the app connected
 std::atomic<uint32_t> evOkMs{0};
 std::atomic<uint32_t> keyReadMs{0};
 std::atomic<bool> evRestore{false};  // a failed attempt left bad credentials: restore the old network
+// One-shot latches for the setup show (read and cleared by the take...() functions below).
+std::atomic<bool> evShowCreds{false};
+std::atomic<bool> evShowOk{false};
+std::atomic<bool> evShowFail{false};
 
 // loop()-task state.
 bool gBegun = false;
@@ -107,9 +111,11 @@ void onProvEvent(void*, network_prov_cb_event_t event, void*) {
   switch (event) {
     case NETWORK_PROV_WIFI_CRED_RECV:
       evPending = true;
+      evShowCreds = true;
       break;
     case NETWORK_PROV_WIFI_CRED_FAIL:
       evPending = false;
+      evShowFail = true;
       network_prov_mgr_reset_wifi_sm_state_on_failure();  // let the app resend; hotspot stays up
       evRestore = true;  // loop() puts the old saved network back (the reset clears credentials)
       break;
@@ -117,6 +123,7 @@ void onProvEvent(void*, network_prov_cb_event_t event, void*) {
       evPending = false;
       evOkMs = millis();
       evOk = true;
+      evShowOk = true;
       break;
     case NETWORK_PROV_END:
       evEnd = true;
@@ -157,6 +164,9 @@ void startHotspot(uint32_t now) {
   evRestore = false;
   evPending = false;
   evOk = false;
+  evShowCreds = false;
+  evShowOk = false;
+  evShowFail = false;
   keyReadMs = 0;
   gStopRequested = false;
 
@@ -197,6 +207,9 @@ const std::string& apPassword() { return gSecrets.apPassword; }
 bool online() { return gOnline; }
 bool hotspotUp() { return gHotspot; }
 bool hasSavedWifi() { return hasSavedCredentials(); }
+bool takeCredsReceived() { return evShowCreds.exchange(false); }
+bool takeJoinOk() { return evShowOk.exchange(false); }
+bool takeJoinFailed() { return evShowFail.exchange(false); }
 void setBeforeHotspot(void (*fn)()) { gBeforeHotspot = fn; }
 
 // Modem sleep (the default) made pings and OTA uploads time out; the device is mains-powered.

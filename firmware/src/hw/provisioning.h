@@ -30,6 +30,12 @@ const std::string& deviceName();
 const std::string& setupCode();
 const std::string& apPassword();
 
+// Events for the setup show, each true once per event (and cleared when it is read); all three are
+// cleared when the hotspot starts. Credentials received from the app / the join worked / the join failed.
+bool takeCredsReceived();
+bool takeJoinOk();
+bool takeJoinFailed();
+
 // Erases Wi-Fi credentials, the "album" NVS namespace and the cached cover, then restarts.
 void factoryReset();
 
