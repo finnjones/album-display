@@ -12,6 +12,7 @@
 #include "core/ota_policy.h"
 #include "hw/dev_log.h"
 #include "hw/provisioning.h"
+#include "hw/setup_show_hw.h"
 #include "hw/web_api.h"
 #ifndef RELEASE_BUILD
 #include "secrets.h"
@@ -61,6 +62,7 @@ void begin() {
   ArduinoOTA.setMdnsEnabled(false);  // prov owns mDNS (hostname albumdisplay)
   ArduinoOTA.onStart([]() {
     gUploading.store(true);
+    setup_show_hw::onUpdateStarted();  // ArduinoOTA.handle() runs in the main loop, no lock held
     Serial.println("ota: upload started, Spotify polling paused");
   });
 #ifdef DEV_LOG_KEY

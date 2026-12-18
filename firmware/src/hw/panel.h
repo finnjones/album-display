@@ -11,7 +11,7 @@ namespace panel {
 enum class Pattern { Placeholder, Setup };
 
 // What the frame buffers hold (the last thing drawn).
-enum class Shown { Nothing, Placeholder, Setup, Cover };
+enum class Shown { Nothing, Placeholder, Setup, Cover, Show };
 
 class Lock {
  public:
@@ -43,6 +43,13 @@ void showPattern(Pattern p);
 // Draws the first-time setup QR (white code and quiet zone on black) from a row-major module bit
 // array (see core/setup_qr.h), then flips when double-buffered. Sets Shown::Setup.
 void showSetupQr(const uint8_t* bits, int modules);
+
+// Fills one row: rgb points at 64 RGB triples.
+using RowFn = void (*)(void* ctx, int y, uint8_t* rgb);
+
+// Draws a whole frame row by row into the back buffer, then flips (double-buffered) so it appears in
+// one clean frame. Takes the panel lock. Sets Shown::Show. Does nothing without a driver.
+void drawFrame(RowFn fn, void* ctx);
 
 Shown shown();
 

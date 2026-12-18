@@ -90,6 +90,27 @@ stays at the old number.
 The key line printed at boot (`prov: device key ...`) is written to the hardware serial only and
 never appears in `/log`.
 
+## Development builds only: `POST /dev/show`
+
+> **Development builds only.** Like `/log`, this route exists only in firmware built with
+> `-DDEV_LOG_KEY`. Release builds answer `404`. It is not part of the app contract.
+
+Plays the setup show (the record-player animation) on a display that is already set up, so it can
+be watched repeatedly. It shows the setup code for 2 s, then runs scripted events: the swirl, a
+successful Wi-Fi join, the Spotify link, and the saved cover slides in at the end. The real Wi-Fi
+and Spotify state is ignored while it runs. Nothing is saved, but when it ends the saved cover is drawn
+again through the normal path, which republishes it and clears the title until the next Spotify poll;
+with no saved cover the display publishes "no cover".
+
+| Request | Response |
+|---|---|
+| `POST /dev/show` | `204` (no body) when the replay started. Needs `X-Device-Key` like every other route (`401` otherwise). |
+| `POST /dev/show?fail=1` | Same, but the Wi-Fi join fails: the record winds down and stops, then the normal picture comes back. |
+
+| Status | `error` | When |
+|---|---|---|
+| `409` | `busy` | A show or replay is already running, the setup hotspot is up, or an update is in progress |
+
 ## Development builds only: ArduinoOTA
 
 Development builds (`-e esp32dev`) also run ArduinoOTA for bench flashing over the network. Release

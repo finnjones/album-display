@@ -18,6 +18,7 @@
 #include "hw/ota.h"
 #include "hw/panel.h"
 #include "hw/provisioning.h"
+#include "hw/setup_show_hw.h"
 #include "hw/update_receiver.h"
 #include "hw/wallclock.h"
 
@@ -184,6 +185,7 @@ void handlePower() {
     sendError(400, "mode must be on, off or auto");
     return;
   }
+  setup_show_hw::onPowerCommand();  // no StateLock held here
   gServer.send(204);
 }
 
@@ -276,6 +278,7 @@ void startUpdate() {
   // sets it back to 5 s for the next request. Flash erases can stall Wi-Fi for seconds.
   gServer.client().setTimeout(update_policy::STALL_MS);
   ota::setUploading(true);
+  setup_show_hw::onUpdateStarted();  // ends the show (may blank its frame) before the progress bar is drawn
   panel::showUpdateProgress(0);
   Serial.printf("update: receiving %u bytes\n", (unsigned)gUpd.total);
 }
@@ -355,6 +358,17 @@ void handleLog() {
   gServer.sendContent("");  // end of the chunked body
   if (clearAfter) devlog::clear();
 }
+
+// Dev builds only. Plays the setup show with scripted events on a display that is already set up.
+// ?fail=1 plays the failed-join run. 204 started, 409 busy.
+void handleDevShow() {
+  if (!authorized()) return;
+  if (!setup_show_hw::startReplay(gServer.arg("fail") == "1")) {
+    sendError(409, "busy");
+    return;
+  }
+  gServer.send(204);
+}
 #endif
 
 void handleNotFound() { sendError(404, "not found"); }
@@ -379,6 +393,7 @@ void begin(SharedState& state) {
   gServer.on("/update", HTTP_POST, handleUpdate, handleUpdateRaw);
 #ifdef DEV_LOG_KEY
   gServer.on("/log", HTTP_GET, handleLog);
+  gServer.on("/dev/show", HTTP_POST, handleDevShow);
 #endif
   gServer.onNotFound(handleNotFound);
 }
