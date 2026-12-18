@@ -32,10 +32,53 @@ The owner watched run 2 on the panel: no tearing or flicker seen.
 Measurement note: the brightness average includes one call that changes nothing (the first), so the
 average reads slightly low; the max is unaffected.
 
-## Heap baseline
+## Not measured (display sealed in its enclosure)
 
-Not taken yet (needs one first-time setup on firmware without the show). To be filled in before the
-show is first flashed.
+On 2026-12-18 the display was closed into its enclosure before the remaining bench steps, so there is
+no USB or serial access. These were therefore NOT measured or checked on the device:
+
+- The heap baseline during a setup without the show, and so the heap low-water during setup against
+  the 2 KB budget.
+- The slowest frame in the real show (only the renderer's test patterns were timed, above).
+- The timeline of `show:` log lines in a real setup.
+- The developer replay (`POST /dev/show`): it was never run on the panel.
+- Colour and brightness levels: they were not tuned on the panel.
+- The cover hand-off between the two tasks, the 6 s cap, an update or power command in the middle of
+  the show, the 10-minute and 30-second timeouts, a rejected Spotify link, and the app's Home screen
+  reading "off" during the 2 lit minutes.
+
+Everything under `firmware/src/hw/` that this feature added was reviewed task by task and as a whole
+branch, and builds, but has not run on the panel as a whole.
+
+## What was checked without the device
+
+- Native tests: 212 passed, 1 skipped.
+- Both firmware builds (`esp32dev` and `release`) succeed.
+- The whole-branch review on 2026-12-18 found no crash, hang, deadlock or update-blocking problem.
+
+## What to watch in the first real setup
+
+Suggested: one run with a wrong Wi-Fi password first, then one with the right one.
+
+1. The cover should slide out of the sleeve. If it appears with no slide, or the record spins for about
+   6 s and the cover then pops in, the hand-off fell back.
+2. No flicker or banding while the code swirls, and no step in brightness when the swirl starts or when
+   the code returns after a wrong password.
+3. The hand-overs: the code to the first swirl frame looks identical; after a wrong password the code
+   comes back still, at its usual dim level; the cover does not flash or jump when the slide ends.
+4. After the needle drops, the cover should arrive within a few seconds. A 30 s wait and then a fade
+   means nothing was playing or recently played, or polling did not start.
+5. The app finishes setup the first time with no error.
+6. The cover stays lit for 2 minutes even outside schedule hours.
+7. The grooves may read too dark or too light on the real panel.
+
+## Owner's run
+
+Not yet filled in.
+
+- Date:
+- Release:
+- What was seen (in the owner's words):
 
 ## Flashing this board over USB (note for later device steps)
 

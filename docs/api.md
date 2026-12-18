@@ -98,7 +98,9 @@ never appears in `/log`.
 Plays the setup show (the record-player animation) on a display that is already set up, so it can
 be watched repeatedly. It shows the setup code for 2 s, then runs scripted events: the swirl, a
 successful Wi-Fi join, the Spotify link, and the saved cover slides in at the end. The real Wi-Fi
-and Spotify state is ignored while it runs and nothing is changed or saved.
+and Spotify state is ignored while it runs. Nothing is saved, but when it ends the saved cover is drawn
+again through the normal path, which republishes it and clears the title until the next Spotify poll;
+with no saved cover the display publishes "no cover".
 
 | Request | Response |
 |---|---|

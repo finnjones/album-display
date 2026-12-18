@@ -113,6 +113,10 @@ Rules that go with the table:
   1.8 s) by a steady 3 s ramp that begins with the swirl.
 - **The show starts only from the code.** It begins when Wi-Fi details arrive while the panel is in first-time setup
   mode. Change Wi-Fi through the fallback hotspot shows no code and so never starts it.
+  *Review note, 2026-12-18: unverified, and probably false. With the fallback hotspot up, the saved station
+  details are likely absent from RAM, so the code is shown and new Wi-Fi details then start the show.
+  The outcomes are harmless: with an existing Spotify link and the same song playing, the record turns
+  for 30 s, fades, and the cover is reloaded; with a wrong password the old network is restored.*
 - **It lives in memory only.** A restart in the middle of setup comes back to today's behaviour for whatever was
   saved (the code if no Wi-Fi was saved, otherwise the normal screens).
 - **The show counts as "on", for the panel and for Spotify** (the owner's decision, 2026-12-11: "Cover, then
