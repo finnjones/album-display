@@ -18,8 +18,8 @@ using setup_show::State;
 
 constexpr uint32_t FRAME_MS = 33;
 
-// Everything below is read and written only under panel::Lock, except gActive and gOwns, which are
-// written under it and only read outside it as a hint (a stale value costs at most one frame).
+// Everything below is read and written only under panel::Lock, except gActive, which is
+// written under it and only read outside it as a hint.
 setup_show::Show gShow;
 SharedState* gState = nullptr;
 const uint16_t* gCoverPx = nullptr;  // held for the sleeve slide; valid from offerCover until Sleeve ends
@@ -30,7 +30,6 @@ State gLastState = State::Idle;  // the state last logged and acted on
 uint16_t gSlowestMs = 0;
 bool gFrameFresh = false;  // the next frame is the show's first: draw it at once
 volatile bool gActive = false;  // the show is neither Idle nor Done
-volatile bool gOwns = false;    // the show was drawing after the last advance
 
 struct RowCtx {
   const show_render::Scene* scene;
@@ -87,7 +86,6 @@ Note settle(bool wasHeld) {
   }
   if (!gShow.holdsCover()) clearCover();
   gActive = st != State::Idle && st != State::Done;
-  gOwns = gShow.drawing();
   return n;
 }
 
@@ -104,6 +102,7 @@ void report(const Note& n) {
 void begin(SharedState& state) { gState = &state; }
 
 bool loop(uint32_t nowMs) {
+  (void)nowMs;  // the show is driven by a millis() read under the panel lock
   // Consumed every iteration so no event waits for a frame (the show remembers them).
   const bool creds = prov::takeCredsReceived();
   const bool joinOk = prov::takeJoinOk();
@@ -111,7 +110,6 @@ bool loop(uint32_t nowMs) {
   const bool events = creds || joinOk || joinFailed;
   if (!gState) return false;
   if (!events && !gActive) return false;  // Idle or Done, nothing arrived: exactly as before the show
-  if (!events && gOwns && nowMs - gLastFrameMs < FRAME_MS && !gFrameFresh) return true;  // between frames
 
   Note note;
   bool owns;
@@ -119,27 +117,36 @@ bool loop(uint32_t nowMs) {
     panel::Lock lock;
     const uint32_t now = millis();  // read under the lock: the Spotify task uses the same clock under it
     const bool wasHeld = gShow.holdsCover();
-    if (creds && panel::shown() == panel::Shown::Setup && setup_qr_hw::modules() > 0) {
-      gShow.credsReceived(now);
-      if (gShow.state() != State::Idle) {
-        gFrameFresh = true;
-        gSlowestMs = 0;
+    if (creds) {
+      // A show starts from the code; a second attempt during Wind down is remembered by the show,
+      // which restarts itself when Wind down ends. Otherwise the event is consumed and ignored.
+      const State st = gShow.state();
+      const bool starts = st == State::Idle && panel::shown() == panel::Shown::Setup && setup_qr_hw::modules() > 0;
+      if (starts || st == State::WindDown) {
+        gShow.credsReceived(now);
+        if (starts && gShow.state() != State::Idle) {
+          gFrameFresh = true;
+          gSlowestMs = 0;
+        }
       }
-    }  // otherwise consumed and ignored
+    }
     if (joinOk) gShow.joinOk();
     if (joinFailed) gShow.joinFailed();
     if (gShow.state() != State::Idle && gShow.state() != State::Done) {
       Link l = Link::None;
-      uint8_t saved;
       {
-        StateLock sl(*gState);
+        StateLock sl(*gState);  // only copies the link value
         if (gState->link == LinkStatus::Linked) l = Link::Linked;
         else if (gState->link == LinkStatus::NeedsRelink) l = Link::Rejected;
-        saved = gState->settings.brightness;
       }
       gShow.setLink(l);
       gShow.advance(now);
       if (gShow.drawing() && (gFrameFresh || now - gLastFrameMs >= FRAME_MS)) {
+        uint8_t saved;
+        {
+          StateLock sl(*gState);
+          saved = gState->settings.brightness;
+        }
         show_render::Scene sc = gShow.scene(now);
         if (!gCoverPx) sc.sleeve = 0;  // never read a cover that is not there
         const show_render::Source src{setup_qr_hw::bits(), setup_qr_hw::modules(), gCoverPx};

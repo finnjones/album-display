@@ -17,7 +17,7 @@ void begin(SharedState& state);
 // Main loop, every iteration. Feeds events to the show, and while it is drawing, draws one frame
 // when 33 ms have passed since the last. Returns true while the show owns the panel: the caller
 // must then draw nothing and leave brightness alone. nowMs is only used to decide cheaply whether
-// anything is due; the show itself is driven by a millis() read under the panel lock.
+// anything is due (unused now: the show reads millis() under the panel lock).
 bool loop(uint32_t nowMs);
 
 // Any task. Needle drop to the end of Lit: the display counts as on.
