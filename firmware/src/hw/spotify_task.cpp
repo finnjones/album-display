@@ -20,6 +20,7 @@
 #include "hw/nvs_store.h"
 #include "hw/ota.h"
 #include "hw/panel.h"
+#include "hw/setup_show_hw.h"
 
 namespace spotify_task {
 namespace {
@@ -107,6 +108,7 @@ void publishLink() {
 
 // Draws px and publishes it as the current cover, as one step against the main loop's drawing.
 void showCover(const uint16_t* px, const std::string& id, const std::string& title) {
+  if (setup_show_hw::presentCover(px, id, title)) return;  // the setup show slid it in and published it
   panel::Lock pl;
   panel::draw565(px);
   StateLock lock(*gS);
@@ -381,7 +383,7 @@ void taskMain(void*) {
       {
         StateLock lock(*gS);
         online = gS->online;
-        on = gS->lastPower.on;
+        on = gS->lastPower.on || setup_show_hw::forcesOn();
       }
       const bool linked = gSpotify->status() == LinkStatus::Linked;
       // Panel off -> NO_POLL (spec: no polling while the schedule has the panel off).

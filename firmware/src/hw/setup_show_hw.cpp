@@ -19,6 +19,8 @@ using setup_show::Link;
 using setup_show::State;
 
 constexpr uint32_t FRAME_MS = 33;
+constexpr uint32_t WAIT_STEP_MS = 50;         // presentCover re-checks this often
+constexpr uint32_t COVER_WAIT_MAX_MS = 6000;  // and gives up after this long
 
 // Everything below is read and written only under panel::Lock, except gActive and gForcesOn, which
 // are written under it and may be read by anyone.
@@ -27,6 +29,7 @@ SharedState* gState = nullptr;
 const uint16_t* gCoverPx = nullptr;  // held for the sleeve slide; valid from offerCover until Sleeve ends
 const std::string* gCoverId = nullptr;
 const std::string* gCoverTitle = nullptr;
+bool gCoverPublished = false;  // publishCover drew and published the held cover; presentCover consumes it
 uint32_t gLastFrameMs = 0;
 State gLastState = State::Idle;  // the state last logged and acted on
 uint16_t gSlowestMs = 0;
@@ -62,6 +65,7 @@ void publishCover() {
   gState->hasCover = true;
   gState->coverId = *gCoverId;
   gState->title = *gCoverTitle;
+  gCoverPublished = true;
 }
 
 // Brings the device in line with the show's state after anything may have changed it. wasHeld is
@@ -153,8 +157,10 @@ bool loop(uint32_t nowMs) {
           saved = gState->settings.brightness;
         }
         show_render::Scene sc = gShow.scene(now);
-        if (!gCoverPx) sc.sleeve = 0;  // never read a cover that is not there
-        const show_render::Source src{setup_qr_hw::bits(), setup_qr_hw::modules(), gCoverPx};
+        // Read the cover only while the show holds it and the pointer is set (the buffer rule).
+        const uint16_t* cover = gShow.holdsCover() ? gCoverPx : nullptr;
+        if (!cover) sc.sleeve = 0;
+        const show_render::Source src{setup_qr_hw::bits(), setup_qr_hw::modules(), cover};
         panel::setBrightnessPct(gShow.brightnessPct(now, saved));
         RowCtx ctx{&sc, &src};
         panel::drawFrame(rowFn, &ctx);
@@ -173,8 +179,58 @@ bool loop(uint32_t nowMs) {
 
 bool forcesOn() { return gForcesOn.load(); }
 
-bool presentCover(const uint16_t*, const std::string&, const std::string&) {
-  return false;  // the offer and its waiting loop are written in the next task
+bool presentCover(const uint16_t* px, const std::string& id, const std::string& title) {
+  if (!gState) return false;
+  Note note;
+  bool taken = false;
+  {
+    panel::Lock lock;
+    const uint32_t now = millis();  // read under the lock, like every call into the show
+    const bool wasHeld = gShow.holdsCover();
+    taken = gShow.offerCover(now);
+    if (taken) {
+      gCoverPx = px;
+      gCoverId = &id;
+      gCoverTitle = &title;
+      gCoverPublished = false;
+    }
+    // A refusal may have ended the show (and blanked a show frame); the caller draws the cover.
+    note = settle(wasHeld);
+  }
+  report(note);
+  if (!taken) return false;
+
+  // From here the main loop draws the slide from px and publishes the cover when it ends. It reads px
+  // only in a panel::Lock section with gCoverPx set and holdsCover() true; gCoverPx is cleared only in a
+  // panel::Lock section (settle, or here), so once this function returns the main loop cannot read px.
+  // The wait is vTaskDelay, not ulTaskNotifyTake: taking the notification would swallow a wake-up
+  // (a link request, a power change) meant for the Spotify task's own loop.
+  const uint32_t start = millis();
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(WAIT_STEP_MS));
+    bool done = false, published = false;
+    {
+      panel::Lock lock;
+      const uint32_t now = millis();
+      if (!gCoverPx) {  // the slide ended, or an update, the end of the show or the like cleared it
+        done = true;
+        published = gCoverPublished;
+        gCoverPublished = false;
+      } else if (now - start >= COVER_WAIT_MAX_MS) {
+        // Gave up: Lit without a publish (wasHeld false, so settle does not draw the cover), pointers
+        // cleared in this section, and the caller draws the cover as it always has.
+        gShow.abandonCover(now);
+        note = settle(false);
+        clearCover();
+        gCoverPublished = false;
+        done = true;
+      }
+    }
+    if (done) {
+      report(note);
+      return published;
+    }
+  }
 }
 
 void onUpdateStarted() {

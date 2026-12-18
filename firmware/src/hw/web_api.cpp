@@ -18,6 +18,7 @@
 #include "hw/ota.h"
 #include "hw/panel.h"
 #include "hw/provisioning.h"
+#include "hw/setup_show_hw.h"
 #include "hw/update_receiver.h"
 #include "hw/wallclock.h"
 
@@ -184,6 +185,7 @@ void handlePower() {
     sendError(400, "mode must be on, off or auto");
     return;
   }
+  setup_show_hw::onPowerCommand();  // no StateLock held here
   gServer.send(204);
 }
 
@@ -276,6 +278,7 @@ void startUpdate() {
   // sets it back to 5 s for the next request. Flash erases can stall Wi-Fi for seconds.
   gServer.client().setTimeout(update_policy::STALL_MS);
   ota::setUploading(true);
+  setup_show_hw::onUpdateStarted();  // ends the show (may blank its frame) before the progress bar is drawn
   panel::showUpdateProgress(0);
   Serial.printf("update: receiving %u bytes\n", (unsigned)gUpd.total);
 }
