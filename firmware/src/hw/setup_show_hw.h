@@ -35,4 +35,16 @@ bool presentCover(const uint16_t* px, const std::string& id, const std::string& 
 void onUpdateStarted();
 void onPowerCommand();   // main loop task (web API)
 
+#ifdef DEV_LOG_KEY
+// Development builds only. Main loop task (web API): takes panel::Lock, so call it with no SharedState
+// lock held. Starts a replay of the setup show on a display that is already set up: the code for 2000 ms,
+// then scripted events (join OK at +1000 ms after the swirl starts, or with fail a failed join at +3000;
+// the link at +8000), and the saved cover slides in at the end. While a replay runs the real provisioning
+// and link inputs are ignored. It ends (show forced to Done, no 2 minute Lit) when the sleeve finishes,
+// the show times out or an update starts; a failed run ends when the record has stopped, and the panel
+// is left for tick() to repaint. Returns false, and starts nothing, when a show or replay is running, the
+// setup hotspot is up, an update is in progress, or there is no setup code to draw.
+bool startReplay(bool fail);
+#endif
+
 }  // namespace setup_show_hw

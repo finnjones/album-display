@@ -358,6 +358,17 @@ void handleLog() {
   gServer.sendContent("");  // end of the chunked body
   if (clearAfter) devlog::clear();
 }
+
+// Dev builds only. Plays the setup show with scripted events on a display that is already set up.
+// ?fail=1 plays the failed-join run. 204 started, 409 busy.
+void handleDevShow() {
+  if (!authorized()) return;
+  if (!setup_show_hw::startReplay(gServer.arg("fail") == "1")) {
+    sendError(409, "busy");
+    return;
+  }
+  gServer.send(204);
+}
 #endif
 
 void handleNotFound() { sendError(404, "not found"); }
@@ -382,6 +393,7 @@ void begin(SharedState& state) {
   gServer.on("/update", HTTP_POST, handleUpdate, handleUpdateRaw);
 #ifdef DEV_LOG_KEY
   gServer.on("/log", HTTP_GET, handleLog);
+  gServer.on("/dev/show", HTTP_POST, handleDevShow);
 #endif
   gServer.onNotFound(handleNotFound);
 }

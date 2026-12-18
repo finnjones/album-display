@@ -11,6 +11,10 @@
 #include "hw/panel.h"
 #include "hw/provisioning.h"
 #include "hw/setup_qr_hw.h"
+#ifdef DEV_LOG_KEY
+#include "hw/ota.h"
+#include "hw/update_receiver.h"
+#endif
 
 namespace setup_show_hw {
 namespace {
@@ -36,6 +40,25 @@ uint16_t gSlowestMs = 0;
 bool gFrameFresh = false;  // the next frame is the show's first: draw it at once
 std::atomic<bool> gActive{false};    // the show is neither Idle nor Done
 std::atomic<bool> gForcesOn{false};  // mirror of gShow.forcesOn(), for any task with any lock held
+
+#ifdef DEV_LOG_KEY
+// The development replay (startReplay). Fields other than `on` are read and written only under
+// panel::Lock; `on` is written under it and read by the main loop before it takes the lock.
+constexpr uint32_t REPLAY_QR_MS = 2000;        // the code, still, before the swirl
+constexpr uint32_t REPLAY_JOIN_OK_MS = 1000;   // after the swirl starts
+constexpr uint32_t REPLAY_JOIN_FAIL_MS = 3000;
+constexpr uint32_t REPLAY_LINK_MS = 8000;
+struct Replay {
+  std::atomic<bool> on{false};
+  bool fail = false;
+  bool running = false;      // credsReceived sent: startMs is now the swirl's start
+  bool joinSent = false;
+  bool linked = false;       // the scripted link level
+  bool reloadAsked = false;  // the saved cover has been asked for
+  uint32_t startMs = 0;      // the request, then the swirl's start
+};
+Replay gReplay;
+#endif
 
 struct RowCtx {
   const show_render::Scene* scene;
@@ -82,7 +105,11 @@ Note settle(bool wasHeld) {
     if ((st == State::Idle || st == State::Done) && panel::shown() == panel::Shown::Show) {
       // The last thing on the panel is a show frame: put back what belongs there. Anything else on
       // the panel (a cover the Spotify task has just drawn) is left alone.
-      if (st == State::Idle) {  // wind down finished: the code again
+      if (st == State::Idle
+#ifdef DEV_LOG_KEY
+          && !gReplay.on.load()  // a replay is not a real setup: tick() repaints the normal content
+#endif
+      ) {  // wind down finished: the code again
         if (setup_qr_hw::modules() > 0) panel::showSetupQr(setup_qr_hw::bits(), setup_qr_hw::modules());
         panel::setBrightnessPct(SETUP_BRIGHTNESS_PCT);
       } else {  // done: the next tick() repaints the cover, placeholder or code
@@ -97,6 +124,37 @@ Note settle(bool wasHeld) {
   gForcesOn = on;
   return n;
 }
+
+#ifdef DEV_LOG_KEY
+// One step of the replay script. Panel lock held; the show is Idle until the code has been shown.
+void replayStep(uint32_t now) {
+  Replay& r = gReplay;
+  if (!r.running) {
+    if (now - r.startMs < REPLAY_QR_MS) return;
+    gShow.credsReceived(now);  // the first swirl frame comes from the same code bits
+    gFrameFresh = true;
+    gSlowestMs = 0;
+    r.running = true;
+    r.startMs = now;
+    return;
+  }
+  const uint32_t t = now - r.startMs;
+  if (!r.joinSent && t >= (r.fail ? REPLAY_JOIN_FAIL_MS : REPLAY_JOIN_OK_MS)) {
+    r.joinSent = true;
+    if (r.fail) gShow.joinFailed();
+    else gShow.joinOk();
+  }
+  if (!r.fail && t >= REPLAY_LINK_MS) r.linked = true;
+  if (!r.reloadAsked && gShow.state() == State::Playing) {
+    r.reloadAsked = true;  // the Spotify task redraws the saved cover; presentCover hands it to the show
+    {
+      StateLock sl(*gState);
+      gState->coverReloadPending = true;
+    }
+    wakeWorker(*gState);
+  }
+}
+#endif
 
 void report(const Note& n) {
   if (!n.changed) return;
@@ -113,19 +171,33 @@ void begin(SharedState& state) { gState = &state; }
 bool loop(uint32_t nowMs) {
   (void)nowMs;  // the show is driven by a millis() read under the panel lock
   // Consumed every iteration so no event waits for a frame (the show remembers them).
-  const bool creds = prov::takeCredsReceived();
-  const bool joinOk = prov::takeJoinOk();
-  const bool joinFailed = prov::takeJoinFailed();
+  bool creds = prov::takeCredsReceived();
+  bool joinOk = prov::takeJoinOk();
+  bool joinFailed = prov::takeJoinFailed();
+#ifdef DEV_LOG_KEY
+  const bool replaying = gReplay.on.load();
+  if (replaying) creds = joinOk = joinFailed = false;  // consumed so they cannot fire later, not forwarded
+#endif
   const bool events = creds || joinOk || joinFailed;
   if (!gState) return false;
-  if (!events && !gActive) return false;  // Idle or Done, nothing arrived: exactly as before the show
+  if (!events && !gActive
+#ifdef DEV_LOG_KEY
+      && !replaying
+#endif
+  ) return false;  // Idle or Done, nothing arrived: exactly as before the show
 
-  Note note;
+  Note note, note2;
   bool owns;
+#ifdef DEV_LOG_KEY
+  bool replayEnded = false;
+#endif
   {
     panel::Lock lock;
     const uint32_t now = millis();  // read under the lock: the Spotify task uses the same clock under it
     const bool wasHeld = gShow.holdsCover();
+#ifdef DEV_LOG_KEY
+    if (gReplay.on.load()) replayStep(now);
+#endif
     if (creds) {
       // A show starts from the code; a second attempt during Wind down is remembered by the show,
       // which restarts itself when Wind down ends. Otherwise the event is consumed and ignored.
@@ -143,6 +215,11 @@ bool loop(uint32_t nowMs) {
     if (joinFailed) gShow.joinFailed();
     if (gShow.state() != State::Idle && gShow.state() != State::Done) {
       Link l = Link::None;
+#ifdef DEV_LOG_KEY
+      if (gReplay.on.load()) {
+        if (gReplay.linked) l = Link::Linked;  // the script's link, not the real one
+      } else
+#endif
       {
         StateLock sl(*gState);  // only copies the link value
         if (gState->link == LinkStatus::Linked) l = Link::Linked;
@@ -172,8 +249,29 @@ bool loop(uint32_t nowMs) {
     }
     note = settle(wasHeld);
     owns = gShow.drawing();
+#ifdef DEV_LOG_KEY
+    if (gReplay.on.load() && gReplay.running) {
+      State st = gShow.state();
+      if (st == State::Lit) {  // the slide is over and the cover is published: no 2 lit minutes
+        gShow.updateStarted();  // Lit -> Done; settle leaves the cover on the panel
+        note2 = settle(false);
+        st = gShow.state();
+      }
+      if (st == State::Idle || st == State::Done) {
+        gReplay.on = false;
+        gReplay.running = false;
+        replayEnded = true;
+      }
+    } else if (gReplay.on.load()) {
+      owns = true;  // the code is on the panel for its 2000 ms: tick() must not repaint over it
+    }
+#endif
   }
   report(note);
+  report(note2);
+#ifdef DEV_LOG_KEY
+  if (replayEnded) Serial.println("show: replay ended");
+#endif
   return owns;
 }
 
@@ -238,6 +336,10 @@ void onUpdateStarted() {
   Note note;
   {
     panel::Lock lock;
+#ifdef DEV_LOG_KEY
+    gReplay.on = false;  // updateStarted below ends a running show; a replay still on the code just stops
+    gReplay.running = false;
+#endif
     const bool wasHeld = gShow.holdsCover();
     gShow.updateStarted();
     note = settle(wasHeld);
@@ -257,5 +359,29 @@ void onPowerCommand() {
   }
   report(note);
 }
+
+#ifdef DEV_LOG_KEY
+bool startReplay(bool fail) {
+  if (!gState) return false;
+  {
+    panel::Lock lock;
+    if (gReplay.on.load() || gActive.load()) return false;
+    if (prov::hotspotUp() || update_receiver::active() || ota::uploading()) return false;
+    if (setup_qr_hw::modules() <= 0) return false;
+    gShow = setup_show::Show();  // a finished show stays Done: start from a fresh one
+    gLastState = State::Idle;
+    clearCover();
+    gCoverPublished = false;
+    gReplay.fail = fail;
+    gReplay.running = gReplay.joinSent = gReplay.linked = gReplay.reloadAsked = false;
+    gReplay.startMs = millis();  // read under the lock, like every call into the show
+    gReplay.on = true;
+    panel::showSetupQr(setup_qr_hw::bits(), setup_qr_hw::modules());  // drawn once; loop() owns the panel
+    panel::setBrightnessPct(SETUP_BRIGHTNESS_PCT);
+  }
+  Serial.printf("show: replay started%s\n", fail ? " (failing join)" : "");
+  return true;
+}
+#endif
 
 }  // namespace setup_show_hw
