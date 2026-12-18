@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <esp_heap_caps.h>
 
+#include <atomic>
+
 #include "core/display_policy.h"
 #include "core/setup_show.h"
 #include "core/show_render.h"
@@ -18,8 +20,8 @@ using setup_show::State;
 
 constexpr uint32_t FRAME_MS = 33;
 
-// Everything below is read and written only under panel::Lock, except gActive, which is
-// written under it and only read outside it as a hint.
+// Everything below is read and written only under panel::Lock, except gActive and gForcesOn, which
+// are written under it and may be read by anyone.
 setup_show::Show gShow;
 SharedState* gState = nullptr;
 const uint16_t* gCoverPx = nullptr;  // held for the sleeve slide; valid from offerCover until Sleeve ends
@@ -29,7 +31,8 @@ uint32_t gLastFrameMs = 0;
 State gLastState = State::Idle;  // the state last logged and acted on
 uint16_t gSlowestMs = 0;
 bool gFrameFresh = false;  // the next frame is the show's first: draw it at once
-volatile bool gActive = false;  // the show is neither Idle nor Done
+std::atomic<bool> gActive{false};    // the show is neither Idle nor Done
+std::atomic<bool> gForcesOn{false};  // mirror of gShow.forcesOn(), for any task with any lock held
 
 struct RowCtx {
   const show_render::Scene* scene;
@@ -71,7 +74,6 @@ Note settle(bool wasHeld) {
     n.changed = true;
     n.state = st;
     n.slowestMs = gSlowestMs;
-    if (st == State::NeedleDrop) wakeWorker(*gState);  // poll at once
     if (wasHeld && !gShow.holdsCover() && st == State::Lit) publishCover();
     if ((st == State::Idle || st == State::Done) && panel::shown() == panel::Shown::Show) {
       // The last thing on the panel is a show frame: put back what belongs there. Anything else on
@@ -86,6 +88,9 @@ Note settle(bool wasHeld) {
   }
   if (!gShow.holdsCover()) clearCover();
   gActive = st != State::Idle && st != State::Done;
+  const bool on = gShow.forcesOn();
+  if (on && !gForcesOn.load()) wakeWorker(*gState);  // false -> true: the Spotify task polls at once
+  gForcesOn = on;
   return n;
 }
 
@@ -166,10 +171,7 @@ bool loop(uint32_t nowMs) {
   return owns;
 }
 
-bool forcesOn() {
-  panel::Lock lock;
-  return gShow.forcesOn();
-}
+bool forcesOn() { return gForcesOn.load(); }
 
 bool presentCover(const uint16_t*, const std::string&, const std::string&) {
   return false;  // the offer and its waiting loop are written in the next task

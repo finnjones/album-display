@@ -117,10 +117,12 @@ void Show::credsReceived(uint32_t nowMs) {
 }
 
 void Show::joinOk() {
+  if (state_ == State::WindDown && credsPending_ && !carryOk_ && !carryFailed_) carryOk_ = true;
   if ((state_ == State::Swirl || state_ == State::Joining) && !joinFailed_) joinOk_ = true;
 }
 
 void Show::joinFailed() {
+  if (state_ == State::WindDown && credsPending_ && !carryOk_ && !carryFailed_) carryFailed_ = true;
   if ((state_ == State::Swirl || state_ == State::Joining) && !joinOk_) joinFailed_ = true;
 }
 
@@ -258,9 +260,16 @@ void Show::advance(uint32_t nowMs) {
       case State::WindDown:
         due = stateStart_ + WIND_DOWN_MS;
         if (reached(nowMs, due)) {
-          const bool again = credsPending_;
+          const bool again = credsPending_, ok = carryOk_, failed = carryFailed_;
           *this = Show();  // back to Idle, exactly as a fresh Show
-          if (again) beginShow(due);
+          if (again) {
+            beginShow(due);
+            // A join result that came in during Wind down belongs to the restarted attempt.
+            joinOk_ = ok;
+            joinFailed_ = failed;
+            joinStamped_ = ok || failed;
+            joinMs_ = due;
+          }
           moved = true;
         }
         break;

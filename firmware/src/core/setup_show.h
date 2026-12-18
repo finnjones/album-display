@@ -67,6 +67,8 @@ class Show {
   bool joinFailed_ = false;   // joinFailed() seen (joinOk_ and joinFailed_ are never both set)
   bool coverHeld_ = false;    // offerCover() accepted, until Sleeve ends; coverMs_ is when
   bool credsPending_ = false; // credsReceived() during Wind down: Swirl begins when it ends
+  bool carryOk_ = false;      // a join result that arrived during Wind down after credsPending_:
+  bool carryFailed_ = false;  // carried into the restart (the first one wins)
   bool fadeFromPlaying_ = false;  // Fade out draws Playing (true) or Waiting (false)
   uint32_t stateStart_ = 0;   // when the current state's clock started
   uint32_t swirlStart_ = 0;   // the show's clock (u = now - swirlStart_); rebased by whole turns

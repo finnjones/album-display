@@ -455,6 +455,80 @@ void test_creds_during_wind_down_restart_show() {
   TEST_ASSERT_EQUAL(State::Joining, s.state());
 }
 
+void test_join_ok_during_wind_down_carries_into_restart() {
+  Show s;
+  failJoinAt2500(s);
+  s.credsReceived(3000);
+  s.advance(3000);
+  s.joinOk();
+  s.advance(3500);
+  TEST_ASSERT_EQUAL(State::WindDown, s.state());
+  s.advance(5000);
+  TEST_ASSERT_EQUAL(State::Swirl, s.state());
+  s.advance(6990);
+  TEST_ASSERT_EQUAL(State::Swirl, s.state());
+  s.advance(7000);
+  TEST_ASSERT_EQUAL(State::Joining, s.state());
+  s.advance(7990);
+  TEST_ASSERT_EQUAL(State::Joining, s.state());
+  s.advance(8000);
+  TEST_ASSERT_EQUAL(State::Online, s.state());
+}
+
+void test_join_failed_during_wind_down_carries_into_restart() {
+  Show s;
+  failJoinAt2500(s);
+  s.credsReceived(3000);
+  s.advance(3000);
+  s.joinFailed();
+  s.advance(3500);
+  s.advance(5000);
+  TEST_ASSERT_EQUAL(State::Swirl, s.state());
+  s.advance(6990);
+  TEST_ASSERT_EQUAL(State::Swirl, s.state());
+  s.advance(7000);
+  TEST_ASSERT_EQUAL(State::WindDown, s.state());
+}
+
+void test_join_result_during_wind_down_without_creds_is_ignored() {
+  Show s;
+  failJoinAt2500(s);
+  s.joinOk();
+  s.advance(3500);
+  s.advance(5000);
+  TEST_ASSERT_EQUAL(State::Idle, s.state());
+  s.credsReceived(6000);
+  s.advance(6000);
+  s.advance(8000);
+  TEST_ASSERT_EQUAL(State::Joining, s.state());
+  s.advance(20000);
+  TEST_ASSERT_EQUAL(State::Joining, s.state());
+}
+
+void test_first_join_result_during_wind_down_wins() {
+  Show s;
+  failJoinAt2500(s);
+  s.credsReceived(3000);
+  s.advance(3000);
+  s.joinOk();
+  s.joinFailed();
+  s.advance(5000);
+  s.advance(7000);
+  TEST_ASSERT_EQUAL(State::Joining, s.state());
+  s.advance(8000);
+  TEST_ASSERT_EQUAL(State::Online, s.state());
+
+  Show t;
+  failJoinAt2500(t);
+  t.credsReceived(3000);
+  t.advance(3000);
+  t.joinFailed();
+  t.joinOk();
+  t.advance(5000);
+  t.advance(7000);
+  TEST_ASSERT_EQUAL(State::WindDown, t.state());
+}
+
 void test_brightness_returns_to_ten_in_wind_down() {
   Show s;
   failJoinAt2500(s);
@@ -867,6 +941,10 @@ int main() {
   RUN_TEST(test_joining_times_out_after_60s);
   RUN_TEST(test_second_attempt_runs_the_show_again);
   RUN_TEST(test_creds_during_wind_down_restart_show);
+  RUN_TEST(test_join_ok_during_wind_down_carries_into_restart);
+  RUN_TEST(test_join_failed_during_wind_down_carries_into_restart);
+  RUN_TEST(test_join_result_during_wind_down_without_creds_is_ignored);
+  RUN_TEST(test_first_join_result_during_wind_down_wins);
   RUN_TEST(test_brightness_returns_to_ten_in_wind_down);
   RUN_TEST(test_brightness_floor_in_wind_down_and_fade_out);
   RUN_TEST(test_join_result_first_one_wins);
