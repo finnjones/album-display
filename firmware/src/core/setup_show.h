@@ -26,17 +26,23 @@ class Show {
   // state's minimum time is over and its new clock starts then, or when the event was noticed if later.
   void credsReceived(uint32_t nowMs);  // Idle: Swirl begins now
   void joinOk();                       // remembered until Joining has run its 1000 ms minimum
-  void joinFailed();                   // (Task 4)
+  void joinFailed();                   // Swirl: Wind down once Swirl is over; Joining: Wind down at once
   void setLink(Link l);                // level, sampled by advance()
-  bool offerCover(uint32_t nowMs);     // true = held for the slide (Task 4 completes the rules)
-  void abandonCover(uint32_t nowMs);   // (Task 4)
-  void powerCommand(uint32_t nowMs);   // (Task 4)
-  void updateStarted();                // (Task 4)
+  // true = held for the slide: only in Needle drop or Playing. In Swirl..Waiting, Wind down and Fade out
+  // it returns false and ends the show (Done); in Idle, Sleeve, Lit and Done, false and no change.
+  bool offerCover(uint32_t nowMs);
+  void abandonCover(uint32_t nowMs);   // Needle drop, Playing or Sleeve with a cover held: Lit, starting now
+  void powerCommand(uint32_t nowMs);   // Lit: Done
+  void updateStarted();                // any state but Idle: Done at once, cover dropped
+  // offerCover, abandonCover and powerCommand are called from another thread between frames: each
+  // first brings the state up to date to nowMs (as advance would), then acts at nowMs.
 
   // Time-driven transitions. Call once per frame, and before reading anything below.
   void advance(uint32_t nowMs);
 
   State state() const { return state_; }
+  // True from a successful offerCover until the state leaves Sleeve (to Lit, or Done by updateStarted).
+  bool holdsCover() const;
   // Swirl, Joining, Online, Waiting, NeedleDrop, Playing, Sleeve, WindDown, FadeOut: the show draws
   // every frame and sets brightness.
   bool drawing() const;
@@ -49,18 +55,26 @@ class Show {
 
  private:
   void enter(State s, uint32_t atMs);
+  void beginShow(uint32_t atMs);
+  void beginWindDown(uint32_t atMs);
+  void beginFadeOut(uint32_t atMs, bool fromPlaying);
 
   State state_ = State::Idle;
   Link link_ = Link::None;
   bool joinOk_ = false;       // joinOk() seen, not yet consumed
   bool joinStamped_ = false;  // joinMs_ holds the advance() time that first saw it
   bool linkStamped_ = false;  // linkMs_ likewise, for link_ == Linked
-  bool coverHeld_ = false;    // offerCover() accepted; coverMs_ is when
+  bool joinFailed_ = false;   // joinFailed() seen (joinOk_ and joinFailed_ are never both set)
+  bool coverHeld_ = false;    // offerCover() accepted, until Sleeve ends; coverMs_ is when
+  bool credsPending_ = false; // credsReceived() during Wind down: Swirl begins when it ends
+  bool fadeFromPlaying_ = false;  // Fade out draws Playing (true) or Waiting (false)
   uint32_t stateStart_ = 0;   // when the current state's clock started
   uint32_t swirlStart_ = 0;   // the show's clock (u = now - swirlStart_); rebased by whole turns
   uint32_t joinMs_ = 0;
   uint32_t linkMs_ = 0;
   uint32_t coverMs_ = 0;
+  uint16_t windAngle0_ = 0;   // Wind down: the record's angle when it began
+  float windSpeed0_ = 0;      // and its speed then, in angle units per ms
 };
 
 static_assert(sizeof(Show) <= 64, "Show must stay small");
