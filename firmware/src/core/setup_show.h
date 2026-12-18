@@ -4,8 +4,9 @@
 #include "core/show_render.h"
 
 // The setup show's state machine: turns time and events into a show_render::Scene. Pure logic, no
-// Arduino, no heap, no virtuals. The main loop calls advance(nowMs) once per frame and then reads
-// state(), scene() and brightnessPct() with the same nowMs. Behaviour is the table in
+// Arduino, no heap, no virtuals. The main loop calls advance(nowMs) on every loop iteration (offerCover,
+// abandonCover and powerCommand call it too) and then reads state(), scene() and
+// brightnessPct() with the same nowMs. Behaviour is the table in
 // docs/superpowers/specs/2026-12-10-setup-show-design.md. All times are millis() values and every
 // comparison is a uint32_t difference, so it survives millis() wrap-around.
 namespace setup_show {
@@ -37,7 +38,8 @@ class Show {
   // offerCover, abandonCover and powerCommand are called from another thread between frames: each
   // first brings the state up to date to nowMs (as advance would), then acts at nowMs.
 
-  // Time-driven transitions. Call once per frame, and before reading anything below.
+  // Time-driven transitions. Called on every main-loop iteration, and from offerCover,
+  // abandonCover and powerCommand; call it before reading anything below.
   void advance(uint32_t nowMs);
 
   State state() const { return state_; }

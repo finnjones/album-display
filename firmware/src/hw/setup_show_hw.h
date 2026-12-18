@@ -27,7 +27,8 @@ bool forcesOn();
 // Spotify task only. Takes panel::Lock (never call it with the SharedState lock held). Offers the first
 // cover for the sleeve slide and blocks, at most 6000 ms, until the panel holds exactly this cover and
 // it has been published (hasCover, coverId, title), then returns true. Returns false when the show did
-// not take it or gave up; the caller then draws and publishes it as before. px, id and title must stay
+// not take it, gave up at the 6000 ms cap, or a firmware update or a power command ended the show
+// during the hand-off; the caller then draws and publishes it as before. px, id and title must stay
 // valid until this returns.
 bool presentCover(const uint16_t* px, const std::string& id, const std::string& title);
 

@@ -30,7 +30,7 @@ constexpr uint32_t COVER_WAIT_MAX_MS = 6000;  // and gives up after this long
 // are written under it and may be read by anyone.
 setup_show::Show gShow;
 SharedState* gState = nullptr;
-const uint16_t* gCoverPx = nullptr;  // held for the sleeve slide; valid from offerCover until Sleeve ends
+const uint16_t* gCoverPx = nullptr;  // held for the sleeve slide; valid from offerCover until Sleeve ends, the 6 s cap, or Done (update, power)
 const std::string* gCoverId = nullptr;
 const std::string* gCoverTitle = nullptr;
 bool gCoverPublished = false;  // publishCover drew and published the held cover; presentCover consumes it
@@ -302,6 +302,7 @@ bool presentCover(const uint16_t* px, const std::string& id, const std::string& 
     note = settle(wasHeld);
   }
   report(note);
+  note = Note();  // reported once; the normal return below must not log it again
   if (!taken) return false;
 
   // From here the main loop draws the slide from px and publishes the cover when it ends. It reads px

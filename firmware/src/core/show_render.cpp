@@ -1,6 +1,7 @@
 #include "core/show_render.h"
 
 #include <math.h>
+#include <stdlib.h>
 
 #include "core/setup_qr.h"
 #include "core/show_tables.h"
