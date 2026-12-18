@@ -45,6 +45,6 @@ void onPowerCommand();   // main loop task (web API)
 // is left for tick() to repaint. Returns false, and starts nothing, when a show or replay is running, the
 // setup hotspot is up, an update is in progress, or there is no setup code to draw.
 bool startReplay(bool fail);
-#endif
 
+#endif
 }  // namespace setup_show_hw

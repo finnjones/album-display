@@ -58,8 +58,8 @@ struct Replay {
   uint32_t startMs = 0;      // the request, then the swirl's start
 };
 Replay gReplay;
-#endif
 
+#endif
 struct RowCtx {
   const show_render::Scene* scene;
   const show_render::Source* src;
@@ -105,11 +105,12 @@ Note settle(bool wasHeld) {
     if ((st == State::Idle || st == State::Done) && panel::shown() == panel::Shown::Show) {
       // The last thing on the panel is a show frame: put back what belongs there. Anything else on
       // the panel (a cover the Spotify task has just drawn) is left alone.
-      if (st == State::Idle
 #ifdef DEV_LOG_KEY
-          && !gReplay.on.load()  // a replay is not a real setup: tick() repaints the normal content
+      // A replay is not a real setup: tick() repaints the normal content instead of the code.
+      if (st == State::Idle && !gReplay.on.load()) {  // wind down finished: the code again
+#else
+      if (st == State::Idle) {  // wind down finished: the code again
 #endif
-      ) {  // wind down finished: the code again
         if (setup_qr_hw::modules() > 0) panel::showSetupQr(setup_qr_hw::bits(), setup_qr_hw::modules());
         panel::setBrightnessPct(SETUP_BRIGHTNESS_PCT);
       } else {  // done: the next tick() repaints the cover, placeholder or code
@@ -154,8 +155,8 @@ void replayStep(uint32_t now) {
     wakeWorker(*gState);
   }
 }
-#endif
 
+#endif
 void report(const Note& n) {
   if (!n.changed) return;
   Serial.printf("show: %s\n", setup_show::name(n.state));
@@ -171,24 +172,29 @@ void begin(SharedState& state) { gState = &state; }
 bool loop(uint32_t nowMs) {
   (void)nowMs;  // the show is driven by a millis() read under the panel lock
   // Consumed every iteration so no event waits for a frame (the show remembers them).
-  bool creds = prov::takeCredsReceived();
-  bool joinOk = prov::takeJoinOk();
-  bool joinFailed = prov::takeJoinFailed();
 #ifdef DEV_LOG_KEY
   const bool replaying = gReplay.on.load();
-  if (replaying) creds = joinOk = joinFailed = false;  // consumed so they cannot fire later, not forwarded
+  // Consumed either way so they cannot fire later; during a replay they are not forwarded.
+  const bool creds = prov::takeCredsReceived() && !replaying;
+  const bool joinOk = prov::takeJoinOk() && !replaying;
+  const bool joinFailed = prov::takeJoinFailed() && !replaying;
+#else
+  const bool creds = prov::takeCredsReceived();
+  const bool joinOk = prov::takeJoinOk();
+  const bool joinFailed = prov::takeJoinFailed();
 #endif
   const bool events = creds || joinOk || joinFailed;
   if (!gState) return false;
-  if (!events && !gActive
 #ifdef DEV_LOG_KEY
-      && !replaying
+  if (!events && !gActive && !replaying) return false;  // nothing arrived, no show, no replay
+#else
+  if (!events && !gActive) return false;  // Idle or Done, nothing arrived: exactly as before the show
 #endif
-  ) return false;  // Idle or Done, nothing arrived: exactly as before the show
 
-  Note note, note2;
+  Note note;
   bool owns;
 #ifdef DEV_LOG_KEY
+  Note note2;
   bool replayEnded = false;
 #endif
   {
@@ -268,8 +274,8 @@ bool loop(uint32_t nowMs) {
 #endif
   }
   report(note);
-  report(note2);
 #ifdef DEV_LOG_KEY
+  report(note2);
   if (replayEnded) Serial.println("show: replay ended");
 #endif
   return owns;
@@ -382,6 +388,6 @@ bool startReplay(bool fail) {
   Serial.printf("show: replay started%s\n", fail ? " (failing join)" : "");
   return true;
 }
-#endif
 
+#endif
 }  // namespace setup_show_hw
