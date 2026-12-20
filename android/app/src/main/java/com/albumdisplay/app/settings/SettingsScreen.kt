@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.albumdisplay.app.api.Info
+import com.albumdisplay.app.domain.HealthLine
 import kotlinx.coroutines.delay
 import com.albumdisplay.app.setup.SetupMode
 import com.albumdisplay.app.ui.theme.LocalVinyl
@@ -55,6 +56,7 @@ fun SettingsScreen(
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val info by vm.info.collectAsStateWithLifecycle()
+    val health by vm.health.collectAsStateWithLifecycle()
     val updatesUi by updates.ui.collectAsStateWithLifecycle()
     val nowMs by produceState(System.currentTimeMillis()) {
         while (true) {
@@ -87,6 +89,7 @@ fun SettingsScreen(
     SettingsContent(
         ui,
         info,
+        health,
         updatesUi,
         nowMs,
         confirmReset,
@@ -108,6 +111,7 @@ fun SettingsScreen(
 fun SettingsContent(
     ui: SettingsUi,
     info: Info?,
+    health: List<HealthLine>,
     updates: UpdatesUi,
     nowMs: Long,
     confirmReset: Boolean,
@@ -132,7 +136,7 @@ fun SettingsContent(
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 Text("Settings", style = MaterialTheme.typography.headlineMedium)
-                if (info != null || ui.spotify.isNotEmpty()) {
+                if (info != null || health.isNotEmpty() || ui.spotify.isNotEmpty()) {
                     VinylCard(spacing = 6.dp) {
                         info?.let {
                             Text(it.name, style = MaterialTheme.typography.titleMedium)
@@ -140,6 +144,13 @@ fun SettingsContent(
                                 "Firmware ${it.firmware}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        health.forEach {
+                            Text(
+                                it.text,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (it.error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         if (ui.spotify.isNotEmpty()) {

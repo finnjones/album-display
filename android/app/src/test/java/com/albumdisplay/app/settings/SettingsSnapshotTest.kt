@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
 import com.albumdisplay.app.api.Info
+import com.albumdisplay.app.domain.HealthLine
 import com.albumdisplay.app.nav.BackWithBar
 import com.albumdisplay.app.ui.theme.VinylTheme
 import com.albumdisplay.app.update.AppUpdate
@@ -19,6 +20,18 @@ class SettingsSnapshotTest {
     private val linked = SettingsUi(spotify = "linked")
     private val relink = SettingsUi(spotify = "needs_relink", error = "Spotify needs to be linked again.")
     private val busy = SettingsUi(spotify = "linked", busy = true, notice = "Unlinking Spotify...")
+
+    private val healthLines = listOf(
+        HealthLine("Wi-Fi signal -71 dBm (fair) · channel 6"),
+        HealthLine("Dropped 2 times since power-on"),
+        HealthLine("Last 2 hours: weakest -88 dBm · longest gap 6 min, 20 min ago"),
+        HealthLine("Running for 3 h 12 min · last start: power on"),
+        HealthLine("Memory free 41 KB, lowest 21 KB · Spotify checks 5123 ok, 17 failed, 0 reused"),
+    )
+    private val brownoutLines = healthLines.dropLast(2) + listOf(
+        HealthLine("Running for 5 min · last start: power dip, Wi-Fi on reduced power until restarted", error = true),
+        healthLines.last(),
+    )
 
     private val now = 10_000_000L
     private val upToDate = UpdatesUi(
@@ -41,8 +54,14 @@ class SettingsSnapshotTest {
     private val notConnected = upToDate.copy(displayVersion = null, display = DisplayUpdate.Unknown)
 
     @Composable
-    private fun Screen(ui: SettingsUi, info: Info?, updates: UpdatesUi, confirm: Boolean = false) = BackWithBar({}) {
-        SettingsContent(ui, info, updates, now, confirm, ui.busy, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
+    private fun Screen(
+        ui: SettingsUi,
+        info: Info?,
+        updates: UpdatesUi,
+        confirm: Boolean = false,
+        health: List<HealthLine> = emptyList(),
+    ) = BackWithBar({}) {
+        SettingsContent(ui, info, health, updates, now, confirm, ui.busy, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
     }
 
     private fun shot(
@@ -51,7 +70,8 @@ class SettingsSnapshotTest {
         info: Info? = this.info,
         updates: UpdatesUi = upToDate,
         confirm: Boolean = false,
-    ) = paparazzi.snapshot { VinylTheme(dark = dark) { Screen(ui, info, updates, confirm) } }
+        health: List<HealthLine> = emptyList(),
+    ) = paparazzi.snapshot { VinylTheme(dark = dark) { Screen(ui, info, updates, confirm, health) } }
 
     @Test fun mainLight() = shot(false, linked)
     @Test fun mainDark() = shot(true, linked)
@@ -69,4 +89,8 @@ class SettingsSnapshotTest {
     @Test fun updatesErrorLight() = shot(false, linked, updates = failed)
     @Test fun updatesNeedsCableLight() = shot(false, linked, updates = needsCable)
     @Test fun updatesNotConnectedLight() = shot(false, linked, updates = notConnected)
+
+    @Test fun healthLight() = shot(false, linked, health = healthLines)
+    @Test fun healthDark() = shot(true, linked, health = healthLines)
+    @Test fun healthBrownoutLight() = shot(false, linked, health = brownoutLines)
 }

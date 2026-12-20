@@ -10,6 +10,8 @@ import com.albumdisplay.app.data.DisplayRepository
 import com.albumdisplay.app.data.LinkOutcome
 import com.albumdisplay.app.data.awaitLinked
 import com.albumdisplay.app.data.linkDisplay
+import com.albumdisplay.app.domain.HealthLine
+import com.albumdisplay.app.domain.healthLines
 import com.albumdisplay.app.setup.SetupMessages
 import com.albumdisplay.app.setup.SetupMode
 import com.albumdisplay.app.spotify.SignInResult
@@ -70,17 +72,24 @@ class SettingsViewModel(
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val _info = MutableStateFlow<Info?>(null)
     val info: StateFlow<Info?> = _info.asStateFlow()
+    private val _health = MutableStateFlow<List<HealthLine>>(emptyList())
+    val health: StateFlow<List<HealthLine>> = _health.asStateFlow()
     private val _ui = MutableStateFlow(SettingsUi())
     val ui: StateFlow<SettingsUi> = _ui.asStateFlow()
     private val _events = Channel<SettingsEvent>(Channel.BUFFERED)
     val events: Flow<SettingsEvent> = _events.receiveAsFlow()
 
-    /** Reads the display name, firmware version and Spotify status. Sends requests, so the screen calls it, not init. */
+    /** Reads the display name, firmware version, Spotify status and Wi-Fi health lines. Sends requests, so the screen calls it, not init. */
     fun refresh() {
         scope.launch {
             val api = apiProvider() ?: return@launch
             (api.info() as? ApiResult.Ok)?.let { _info.value = it.value }
-            (api.state() as? ApiResult.Ok)?.let { s -> _ui.update { it.copy(spotify = s.value.spotify) } }
+            (api.state() as? ApiResult.Ok)?.let { s ->
+                _ui.update { it.copy(spotify = s.value.spotify) }
+                // An older display reports no wifi object and has no history route: ask nothing.
+                val history = if (s.value.wifi != null) (api.wifiHistory() as? ApiResult.Ok)?.value else null
+                _health.value = healthLines(s.value, history)
+            }
         }
     }
 

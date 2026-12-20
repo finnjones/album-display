@@ -5,6 +5,7 @@ import com.albumdisplay.app.api.DisplayApi
 import com.albumdisplay.app.data.DeviceStore
 import com.albumdisplay.app.data.LinkOutcome
 import com.albumdisplay.app.data.SavedDisplay
+import com.albumdisplay.app.domain.HealthLine
 import com.albumdisplay.app.setup.SetupMessages
 import com.albumdisplay.app.setup.SetupMode
 import com.albumdisplay.app.spotify.SignInResult
@@ -42,6 +43,8 @@ class SettingsViewModelTest {
     @Volatile private var deleteStatus = 204
     @Volatile private var spotifyAfterDelete = "not_linked"
     @Volatile private var spotifyNow = "linked"
+    @Volatile private var newFields = ""
+    @Volatile private var historyStatus = 200
 
     private val store = object : DeviceStore {
         val flow = MutableStateFlow<SavedDisplay?>(SavedDisplay("AlbumDisplay-3F2A", "h", "k"))
@@ -64,8 +67,13 @@ class SettingsViewModelTest {
                 return when ("${request.method} ${request.path}") {
                     "GET /info" -> MockResponse().setBody("""{"name":"AlbumDisplay-3F2A","firmware":"0.1.0","api":1,"setUp":true}""")
                     "GET /state" -> MockResponse().setBody(
-                        """{"power":{"on":true,"reason":"schedule","manualOnRemainingS":0,"nextChange":null},"brightness":50,"cover":null,"spotify":"$spotifyNow","clockSynced":true,"lastError":""}""",
+                        """{"power":{"on":true,"reason":"schedule","manualOnRemainingS":0,"nextChange":null},"brightness":50,"cover":null,"spotify":"$spotifyNow","clockSynced":true,"lastError":""$newFields}""",
                     )
+                    "GET /wifi/history" -> if (historyStatus == 200) {
+                        val rssi = (0 until 120).joinToString(",") { if (it == 50) "-88" else "-60" }
+                        val ok = (0 until 120).joinToString(",") { if (it in 94..99) "false" else "true" }
+                        MockResponse().setBody("""{"minutes":120,"rssiMin":[$rssi],"ok":[$ok]}""")
+                    } else MockResponse().setResponseCode(historyStatus)
                     "POST /spotify" -> MockResponse().setResponseCode(204)
                     "DELETE /spotify" -> {
                         if (deleteStatus == 204) spotifyNow = spotifyAfterDelete
@@ -188,5 +196,48 @@ class SettingsViewModelTest {
         val v = vm()
         v.unlinkSpotify()
         assertEquals(SettingsMessages.UNLINK_FAILED, v.await { !it.busy && it.error != null }.error)
+    }
+
+    private val newStateFields =
+        ""","wifi":{"rssi":-71,"quality":"fair","channel":6,"drops":2},"uptimeS":11520,"lastReset":"power_on",""" +
+            """"heap":{"free":41000,"largest":30000,"minFree":21000},"poll":{"ok":5123,"failed":17,"opened":5140,"reused":0}"""
+
+    private val spec = listOf(
+        HealthLine("Wi-Fi signal -71 dBm (fair) · channel 6"),
+        HealthLine("Dropped 2 times since power-on"),
+        HealthLine("Last 2 hours: weakest -88 dBm · longest gap 6 min, 20 min ago"),
+        HealthLine("Running for 3 h 12 min · last start: power on"),
+        HealthLine("Memory free 41 KB, lowest 21 KB · Spotify checks 5123 ok, 17 failed, 0 reused"),
+    )
+
+    private fun SettingsViewModel.awaitHealth(): List<HealthLine> =
+        runBlocking { withTimeout(5000) { health.first { it.isNotEmpty() } } }
+
+    @Test fun healthLinesFromStateAndHistory() {
+        newFields = newStateFields
+        val v = vm()
+        v.refresh()
+        assertEquals(spec, v.awaitHealth())
+        assertTrue(requests.any { it.path == "/wifi/history" })
+    }
+
+    @Test fun oldFirmwareShowsNoHealthAndAsksNoHistory() {
+        val v = vm()
+        v.refresh()
+        v.await { it.spotify.isNotEmpty() }
+        assertEquals(emptyList<HealthLine>(), v.health.value)
+        assertTrue(requests.none { it.path == "/wifi/history" })
+    }
+
+    @Test fun historyFailureKeepsTheOtherLines() {
+        newFields = newStateFields
+        historyStatus = 404
+        val v = vm()
+        v.refresh()
+        val lines = v.awaitHealth()
+        assertEquals(spec.filterIndexed { i, _ -> i != 2 }, lines)
+        assertTrue(lines.none { it.text.startsWith("Last 2 hours") })
+        assertEquals("linked", v.ui.value.spotify)
+        assertNull(v.ui.value.error)
     }
 }
