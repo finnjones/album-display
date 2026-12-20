@@ -74,7 +74,7 @@ fun AppNav(graph: AppGraph, onExit: () -> Unit) {
     val nav = rememberNavController()
     NavHost(nav, startDestination = start) {
         composable(Routes.HOME) {
-            val vm = viewModel { HomeViewModel(graph.repository, graph::updateAvailable) }
+            val vm = viewModel { HomeViewModel(graph.repository, graph.store, graph::updateAvailable) }
             HomeWithBar(
                 onSchedule = { nav.navigate(Routes.SCHEDULE) },
                 onSettings = { nav.navigate(Routes.settings()) },
