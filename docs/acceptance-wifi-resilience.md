@@ -158,7 +158,7 @@ about 2 minutes in, and then has no address until the cable is back. It waits fo
 off, for up to a day, and re-joins again after 5 minutes and then every 15, in case the Wi-Fi connection itself was
 the problem. The picture on the panel stays as it is.
 
-Firmware 0.4.0 does not wait: its setup hotspot comes up about 7 minutes into the outage. The panel then probably
+Firmware 0.4.0 does not wait: its setup hotspot should come up about 7 minutes into the outage. The panel then probably
 shows the setup code, and the display probably stays off your network until it is unplugged and plugged in again.
 
 Start at least 30 minutes after any earlier outage or re-join; before that the waits are the longer ones. All of
@@ -197,7 +197,8 @@ What should happen (reasoning from the source, not yet seen on the real radio):
   stays the same.
 - It joins the access point again each time but gets no address, because the router that hands addresses out cannot
   be reached.
-- The setup hotspot does not come up. (It would after a day without an address.)
+- The setup hotspot does not come up. (It is due only after a day without an address, or 5 minutes after the display
+  was last on the Wi-Fi, if it cannot get back on it.)
 - The picture on the panel does not change, go dark or flicker at any point, and the display does not restart.
 - When the cable goes back, the display gets its address again and Spotify is polled at once: the new cover within
   about a minute or two of the cable going back.
@@ -434,7 +435,7 @@ Each was a proposal, not discussed. Fill in "keep / change" after you have seen 
 | The 3c pass marks | `heap.free` at or above 30 KB and `heap.minFree` never below 20 KB | Check 7 | |
 | 3c written but switched off, switched on only after a measurement on a build you load | `HOLD_SPOTIFY_CONNECTION` is 0 in `firmware/include/config.h` | Check 7 | |
 | Memory and Spotify-check counts in `/state` and as a Settings line | `heap` and `poll` in `/state`; the "Memory free … KB, lowest … KB" line | Settings; `GET /state` | |
-| The setup hotspot is held off after a re-join (added after release 4, at your request) | After a re-join of its own, while the display is on the Wi-Fi but has no address (the router is down), no hotspot for up to a day since it lost the network, and further re-joins after 5 minutes and then every 15. Any other outage follows the old 5-minute rule. To get the hotspot sooner, switch the display off and on: it opens after 5 minutes without an address | Check 2 | |
+| The setup hotspot is held off after a re-join (added after release 4, at your request) | After a re-join of its own, while the display is on the Wi-Fi but has no address (the router is down), no hotspot for up to a day since it lost the network, and further re-joins after 5 minutes and then every 15. If it cannot get back on the Wi-Fi itself, the hotspot is due 5 minutes after it was last on it. An outage without a re-join of its own follows the old 5-minute rule. To get the hotspot sooner, for example to change the Wi-Fi settings, switch the display off and on: it should open after 5 minutes without an address | Check 2 | |
 | Power, brightness and settings requests keep a 10 s limit so two attempts fit in 20 s | 10 s whole-call limit per attempt; linking Spotify has the normal 20 s limit and one attempt. On Home, a power or brightness change also has one 20 s deadline, the search for the display included | Check 6 | |
 | Committing `tools/wifi_probe.ps1` with a signal column | Column added; reads `/info` once per printed line, 2 s limit | The probe tool | |
 | The two-hour history with its new `/wifi/history` route, and the restart reason and running time in `/state` and on the Settings screen. These were added after the owner reported that the display recovered without being moved; they were not in the proposal the owner approved | `/wifi/history`: 120 one-minute entries, kept in RAM, empty at every start; `lastReset` and `uptimeS`; the Settings lines `Last 2 hours` and `Running for … last start: …` | `GET /wifi/history`; Settings; checks 1 and 5 | |

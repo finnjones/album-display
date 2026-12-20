@@ -320,7 +320,8 @@ display that tried nothing never triggers.
 - Never while an update is being received, while the setup hotspot is up, or while the setup show is running.
 - Never when the station is not joined: the framework's own reconnect and the existing 5-minute hotspot rule handle
   that, unchanged.
-- The hotspot rule is not special-cased. A self-initiated re-join starts the "not joined" clock like any other loss
+- (Changed in firmware 0.4.1: see "The setup hotspot is held off after a re-join" under "Found during the build".)
+  The hotspot rule is not special-cased. A self-initiated re-join starts the "not joined" clock like any other loss
   of the network; it normally ends within seconds. If the display cannot get back on within 5 minutes the setup
   hotspot comes up exactly as it does today after a real outage, and closes when the saved network is back. This is
   accepted because the trigger fires only after 120 s in which the link carried nothing at all.
@@ -466,6 +467,7 @@ These were not discussed; each is a proposal.
 - Memory and Spotify-check counts in `/state` and as a line on the Settings screen, because the sealed display has
   no other way to be measured.
 - A failed self-initiated re-join can bring up the setup hotspot after 5 minutes, as any outage does today.
+  (Changed in firmware 0.4.1: see "Found during the build".)
 - Power, brightness, settings and Spotify-link requests keep a 10 s limit so that two attempts fit in 20 s.
 - Committing `tools/wifi_probe.ps1` with a signal column.
 - The two-hour history with its new `/wifi/history` route, and the restart reason and running time in `/state` and
@@ -490,7 +492,8 @@ written for the build as it is.
   that test; the acceptance notes now predict one re-join and the hotspot, and add an optional check with a router
   firewall rule that shows the growing waits. This is reasoning from the framework's source and has not run on the
   real radio. Not changed in this build: whether to hold the hotspot off while the display is on the Wi-Fi without
-  an address after a re-join it started itself. That is for the owner to decide after check 2.
+  an address after a re-join it started itself. That is for the owner to decide after check 2. (Since decided: the
+  entry on the hold below replaces this one's predictions from firmware 0.4.1 on.)
 - **A deadline on Home's actions.** The limits in Part 4 added up to more than 20 s for an action that first had to
   find the display again: up to about 51 s for power and about 71 s for brightness. Now every request the app sends
   (except the firmware upload) can be cancelled; the "is it still at the saved address" check in the look-up has a
@@ -533,8 +536,8 @@ written for the build as it is.
   of a connection attempt, and the driver refuses the settings change the provisioning library makes first
   (`ESP_ERR_WIFI_STATE`). The display then keeps trying the saved network, and recovers when it returns.
   (2) When the hotspot does open with a saved network (on the Wi-Fi without an address), the library blanks the
-  saved network in memory. The 60 s retry in `provisioning.cpp` then never runs and the panel shows the setup code,
-  so the display stays off the network until someone uses the app or restarts it. This is what makes a long router
-  outage costly on firmware 0.4.0, and why the hold above lasts a day.
+  saved network in memory. The 60 s retry in `provisioning.cpp` then probably never runs and the panel probably
+  shows the setup code, so the display would stay off the network until someone uses the app or restarts it. That
+  would make a long router outage costly on firmware 0.4.0, and is why the hold above lasts a day.
   They must be fixed together: with only (1) fixed, every access point outage over 5 minutes would end in (2). The
   fix also has to decide what the panel shows, because the setup code is needed to join the hotspot.

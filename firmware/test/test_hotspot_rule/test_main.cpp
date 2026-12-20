@@ -121,6 +121,17 @@ void test_rejoin_that_never_left_is_forgotten() {
   TEST_ASSERT_EQUAL_UINT32(8 * MIN + 1000, run(r, t, 60 * MIN, false, true));
 }
 
+void test_rejoin_is_forgotten_10_seconds_later_across_millis_wrap() {
+  for (uint32_t onlineFor : {9000u, 10000u}) {
+    HotspotRule r;
+    uint32_t t = 0u - 2 * MIN - 5000;  // the re-join is 5 s before the wrap
+    rejoinAtMinute2(r, t);
+    run(r, t, t + onlineFor, true, true);
+    r.step(t + 1000, false, true);
+    TEST_ASSERT_EQUAL(onlineFor < 10000, r.waitingForAddress());
+  }
+}
+
 void test_second_outage_starts_its_own_5_minutes() {
   // Held once, back online, then a re-join that never gets back on the Wi-Fi: 5 minutes from this loss.
   HotspotRule r;
@@ -163,6 +174,7 @@ int main(int, char**) {
   RUN_TEST(test_an_address_ends_the_hold);
   RUN_TEST(test_rejoin_noted_while_still_reading_online_is_kept);
   RUN_TEST(test_rejoin_that_never_left_is_forgotten);
+  RUN_TEST(test_rejoin_is_forgotten_10_seconds_later_across_millis_wrap);
   RUN_TEST(test_second_outage_starts_its_own_5_minutes);
   RUN_TEST(test_restart_counts_5_minutes_again_without_a_hold);
   RUN_TEST(test_holds_across_millis_wrap);
