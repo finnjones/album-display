@@ -86,3 +86,12 @@ constexpr int PIN_CLK = 16;
 #ifndef PANEL_MIN_REFRESH_HZ
 #define PANEL_MIN_REFRESH_HZ 60    // library trades low-bit colour accuracy for at least this refresh rate
 #endif
+
+// 1: keep the Spotify API connection (TLS session) open between polls, closed after 10 s without a
+// poll, before any other request, after any failure and while the panel is off or the setup show
+// runs. It saves a TLS handshake per poll on a weak link but holds the session's heap (~45 KB of
+// 8-bit heap, see above) for as long as it is open. Off until measured on the display:
+//   PLATFORMIO_BUILD_FLAGS=-DHOLD_SPOTIFY_CONNECTION=1
+#ifndef HOLD_SPOTIFY_CONNECTION
+#define HOLD_SPOTIFY_CONNECTION 0
+#endif

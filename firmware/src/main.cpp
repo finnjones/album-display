@@ -284,6 +284,7 @@ void loop() {
 
   const uint32_t now = millis();
   const bool showOwns = setup_show_hw::loop(now);
+  spotify_task::setShowRunning(showOwns);
 #ifndef OTA_TEST_NO_WIFI
   wifi_link::loop(now, prov::online(), ota::uploading() || prov::hotspotUp() || showOwns);
 #endif
