@@ -59,19 +59,59 @@ std::string stateToJson(const DisplayState& st) {
   doc["spotify"] = linkName(st.link);
   doc["clockSynced"] = st.clockSynced;
   doc["lastError"] = st.lastError;
+  JsonObject wifi = doc["wifi"].to<JsonObject>();
+  if (st.wifi.hasRssi) wifi["rssi"] = st.wifi.rssi; else wifi["rssi"] = nullptr;
+  wifi["quality"] = bandName(st.wifi.band);
+  wifi["bssid"] = st.wifi.bssid;
+  wifi["channel"] = st.wifi.channel;
+  wifi["drops"] = st.wifi.drops;
+  wifi["rejoins"] = st.wifi.rejoins;
+  wifi["lastDrop"] = st.wifi.lastDrop;
+  if (st.wifi.hasSinceOk) wifi["sinceOkS"] = st.wifi.sinceOkS; else wifi["sinceOkS"] = nullptr;
+  wifi["probeOk"] = st.wifi.probeOk;
+  doc["uptimeS"] = st.uptimeS;
+  doc["lastReset"] = st.lastReset;
+  JsonObject heap = doc["heap"].to<JsonObject>();
+  heap["free"] = st.heap.free;
+  heap["largest"] = st.heap.largest;
+  heap["minFree"] = st.heap.minFree;
+  JsonObject poll = doc["poll"].to<JsonObject>();
+  poll["ok"] = st.poll.ok;
+  poll["failed"] = st.poll.failed;
+  poll["opened"] = st.poll.opened;
+  poll["reused"] = st.poll.reused;
   std::string out;
   serializeJson(doc, out);
   return out;
 }
 
-std::string infoToJson(const std::string& name, bool setUp) {
+std::string infoToJson(const std::string& name, bool setUp, int rssi) {
   JsonDocument doc;
   doc["name"] = name;
   doc["firmware"] = FIRMWARE_VERSION;
   doc["build"] = FIRMWARE_BUILD;
   doc["api"] = API_VERSION;
   doc["setUp"] = setUp;
+  if (rssi != INFO_NO_RSSI) doc["rssi"] = rssi;
   std::string out;
   serializeJson(doc, out);
+  return out;
+}
+
+std::string wifiHistoryToJson(const WifiHistory& h) {
+  std::string out;
+  out.reserve(1500);
+  out += "{\"minutes\":120,\"rssiMin\":[";
+  for (size_t i = 0; i < h.size(); i++) {
+    if (i) out += ',';
+    if (h.rssiMin(i) == WifiHistory::NO_RSSI) out += "null"; else out += std::to_string(h.rssiMin(i));
+  }
+  out += "],\"ok\":[";
+  for (size_t i = 0; i < h.size(); i++) {
+    if (i) out += ',';
+    const int8_t ok = h.ok(i);
+    out += ok < 0 ? "null" : (ok ? "true" : "false");
+  }
+  out += "]}";
   return out;
 }

@@ -3,6 +3,7 @@
 
 #include "config.h"
 #include "core/api_json.h"
+#include "core/wifi_history.h"
 #include <string>
 
 void setUp() {}
@@ -99,6 +100,115 @@ void test_info_json() {
   TEST_ASSERT_EQUAL_STRING(want.c_str(), infoToJson("AlbumDisplay-3F2A", true).c_str());
 }
 
+static JsonDocument parseState(const DisplayState& s) {
+  JsonDocument d;
+  TEST_ASSERT_TRUE(deserializeJson(d, stateToJson(s)) == DeserializationError::Ok);
+  return d;
+}
+
+void test_state_wifi_block() {
+  DisplayState s = base();
+  s.wifi.hasRssi = true;
+  s.wifi.rssi = -71;
+  s.wifi.band = SignalBand::Fair;
+  s.wifi.bssid = "aa:bb:cc:dd:ee:ff";
+  s.wifi.channel = 6;
+  s.wifi.drops = 2;
+  s.wifi.rejoins = 1;
+  s.wifi.lastDrop = "beacon_timeout";
+  s.wifi.hasSinceOk = true;
+  s.wifi.sinceOkS = 3;
+  s.wifi.probeOk = true;
+  JsonDocument d = parseState(s);
+  std::string out;
+  serializeJson(d["wifi"], out);
+  TEST_ASSERT_EQUAL_STRING(
+      "{\"rssi\":-71,\"quality\":\"fair\",\"bssid\":\"aa:bb:cc:dd:ee:ff\",\"channel\":6,\"drops\":2,"
+      "\"rejoins\":1,\"lastDrop\":\"beacon_timeout\",\"sinceOkS\":3,\"probeOk\":true}",
+      out.c_str());
+}
+
+void test_state_wifi_unknowns() {
+  JsonDocument d = parseState(base());
+  const std::string raw = stateToJson(base());
+  TEST_ASSERT_NOT_EQUAL(std::string::npos, raw.find("\"rssi\":null"));  // present, not absent
+  TEST_ASSERT_NOT_EQUAL(std::string::npos, raw.find("\"sinceOkS\":null"));
+  TEST_ASSERT_TRUE(d["wifi"]["rssi"].isNull());
+  TEST_ASSERT_EQUAL_STRING("", d["wifi"]["quality"].as<const char*>());
+  TEST_ASSERT_TRUE(d["wifi"]["sinceOkS"].isNull());
+  TEST_ASSERT_EQUAL_STRING("", d["wifi"]["lastDrop"].as<const char*>());
+  TEST_ASSERT_FALSE(d["wifi"]["probeOk"].as<bool>());
+}
+
+void test_state_restart_heap_poll() {
+  DisplayState s = base();
+  s.uptimeS = 11520;
+  s.lastReset = "brownout";
+  s.heap = HeapReadout{41000, 30000, 21000};
+  s.poll = PollReadout{5123, 17, 5140, 0};
+  JsonDocument d = parseState(s);
+  TEST_ASSERT_EQUAL_UINT32(11520, d["uptimeS"].as<uint32_t>());
+  TEST_ASSERT_EQUAL_STRING("brownout", d["lastReset"].as<const char*>());
+  TEST_ASSERT_EQUAL_UINT32(41000, d["heap"]["free"].as<uint32_t>());
+  TEST_ASSERT_EQUAL_UINT32(30000, d["heap"]["largest"].as<uint32_t>());
+  TEST_ASSERT_EQUAL_UINT32(21000, d["heap"]["minFree"].as<uint32_t>());
+  TEST_ASSERT_EQUAL_UINT32(5123, d["poll"]["ok"].as<uint32_t>());
+  TEST_ASSERT_EQUAL_UINT32(17, d["poll"]["failed"].as<uint32_t>());
+  TEST_ASSERT_EQUAL_UINT32(5140, d["poll"]["opened"].as<uint32_t>());
+  TEST_ASSERT_EQUAL_UINT32(0, d["poll"]["reused"].as<uint32_t>());
+}
+
+void test_state_new_keys_follow_last_error_in_order() {
+  const std::string raw = stateToJson(base());
+  const size_t a = raw.find("\"lastError\""), b = raw.find("\"wifi\""), c = raw.find("\"uptimeS\""),
+               e = raw.find("\"lastReset\""), f = raw.find("\"heap\""), g = raw.find("\"poll\"");
+  TEST_ASSERT_TRUE(a < b && b < c && c < e && e < f && f < g);
+}
+
+void test_info_rssi_is_last_and_optional() {
+  const std::string plain = infoToJson("AlbumDisplay-4254", true);
+  TEST_ASSERT_EQUAL_STRING(plain.c_str(), infoToJson("AlbumDisplay-4254", true, INFO_NO_RSSI).c_str());
+  const std::string with = infoToJson("AlbumDisplay-4254", true, -71);
+  const std::string want = plain.substr(0, plain.size() - 1) + ",\"rssi\":-71}";
+  TEST_ASSERT_EQUAL_STRING(want.c_str(), with.c_str());
+}
+
+// Feeds one closed minute: `rssi` (or none), then ok / failed / untried.
+static void addMinute(WifiHistory& h, uint32_t& t, int rssi, int ok) {
+  if (rssi != WifiHistory::NO_RSSI) h.noteSample((int8_t)rssi);
+  if (ok == 1) h.noteOk();
+  if (ok == 0) h.noteFailed();
+  t += 60000;
+  h.tick(t);
+}
+
+void test_history_json() {
+  WifiHistory h;
+  uint32_t t = 0;
+  h.tick(t);
+  addMinute(h, t, -70, 1);
+  addMinute(h, t, -71, 1);
+  addMinute(h, t, WifiHistory::NO_RSSI, 0);
+  addMinute(h, t, -88, -1);
+  TEST_ASSERT_EQUAL_STRING("{\"minutes\":120,\"rssiMin\":[-70,-71,null,-88],\"ok\":[true,true,false,null]}",
+                           wifiHistoryToJson(h).c_str());
+}
+
+void test_history_json_empty_and_full() {
+  WifiHistory h;
+  TEST_ASSERT_EQUAL_STRING("{\"minutes\":120,\"rssiMin\":[],\"ok\":[]}", wifiHistoryToJson(h).c_str());
+  uint32_t t = 0;
+  h.tick(t);
+  for (int i = 0; i < 130; i++) addMinute(h, t, -100, 0);  // widest values: 4 characters and "false"
+  TEST_ASSERT_EQUAL_UINT32(120, (uint32_t)h.size());
+  const std::string full = wifiHistoryToJson(h);
+  TEST_ASSERT_TRUE(full.size() < 1500);
+  JsonDocument d;
+  TEST_ASSERT_TRUE(deserializeJson(d, full) == DeserializationError::Ok);
+  TEST_ASSERT_EQUAL(120, (int)d["rssiMin"].size());
+  TEST_ASSERT_EQUAL(120, (int)d["ok"].size());
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_key_matches);
@@ -108,5 +218,12 @@ int main(int, char**) {
   RUN_TEST(test_state_json_reasons);
   RUN_TEST(test_state_json_escapes_title);
   RUN_TEST(test_info_json);
+  RUN_TEST(test_state_wifi_block);
+  RUN_TEST(test_state_wifi_unknowns);
+  RUN_TEST(test_state_restart_heap_poll);
+  RUN_TEST(test_state_new_keys_follow_last_error_in_order);
+  RUN_TEST(test_info_rssi_is_last_and_optional);
+  RUN_TEST(test_history_json);
+  RUN_TEST(test_history_json_empty_and_full);
   return UNITY_END();
 }
