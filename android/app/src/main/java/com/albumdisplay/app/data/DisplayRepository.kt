@@ -34,15 +34,16 @@ class DisplayRepository(
         return apiFactory(DisplayApi.baseUrl(found.host), saved.deviceKey)
     }
 
-    private companion object { const val DISCOVERY_MS = 5000L }
+    private companion object { const val DISCOVERY_MS = 10000L }
 }
 
 /**
  * Sends the sign-in's refresh token to the display. Only [SignInResult.Ok] sends anything; null otherwise.
  * The result of POST /spotify only means "accepted": call [awaitLinked] next.
  *
- * Token handling: the token lives only in the [signIn] argument and the request body. It is never stored,
- * logged or retried from a cache; if the POST fails the caller must sign in again.
+ * Token handling: the token lives only in the [signIn] argument and the request body. It is never stored
+ * or logged. [DisplayApi.linkSpotify] may send it once more inside this same call, and it is still never
+ * kept after the call; if the POST fails the caller must sign in again.
  */
 suspend fun linkDisplay(api: DisplayApi, signIn: SignInResult): ApiResult<Unit>? =
     if (signIn is SignInResult.Ok) api.linkSpotify(BuildConfig.SPOTIFY_CLIENT_ID, signIn.refreshToken) else null

@@ -242,7 +242,66 @@ class DisplayApiTest {
     }
 
     @Test fun state_timesOutWhenTheServerStalls() = runTest {
-        server.enqueue(MockResponse().setBody(stateJson).setHeadersDelay(8, java.util.concurrent.TimeUnit.SECONDS))
+        server.enqueue(MockResponse().setBody(stateJson).setHeadersDelay(11, java.util.concurrent.TimeUnit.SECONDS))
         assertEquals(ApiResult.Unreachable, api().state())
+    }
+
+    // ---- Wi-Fi history, limits, one re-send ----
+
+    @Test fun wifiHistoryIsKeyedAndParsed() = runTest {
+        server.enqueue(MockResponse().setBody("""{"minutes":120,"rssiMin":[-70,null],"ok":[true,null]}"""))
+        assertEquals(ApiResult.Ok(WifiHistory(120, listOf(-70, null), listOf(true, null))), api().wifiHistory())
+        val req = server.takeRequest()
+        assertEquals("/wifi/history", req.path)
+        assertEquals(key, req.getHeader("X-Device-Key"))
+    }
+
+    @Test fun wifiHistoryMissingIsNotOk() = runTest {
+        server.enqueue(MockResponse().setResponseCode(404))
+        assertEquals(ApiResult.UnexpectedStatus(404), api().wifiHistory())
+    }
+
+    @Test fun slowReplyWithinNewLimitIsOk() = runTest {
+        server.enqueue(MockResponse().setBody(stateJson).setHeadersDelay(6, java.util.concurrent.TimeUnit.SECONDS))
+        assertTrue(api().state() is ApiResult.Ok)
+    }
+
+    private fun drop() = MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+    private val someSettings = Settings(60, "UTC0", Schedule(true, SchedulePair("22:30", "07:00"), null))
+
+    @Test fun powerIsSentOnceMoreWhenUnreachable() = runTest {
+        server.enqueue(drop()); server.enqueue(MockResponse().setResponseCode(204))
+        assertEquals(ApiResult.Ok(Unit), api().power("on"))
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun settingsAndLinkAreSentOnceMore() = runTest {
+        server.enqueue(drop()); server.enqueue(MockResponse().setResponseCode(204))
+        assertEquals(ApiResult.Ok(Unit), api().putSettings(someSettings))
+        assertEquals(2, server.requestCount)
+        server.enqueue(drop()); server.enqueue(MockResponse().setResponseCode(204))
+        assertEquals(ApiResult.Ok(Unit), api().linkSpotify("cid", "rt"))
+        assertEquals(4, server.requestCount)
+    }
+
+    @Test fun secondFailureIsUnreachable() = runTest {
+        server.enqueue(drop()); server.enqueue(drop())
+        assertEquals(ApiResult.Unreachable, api().power("on"))
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun resetAndUnlinkAreNeverResent() = runTest {
+        server.enqueue(drop())
+        assertEquals(ApiResult.Unreachable, api().reset())
+        assertEquals(1, server.requestCount)
+        server.enqueue(drop())
+        assertEquals(ApiResult.Unreachable, api().unlinkSpotify())
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun refusalIsNotResent() = runTest {
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"unauthorized"}"""))
+        assertEquals(ApiResult.Unauthorized, api().power("on"))
+        assertEquals(1, server.requestCount)
     }
 }

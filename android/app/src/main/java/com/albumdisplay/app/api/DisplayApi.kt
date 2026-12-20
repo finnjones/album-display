@@ -41,14 +41,22 @@ class DisplayApi(
     client: OkHttpClient,
 ) {
     private val http: OkHttpClient = client.newBuilder()
-        .connectTimeout(3, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(20, TimeUnit.SECONDS)
+        .build()
+
+    /** For actions that are sent once more when unreachable: each of the two tries gets 10 s. */
+    private val resendHttp: OkHttpClient = http.newBuilder()
         .callTimeout(10, TimeUnit.SECONDS)
         .build()
 
     suspend fun info(): ApiResult<Info> = getJson("info", auth = false)
     suspend fun state(): ApiResult<DisplayState> = getJson("state")
     suspend fun getSettings(): ApiResult<Settings> = getJson("settings")
+
+    /** GET /wifi/history (newer firmware; older answers 404, which comes back as UnexpectedStatus). */
+    suspend fun wifiHistory(): ApiResult<WifiHistory> = getJson("wifi/history")
 
     /** Ok(null) when the display has no cover (404). Otherwise 4096 ARGB pixels (64x64, row-major). */
     suspend fun cover(): ApiResult<IntArray?> = call(build("cover.raw")) { r ->
@@ -64,15 +72,15 @@ class DisplayApi(
     }
 
     suspend fun putSettings(s: Settings): ApiResult<Unit> =
-        send("PUT", "settings", ApiJson.encodeToString(s), 204)
+        send("PUT", "settings", ApiJson.encodeToString(s), 204, resend = true)
 
     /** mode: "on", "off" or "auto". */
     suspend fun power(mode: String): ApiResult<Unit> =
-        send("POST", "power", ApiJson.encodeToString(PowerBody(mode)), 204)
+        send("POST", "power", ApiJson.encodeToString(PowerBody(mode)), 204, resend = true)
 
     /** The display applies the link after the 204; poll state() to see the result. The token is not retained. */
     suspend fun linkSpotify(clientId: String, refreshToken: String): ApiResult<Unit> =
-        send("POST", "spotify", ApiJson.encodeToString(SpotifyBody(clientId, refreshToken)), 204)
+        send("POST", "spotify", ApiJson.encodeToString(SpotifyBody(clientId, refreshToken)), 204, resend = true)
 
     suspend fun unlinkSpotify(): ApiResult<Unit> = send("DELETE", "spotify", null, 204)
 
@@ -108,7 +116,7 @@ class DisplayApi(
     }
 
     private fun build(path: String, auth: Boolean = true): Request.Builder {
-        val b = Request.Builder().url(baseUrl.newBuilder().addPathSegment(path).build())
+        val b = Request.Builder().url(baseUrl.newBuilder().addPathSegments(path).build())
         if (auth && deviceKey != null) b.header("X-Device-Key", deviceKey)
         return b
     }
@@ -125,10 +133,16 @@ class DisplayApi(
             }
         }
 
-    private suspend fun send(method: String, path: String, body: String?, okCode: Int): ApiResult<Unit> {
+    /** With [resend], the request is sent once more (10 s limit each) if the first try was Unreachable. */
+    private suspend fun send(
+        method: String, path: String, body: String?, okCode: Int, resend: Boolean = false,
+    ): ApiResult<Unit> {
         val b = build(path)
         b.method(method, body?.let { json(it) })
-        return call(b) { r -> if (r.code == okCode) ApiResult.Ok(Unit) else null }
+        val client = if (resend) resendHttp else http
+        val first = call(b, client) { r -> if (r.code == okCode) ApiResult.Ok(Unit) else null }
+        if (!resend || first !is ApiResult.Unreachable) return first
+        return call(b, client) { r -> if (r.code == okCode) ApiResult.Ok(Unit) else null }
     }
 
     /** Runs the request off the main thread. [handle] returns null for "not my status"; common statuses are mapped here. */

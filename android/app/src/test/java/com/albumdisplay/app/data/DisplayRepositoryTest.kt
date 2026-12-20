@@ -28,7 +28,8 @@ class DisplayRepositoryTest {
 
     private class FakeFinder(val found: List<FoundDisplay>) : DisplayFinder {
         var calls = 0
-        override fun find(timeoutMs: Long): Flow<FoundDisplay> { calls++; return kotlinx.coroutines.flow.flow { found.forEach { emit(it) } } }
+        var timeoutMs = -1L
+        override fun find(timeoutMs: Long): Flow<FoundDisplay> { calls++; this.timeoutMs = timeoutMs; return kotlinx.coroutines.flow.flow { found.forEach { emit(it) } } }
     }
 
     @Before fun setUp() { live = MockWebServer(); live.start() }
@@ -73,5 +74,12 @@ class DisplayRepositoryTest {
     @Test fun noSavedDisplayGivesNull() = runTest {
         val repo = DisplayRepository(FakeStore(null), FakeFinder(emptyList()), factory)
         assertNull(repo.api())
+    }
+
+    @Test fun lostDisplayIsSearchedFor10s() = runTest {
+        val finder = FakeFinder(emptyList())
+        DisplayRepository(FakeStore(SavedDisplay("AlbumDisplay-3F2A", deadHost(), "k")), finder, factory).api()
+        assertEquals(1, finder.calls)
+        assertEquals(10000L, finder.timeoutMs)
     }
 }

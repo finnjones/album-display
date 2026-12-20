@@ -2,16 +2,23 @@ package com.albumdisplay.app.data
 
 import android.content.Context
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 /** [host] is "host" (port 80) or "host:port"; see DisplayApi.baseUrl. [name] is the display's own name (AlbumDisplay-XXXX). */
 data class SavedDisplay(val name: String, val host: String, val deviceKey: String)
 
+/** The display's Wi-Fi band when last seen (good, fair, weak, very_weak) and when, in epoch milliseconds. */
+data class SeenSignal(val band: String, val atMs: Long)
+
 interface DeviceStore {
     val saved: Flow<SavedDisplay?>
+    val lastSignal: Flow<SeenSignal?> get() = flowOf(null)
+    suspend fun saveSignal(s: SeenSignal) {}
     suspend fun save(d: SavedDisplay)
     suspend fun clear()
 }
@@ -27,6 +34,18 @@ class DataStoreDeviceStore(context: Context) : DeviceStore {
     override val saved: Flow<SavedDisplay?> = ds.data.map { p ->
         val n = p[kName]; val h = p[kHost]; val k = p[kKey]
         if (n != null && h != null && k != null) SavedDisplay(n, h, k) else null
+    }
+
+    private val kBand = stringPreferencesKey("last_band")
+    private val kBandAt = longPreferencesKey("last_band_at")
+
+    override val lastSignal: Flow<SeenSignal?> = ds.data.map { p ->
+        val b = p[kBand]; val t = p[kBandAt]
+        if (b != null && t != null) SeenSignal(b, t) else null
+    }
+
+    override suspend fun saveSignal(s: SeenSignal) {
+        ds.edit { it[kBand] = s.band; it[kBandAt] = s.atMs }
     }
 
     override suspend fun save(d: SavedDisplay) {
