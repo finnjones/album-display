@@ -31,7 +31,7 @@ class WifiMonitor {  // not thread-safe: the caller holds one lock around every 
   void onServed(uint32_t nowMs);
   void onProbeDone(uint32_t nowMs, bool answered);
   void onProbeSkipped();
-  LinkAction step(uint32_t nowMs, bool joined, bool blocked);
+  LinkAction step(uint32_t nowMs, bool joined, bool blocked, bool waitingForAddress = false);  // see LinkWatch::step
   bool takeWakePoll();
   SignalBand band() const;
   WifiReadout readout(uint32_t nowMs) const;

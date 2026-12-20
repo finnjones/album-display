@@ -52,10 +52,10 @@ void WifiMonitor::onProbeDone(uint32_t nowMs, bool answered) {
 
 void WifiMonitor::onProbeSkipped() { watch_.onProbeSkipped(); }
 
-LinkAction WifiMonitor::step(uint32_t nowMs, bool joined, bool blocked) {
+LinkAction WifiMonitor::step(uint32_t nowMs, bool joined, bool blocked, bool waitingForAddress) {
   history_.tick(nowMs);
   if (!joined) history_.noteFailed();
-  const LinkAction a = watch_.step(nowMs, joined, blocked);
+  const LinkAction a = watch_.step(nowMs, joined, blocked, waitingForAddress);
   if (a == LinkAction::Rejoin) rejoinPending_ = true;
   return a;
 }

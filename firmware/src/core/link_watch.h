@@ -18,7 +18,9 @@ class LinkWatch {
   void onFailure(uint32_t nowMs);                   // an outbound request failed in transport
   void onProbeDone(uint32_t nowMs, bool answered);  // a probe round ended
   void onProbeSkipped();                            // a round step() asked for could not be started
-  LinkAction step(uint32_t nowMs, bool joined, bool blocked);
+  // `waitingForAddress` (only with joined false): on the Wi-Fi without an address after a re-join of its own. The
+  // display then re-joins again at the same growing waits; it has no address to probe from.
+  LinkAction step(uint32_t nowMs, bool joined, bool blocked, bool waitingForAddress = false);
   bool takeWakePoll();  // true once per wake
   bool everProof() const { return everProof_; }
   uint32_t sinceProofMs(uint32_t nowMs) const { return nowMs - lastProof_; }  // meaningful only when everProof()
@@ -27,6 +29,7 @@ class LinkWatch {
 
  private:
   void moveQuietStart(uint32_t nowMs);
+  bool rejoinIfDue(uint32_t nowMs);
 
   uint32_t quietStart_ = 0;
   uint8_t failures_ = 0;

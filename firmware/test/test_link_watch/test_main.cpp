@@ -1,4 +1,5 @@
 #include <unity.h>
+#include <initializer_list>
 #include "core/link_watch.h"
 
 void setUp() {}
@@ -238,6 +239,63 @@ void test_never_when_not_joined() {
   TEST_ASSERT_EQUAL_UINT8((uint8_t)LinkAction::None, (uint8_t)w.step(t + 1000, false, false));
 }
 
+// Joined with nothing getting through until the first re-join at 120 s, which leaves the display on the Wi-Fi
+// with no address.
+static uint32_t firstRejoin(LinkWatch& w, uint32_t& t) {
+  w.onJoined(0);
+  w.onProof(0);
+  w.onProbeDone(0, true);
+  Hit h = run(w, t, 300000);
+  TEST_ASSERT_EQUAL_UINT8((uint8_t)LinkAction::Rejoin, (uint8_t)h.action);
+  return h.at;
+}
+
+void test_waiting_for_address_rejoins_after_5_then_15_minutes() {
+  LinkWatch w;
+  uint32_t t = 0;
+  uint32_t last = firstRejoin(w, t);
+  for (uint32_t gap : {300000u, 900000u, 900000u}) {
+    LinkAction a = LinkAction::None;
+    while (a == LinkAction::None && t - last < 2000000) {
+      t += 1000;
+      a = w.step(t, false, false, true);
+    }
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)LinkAction::Rejoin, (uint8_t)a);  // never a probe: there is no address
+    TEST_ASSERT_EQUAL_UINT32(gap, t - last);
+    last = t;
+  }
+  TEST_ASSERT_EQUAL_UINT32(4, w.rejoins());
+}
+
+void test_waiting_for_address_never_rejoins_when_blocked() {
+  LinkWatch w;
+  uint32_t t = 0;
+  const uint32_t first = firstRejoin(w, t);
+  for (t = first + 1000; t <= first + 1200000; t += 1000)
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)LinkAction::None, (uint8_t)w.step(t, false, true, true));
+}
+
+void test_waiting_for_address_without_an_own_rejoin_does_nothing() {
+  LinkWatch w;
+  for (uint32_t t = 1000; t <= 1200000; t += 1000)
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)LinkAction::None, (uint8_t)w.step(t, false, false, true));
+}
+
+void test_wait_stays_long_after_rejoins_without_an_address() {
+  // Re-joins at 2, 7 and 22 minutes, then the address comes back but still nothing gets through: the next one
+  // waits the full 15 minutes, not 2.
+  LinkWatch w;
+  uint32_t t = 0;
+  const uint32_t first = firstRejoin(w, t);
+  while (w.rejoins() < 3) w.step(t += 1000, false, false, true);
+  const uint32_t third = t;
+  TEST_ASSERT_EQUAL_UINT32(first + 1200000, third);
+  w.onJoined(t);
+  Hit h = run(w, t, third + 2000000);
+  TEST_ASSERT_EQUAL_UINT8((uint8_t)LinkAction::Rejoin, (uint8_t)h.action);
+  TEST_ASSERT_EQUAL_UINT32(third + 900000, h.at);
+}
+
 void test_probe_skipped_is_not_a_failure() {
   LinkWatch w;
   w.onJoined(0);
@@ -327,6 +385,10 @@ int main() {
   RUN_TEST(test_never_when_blocked_and_clock_restarts);
   RUN_TEST(test_never_when_not_joined);
   RUN_TEST(test_probe_skipped_is_not_a_failure);
+  RUN_TEST(test_waiting_for_address_rejoins_after_5_then_15_minutes);
+  RUN_TEST(test_waiting_for_address_never_rejoins_when_blocked);
+  RUN_TEST(test_waiting_for_address_without_an_own_rejoin_does_nothing);
+  RUN_TEST(test_wait_stays_long_after_rejoins_without_an_address);
   RUN_TEST(test_wake_after_30s_quiet_proof);
   RUN_TEST(test_no_wake_for_steady_traffic);
   RUN_TEST(test_wake_on_join);

@@ -13,7 +13,8 @@
 namespace wifi_link {
 
 void begin();                                          // setup(), before prov::begin()
-void loop(uint32_t nowMs, bool joined, bool blocked);  // main loop task, every iteration
+// Main loop task, every iteration. waitingForAddress: prov::waitingForAddress().
+void loop(uint32_t nowMs, bool joined, bool blocked, bool waitingForAddress);
 void noteOutbound(bool gotStatus);                     // Spotify task: an outbound request ran
 void noteServed();                                     // main loop task: a local API reply was sent
 bool takeWakePoll();                                   // Spotify task

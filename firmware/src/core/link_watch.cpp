@@ -33,25 +33,30 @@ void LinkWatch::onProbeDone(uint32_t nowMs, bool answered) {
 
 void LinkWatch::onProbeSkipped() { probeInFlight_ = false; }
 
-LinkAction LinkWatch::step(uint32_t nowMs, bool joined, bool blocked) {
-  if (!joined) return LinkAction::None;
+// The trigger for a re-join is met: takes it when the wait since the previous one is over.
+bool LinkWatch::rejoinIfDue(uint32_t nowMs) {
+  lastTriggerMet_ = nowMs;
+  triggerSeen_ = true;
+  if (rejoins_ != 0 && nowMs - lastRejoin_ < REJOIN_GAP_MS[level_]) return false;
+  rejoins_++;
+  lastRejoin_ = nowMs;
+  if (level_ < 2) level_++;
+  moveQuietStart(nowMs);
+  return true;
+}
+
+LinkAction LinkWatch::step(uint32_t nowMs, bool joined, bool blocked, bool waitingForAddress) {
+  if (!joined) {
+    const bool waiting = waitingForAddress && !blocked && rejoins_ != 0;
+    return waiting && rejoinIfDue(nowMs) ? LinkAction::Rejoin : LinkAction::None;
+  }
   if (blocked) {
     moveQuietStart(nowMs);
     return LinkAction::None;
   }
   bool trigger = nowMs - quietStart_ >= REJOIN_QUIET_MS && failures_ >= REJOIN_MIN_FAILURES;
   if (level_ > 0 && !(triggerSeen_ && nowMs - lastTriggerMet_ < REJOIN_CALM_MS)) level_ = 0;
-  if (trigger) {
-    lastTriggerMet_ = nowMs;
-    triggerSeen_ = true;
-    if (rejoins_ == 0 || nowMs - lastRejoin_ >= REJOIN_GAP_MS[level_]) {
-      rejoins_++;
-      lastRejoin_ = nowMs;
-      if (level_ < 2) level_++;
-      moveQuietStart(nowMs);
-      return LinkAction::Rejoin;
-    }
-  }
+  if (trigger && rejoinIfDue(nowMs)) return LinkAction::Rejoin;
   if (!probeInFlight_ && nowMs - quietStart_ >= PROBE_QUIET_MS &&
       (!probedYet_ || nowMs - lastProbeStart_ >= PROBE_GAP_MS)) {
     probeInFlight_ = true;

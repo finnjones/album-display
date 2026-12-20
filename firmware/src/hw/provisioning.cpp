@@ -14,6 +14,7 @@
 #include <atomic>
 
 #include "hw/cover_store.h"
+#include "core/hotspot_rule.h"
 #include "core/setup_secrets.h"
 #include "hw/nvs_store.h"
 
@@ -27,7 +28,6 @@
 namespace prov {
 namespace {
 
-constexpr uint32_t OFFLINE_BEFORE_HOTSPOT_MS = 300000;
 constexpr uint32_t STA_RETRY_MS = 60000;
 constexpr uint32_t SUCCESS_STOP_MS = 30000;   // stop provisioning this long after credentials succeed
 constexpr uint32_t KEY_READ_STOP_MS = 2000;   // ...or this long after the app read device-key (when that read was after success)
@@ -58,7 +58,7 @@ bool gHotspot = false;
 bool gMdns = false;
 bool gOnline = false;
 bool gStopRequested = false;
-uint32_t gOfflineSince = 0;
+HotspotRule gHotspotRule;
 uint32_t gLastRetry = 0;
 wifi_config_t gOldCfg = {};  // saved STA config taken when the hotspot starts
 bool gHaveOldCfg = false;
@@ -206,6 +206,7 @@ const std::string& deviceName() { return gName; }
 const std::string& setupCode() { return gSecrets.setupCode; }
 const std::string& apPassword() { return gSecrets.apPassword; }
 bool online() { return gOnline; }
+bool waitingForAddress() { return gHotspotRule.waitingForAddress(); }
 bool hotspotUp() { return gHotspot; }
 bool hasSavedWifi() { return hasSavedCredentials(); }
 bool takeCredsReceived() { return evShowCreds.exchange(false); }
@@ -230,7 +231,7 @@ void begin() {
   WiFi.mode(WIFI_STA);
   noModemSleep();
   Serial.println("prov: Wi-Fi modem sleep off");
-  gOfflineSince = millis();
+  gHotspotRule.restart(millis());
   if (hasSavedCredentials()) {
     Serial.println("prov: saved credentials, connecting");
     WiFi.begin();
@@ -249,8 +250,8 @@ void loop(uint32_t now) {
     startMdns();
     noModemSleep();
   }
-  if (!nowOnline && gOnline) gOfflineSince = now;
   gOnline = nowOnline;
+  const bool hotspotDue = gHotspotRule.step(now, nowOnline, WiFi.STA.connected());
 
   // Hotspot torn down (event END): release the manager and return to plain STA.
   if (gHotspot && evEnd) {
@@ -259,7 +260,7 @@ void loop(uint32_t now) {
     noModemSleep();
     gHotspot = false;
     gStopRequested = false;
-    if (!gOnline) gOfflineSince = now;
+    if (!gOnline) gHotspotRule.restart(now);
     Serial.println("prov: hotspot closed");
     return;
   }
@@ -292,18 +293,20 @@ void loop(uint32_t now) {
         WiFi.begin();  // retry the saved network while the hotspot is up
       }
     }
-  } else if (!gOnline && now - gOfflineSince >= OFFLINE_BEFORE_HOTSPOT_MS) {
+  } else if (hotspotDue) {
     startHotspot(now);
-    if (!gHotspot) gOfflineSince = now;  // failed to start: try again in 5 minutes
+    if (!gHotspot) gHotspotRule.restart(now);  // failed to start: try again in 5 minutes
   }
 }
 
 // WiFi.disconnect() reports reason ASSOC_LEAVE, after which Arduino's station code does not reconnect by
 // itself, hence the explicit join. WiFi.begin() does nothing while the station still reads as connected,
 // so first wait (bounded) for the "disconnected" event to clear that; if the wait fails, reconnect()
-// issues the connect regardless. online() falls to false and the hotspot rule above runs unchanged.
+// issues the connect regardless. online() falls to false; the hotspot rule then holds the hotspot off while the
+// station is back on the Wi-Fi but has no address yet.
 bool rejoin() {
   if (!gBegun || gHotspot || !hasSavedCredentials()) return false;
+  gHotspotRule.onOwnRejoin(millis());
   // Keep the saved network, keep the radio on.
   if (WiFi.disconnect(false, false, REJOIN_LEAVE_WAIT_MS)) WiFi.begin();
   else WiFi.reconnect();
