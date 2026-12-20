@@ -33,3 +33,5 @@ uint32_t nextPollDelayAfterMs(const PollInputs& in, uint32_t elapsedMs) {
   if (ms == NO_POLL || in.retryAfterS > 0 || in.consecutiveErrors > 0) return ms;
   return delayAfterPollMs(ms, elapsedMs);
 }
+
+bool wakeCutsWait(uint8_t consecutiveErrors, bool rateHold) { return consecutiveErrors > 0 && !rateHold; }

@@ -44,10 +44,17 @@ void test_elapsed_only_shortens_the_steady_interval() {
   TEST_ASSERT_EQUAL_UINT32(NO_POLL, nextPollDelayAfterMs({false, PlayState::Playing, 0, 0}, 700));
 }
 
+void test_wake_cuts_backoff_only() {
+  TEST_ASSERT_TRUE(wakeCutsWait(1, false));
+  TEST_ASSERT_FALSE(wakeCutsWait(0, false));
+  TEST_ASSERT_FALSE(wakeCutsWait(3, true));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_poll_delays);
   RUN_TEST(test_start_to_start_delay);
   RUN_TEST(test_elapsed_only_shortens_the_steady_interval);
+  RUN_TEST(test_wake_cuts_backoff_only);
   return UNITY_END();
 }

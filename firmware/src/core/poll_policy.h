@@ -28,3 +28,7 @@ uint32_t delayAfterPollMs(uint32_t intervalMs, uint32_t elapsedMs);
 // nextPollDelayMs with the start-to-start correction, applied only to the steady playing/idle
 // interval. Retry-After and error backoff are waits after a failure and are never shortened.
 uint32_t nextPollDelayAfterMs(const PollInputs& in, uint32_t elapsedMs);
+
+// A wake (the link came back, or traffic resumed after a quiet spell) cuts the wait only when that wait is an
+// error backoff; never a Retry-After hold.
+bool wakeCutsWait(uint8_t consecutiveErrors, bool rateHold);
