@@ -548,12 +548,18 @@ written for the build as it is.
   time if an attempt slipped in, and again after 5 minutes if that fails too.
   (2) Once the hotspot is open the saved network is put back in memory and tried once a minute
   (`firmware/src/core/saved_wifi_retry.h`). A phone on the hotspot pauses that for up to 10 minutes, because an
-  attempt makes the driver refuse the phone's scan and the new details. The framework's own reconnect stays off until
-  the hotspot closes.
+  attempt makes the driver refuse the phone's scan and the new details. An attempt keeps its first 15 s even so: one
+  that finds the network moves the hotspot's channel and can throw the phone off, and the phone coming back must not
+  end it. The framework's own reconnect stays off until the hotspot closes.
+  New details from the app that neither work nor fail within a minute (a network that gives no address) are dropped
+  and the saved network is put back; the library would otherwise take no others until a restart. Details that worked
+  are kept when that network drops again before the hotspot closes; the library reports a failure then, and they used
+  to be erased, in first-time setup too. First-time setup has no such minute: details for a network that gives no
+  address still need the display switched off and on there.
   (3) The codes for joining the hotspot exist only in the code on the panel: since each display makes its own, there is
   no label, and the app does not keep them. So the panel has to show it, and it replaces the cover. To keep the cover
   through ordinary outages the hotspot now opens 5 minutes after power-on without the network, but on a display that
-  has been on the network since power-on only after a day off it, whatever the cause. This replaces both the old
+  has been on the network since power-on only after a day off it, whatever the cause (5 minutes if no network is saved). This replaces both the old
   5-minute rule for a running display and the hold of 0.4.1; the re-joins at 5 and 15 minutes are kept. The code is
   dark when the schedule or the owner has the panel off. Right after power-on the clock is not set, so there it shows
   at any hour. The 2026-12-03 design had the panel follow the normal rules in recovery "so it never lights up at night

@@ -57,8 +57,8 @@ sealed interface SetupStep {
 }
 
 object SetupMessages {
-    const val JOIN_REFUSED = "Couldn't join the display's network. Check the password on the label."
-    const val NO_HOTSPOT = "Couldn't find the display's network. Is the display in setup mode and close to the phone?"
+    const val JOIN_REFUSED = "Couldn't join the display's network. Check the codes and try again."
+    const val NO_HOTSPOT = "Couldn't find the display's network. Is the display showing its setup code, and close to the phone?"
     const val SCAN_JOIN_REFUSED = "Couldn't join the display's network. Scan the code again, or type the codes instead."
     const val SCAN_PERMISSION = "Allow nearby Wi-Fi access so the app can connect to the display."
     const val PERMISSION = "Allow location and nearby Wi-Fi access so the app can find the display's network."

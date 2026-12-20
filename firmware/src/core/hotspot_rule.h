@@ -8,7 +8,7 @@
 // place of the cover. So it opens 5 minutes after the display was switched on without getting onto the saved
 // network (time for a router to start after a power cut). A display that has been on the network since it was
 // switched on keeps its cover and keeps trying: the hotspot then opens only after a day off the network. Switching
-// the display off and on is the way to get it sooner.
+// the display off and on is the way to get it sooner. With no saved network there is nothing to wait for: 5 minutes.
 
 constexpr uint32_t HOTSPOT_AFTER_POWER_ON_MS = 300000;
 constexpr uint32_t HOTSPOT_AFTER_ONLINE_MS = 86400000;
@@ -20,8 +20,9 @@ class HotspotRule {
   void restart(uint32_t nowMs);      // off the network, counted from now: power-on, or the hotspot has closed
   void startFailed(uint32_t nowMs);  // step() said to open the hotspot and it did not start: try again in 5 minutes
   void onOwnRejoin(uint32_t nowMs);  // the display is about to leave the Wi-Fi and join it again by itself
-  // Every pass. `online`: has an address; `onWifi`: joined to an access point. True: open the hotspot.
-  bool step(uint32_t nowMs, bool online, bool onWifi);
+  // Every pass. `online`: has an address; `onWifi`: joined to an access point; `savedWifi`: there is a network to
+  // try. True: open the hotspot.
+  bool step(uint32_t nowMs, bool online, bool onWifi, bool savedWifi);
   // On the Wi-Fi with no address after a re-join of its own (core/link_watch.h): leaving gave the address up, and
   // the router that hands out a new one is down.
   bool waitingForAddress() const { return waiting_; }

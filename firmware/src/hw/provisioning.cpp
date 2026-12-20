@@ -45,6 +45,7 @@ setup_secrets::Secrets gSecrets;  // never logged; shown only in the setup QR
 // Written by event/handler tasks, read by loop().
 std::atomic<bool> evEnd{false};
 std::atomic<bool> evPending{false};  // credentials received, result not known yet
+std::atomic<uint32_t> evPendingMs{0};
 std::atomic<bool> evOk{false};       // credentials from the app connected
 std::atomic<uint32_t> evOkMs{0};
 std::atomic<uint32_t> keyReadMs{0};
@@ -119,19 +120,23 @@ void noModemSleep() { WiFi.setSleep(false); }
 void onProvEvent(void*, network_prov_cb_event_t event, void*) {
   switch (event) {
     case NETWORK_PROV_WIFI_CRED_RECV:
+      evPendingMs = millis();
       evPending = true;
       evShowCreds = true;
       break;
     case NETWORK_PROV_WIFI_CRED_FAIL:
-      evPending = false;
+      // The library also reports this when a network that worked drops before the hotspot closes. Keep those details:
+      // the reset below erases them, and the display joins that network again by itself.
+      if (evOk) break;
       evShowFail = true;
       network_prov_mgr_reset_wifi_sm_state_on_failure();  // let the app resend; hotspot stays up
-      evRestore = true;  // loop() puts the old saved network back (the reset clears credentials)
+      evRestore = true;   // loop() puts the old saved network back (the reset clears credentials)
+      evPending = false;  // last: loop() acts on the saved network from here on
       break;
     case NETWORK_PROV_WIFI_CRED_SUCCESS:
-      evPending = false;
       evOkMs = millis();
       evOk = true;
+      evPending = false;
       evShowOk = true;
       break;
     case NETWORK_PROV_END:
@@ -180,6 +185,33 @@ esp_err_t startProvisioning() {
 bool phoneOnHotspot() {
   wifi_sta_list_t list = {};
   return esp_wifi_ap_get_sta_list(&list) == ESP_OK && list.num > 0;
+}
+
+// Puts the saved network back in memory (and in flash, if details from the app replaced it there).
+void putBackSavedNetwork(uint32_t now) {
+  if (esp_wifi_set_config(WIFI_IF_STA, &gOldCfg) != ESP_OK) {  // refused while an attempt runs: end it, then again
+    esp_wifi_disconnect();
+    return;
+  }
+  evRestore = false;
+  gRetry.restart(now);
+  Serial.println("prov: saved network put back");
+}
+
+// Gives up on details from the app that neither worked nor failed, so that the library takes new ones.
+void dropDetails() {
+  if (evOk) return;  // they worked after all, just now
+  // On the network without an address the reset goes through, and leaves the network itself. While connecting it is
+  // refused: end the attempt and reset at once, before the library's event handler starts the next one.
+  if (network_prov_mgr_reset_wifi_sm_state_for_reprovision() != ESP_OK) {
+    esp_wifi_disconnect();
+    if (network_prov_mgr_reset_wifi_sm_state_for_reprovision() != ESP_OK) return;  // again on the next pass
+  }
+  Serial.println("prov: no result for the new network, dropped");
+  evOk = false;
+  evShowFail = true;
+  evRestore = true;
+  evPending = false;
 }
 
 void startHotspot(uint32_t now) {
@@ -299,7 +331,8 @@ void loop(uint32_t now) {
   }
   if (!nowOnline && gOnline) gLastNudge = now;  // the framework reconnects by itself first
   gOnline = nowOnline;
-  const bool hotspotDue = gHotspotRule.step(now, nowOnline, WiFi.STA.connected());
+  const bool savedWifi = nowOnline || gHotspot || hasSavedCredentials();
+  const bool hotspotDue = gHotspotRule.step(now, nowOnline, WiFi.STA.connected(), savedWifi);
 
   // Hotspot torn down (event END): release the manager and return to plain STA.
   if (gHotspot && evEnd) {
@@ -313,18 +346,6 @@ void loop(uint32_t now) {
     return;
   }
 
-  if (gHotspot && evRestore.exchange(false)) {
-    if (gHaveOldCfg && !evPending && !evOk) {
-      if (esp_wifi_set_config(WIFI_IF_STA, &gOldCfg) == ESP_OK) {
-        gRetry.restart(now);
-        Serial.println("prov: saved network put back");
-      } else {  // refused while an attempt runs: end it, then again on the next pass
-        esp_wifi_disconnect();
-        evRestore = true;
-      }
-    }
-  }
-
   if (gHotspot) {
     bool credsInFlight = evPending || evOk;
     if (!gStopRequested) {
@@ -333,15 +354,26 @@ void loop(uint32_t now) {
         stop = true;  // the saved network came back: it wins
       } else if (evOk) {
         uint32_t okAt = evOkMs, kr = keyReadMs;
-        if (now - okAt >= SUCCESS_STOP_MS) stop = true;
-        if (kr && (int32_t)(kr - okAt) >= 0 && now - kr >= KEY_READ_STOP_MS) stop = true;  // key read after success: app has its key and is leaving
-        if (kr && (int32_t)(kr - okAt) < 0 && now - okAt >= SUCCESS_AFTER_KEY_STOP_MS) stop = true;  // key read before success: linger for the status poll
+        // Signed: the result can have come after `now` was read.
+        if ((int32_t)(now - okAt) >= (int32_t)SUCCESS_STOP_MS) stop = true;
+        if (kr && (int32_t)(kr - okAt) >= 0 && (int32_t)(now - kr) >= (int32_t)KEY_READ_STOP_MS) stop = true;  // key read after success: app has its key and is leaving
+        if (kr && (int32_t)(kr - okAt) < 0 && (int32_t)(now - okAt) >= (int32_t)SUCCESS_AFTER_KEY_STOP_MS) stop = true;  // key read before success: linger for the status poll
       }
       if (stop) {
         gStopRequested = true;
         network_prov_mgr_stop_provisioning();
-      } else if (!gOnline && !credsInFlight && gHaveOldCfg) {
-        switch (gRetry.step(now, phoneOnHotspot())) {
+      } else if (gHaveOldCfg) {
+        HotspotNow in;
+        // evPending is read first: the event handler clears it last.
+        in.detailsPending = evPending;
+        in.detailsAt = evPendingMs;
+        in.detailsOk = evOk;
+        in.savedBlank = evRestore;
+        in.online = gOnline;
+        in.phoneJoined = phoneOnHotspot();
+        switch (gRetry.step(now, in)) {
+          case RetryAction::PutBack: putBackSavedNetwork(now); break;
+          case RetryAction::DropDetails: dropDetails(); break;
           case RetryAction::Join: WiFi.begin(); break;
           case RetryAction::Leave: esp_wifi_disconnect(); break;
           case RetryAction::None: break;

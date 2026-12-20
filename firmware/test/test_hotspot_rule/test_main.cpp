@@ -13,7 +13,7 @@ constexpr uint32_t HOUR = 60 * MIN;
 static uint32_t run(HotspotRule& r, uint32_t& t, uint32_t until, bool online, bool onWifi) {
   while (t != until) {
     t += 1000;
-    if (r.step(t, online, onWifi)) return t;
+    if (r.step(t, online, onWifi, true)) return t;
   }
   return 0;
 }
@@ -60,9 +60,9 @@ void test_stays_due_until_it_opens() {
   uint32_t t = 0;
   r.restart(t);
   run(r, t, 5 * MIN, false, false);
-  TEST_ASSERT_TRUE(r.step(t + 1000, false, false));
-  TEST_ASSERT_TRUE(r.step(t + 2000, false, true));
-  TEST_ASSERT_FALSE(r.step(t + 3000, true, true));  // the network came back first
+  TEST_ASSERT_TRUE(r.step(t + 1000, false, false, true));
+  TEST_ASSERT_TRUE(r.step(t + 2000, false, true, true));
+  TEST_ASSERT_FALSE(r.step(t + 3000, true, true, true));  // the network came back first
 }
 
 void test_failed_start_is_tried_again_after_5_minutes() {
@@ -123,7 +123,7 @@ void test_rejoin_that_never_left_is_forgotten_after_10_seconds() {
     uint32_t t = 0u - 2 * MIN - 5000;  // the re-join is 5 s before the millis() wrap
     rejoinAtMinute2(r, t);
     run(r, t, t + onlineFor, true, true);
-    r.step(t + 1000, false, true);
+    r.step(t + 1000, false, true, true);
     TEST_ASSERT_EQUAL(onlineFor < 10000, r.waitingForAddress());
   }
 }
@@ -135,6 +135,17 @@ void test_a_day_across_millis_wrap() {
   r.restart(t);
   run(r, t, start + 2 * MIN, true, true);
   TEST_ASSERT_EQUAL_UINT32(start + 2 * MIN + 1000 + 24 * HOUR, run(r, t, start + 30 * HOUR, false, false));
+}
+
+// Nothing to wait a day for: the hotspot is the only way back.
+void test_without_a_saved_network_opens_after_5_minutes() {
+  HotspotRule r;
+  uint32_t t = 0;
+  r.restart(t);
+  TEST_ASSERT_EQUAL_UINT32(0, run(r, t, 10 * MIN, true, true));
+  TEST_ASSERT_FALSE(r.step(t += 1000, false, false, false));
+  TEST_ASSERT_FALSE(r.step(t += 5 * MIN - 1000, false, false, false));
+  TEST_ASSERT_TRUE(r.step(t += 1000, false, false, false));
 }
 
 int main(int, char**) {
@@ -149,5 +160,6 @@ int main(int, char**) {
   RUN_TEST(test_rejoin_noted_while_still_reading_online_is_kept);
   RUN_TEST(test_rejoin_that_never_left_is_forgotten_after_10_seconds);
   RUN_TEST(test_a_day_across_millis_wrap);
+  RUN_TEST(test_without_a_saved_network_opens_after_5_minutes);
   return UNITY_END();
 }

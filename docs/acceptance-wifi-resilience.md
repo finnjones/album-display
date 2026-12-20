@@ -421,8 +421,10 @@ settings are not touched to make room.
 
 This has never been seen to work on the device; everything below is reasoning from the source. Do it before you
 depend on it, for example before changing your router. Needs firmware 0.4.2 and app 0.3.1 or later. If something goes
-wrong, switching the display off and on with your normal Wi-Fi working should always bring it back; tell me if it
-does not.
+wrong in part A, or in part B before you have sent a password, switching the display off and on with your normal
+Wi-Fi working should bring it back; tell me if it does not. Once you have sent a password, do not unplug the display
+for 2 minutes: until the new Wi-Fi has worked or failed, the display has only the new details stored. If it did lose
+power then and the new details were wrong, wait 5 minutes for the code and send the right ones.
 
 Part A, without changing anything:
 
@@ -446,12 +448,21 @@ Part B, the way you would use it after a new router or a changed password:
 Expected: the app finds the display again on that network. Its schedule and Spotify link are still there, and the
 panel shows the cover. No setup animation plays.
 
+Optional, before step 2's right password: send a wrong one first. Expected: the app says so within a minute, the code
+stays on the panel, and the right password then works without unplugging anything.
+
+Also optional, and the only way to see the one-minute limit: with the access point on but the router's cable out, send
+the right details for your normal Wi-Fi. The display joins it but gets no address. Expected: the app says it did not
+work after about a minute. Put the cable back, wait another minute and try again: the display takes the details, or is
+already back on the Wi-Fi by itself.
+
 | | Result |
 |---|---|
 | A: minutes from switching on to the code on the panel | |
 | A: hotspot seen in the phone's list (yes / no) | |
 | A: minutes from the access point being back to the cover | |
 | B: scan, network list and password accepted (yes / no; where it stopped) | |
+| B: after a wrong password, the right one works (yes / no / not tried) | |
 | B: schedule and Spotify link kept (yes / no) | |
 | Anything unexpected | |
 
@@ -472,7 +483,7 @@ Each was a proposal, not discussed. Fill in "keep / change" after you have seen 
 | Memory and Spotify-check counts in `/state` and as a Settings line | `heap` and `poll` in `/state`; the "Memory free … KB, lowest … KB" line | Settings; `GET /state` | |
 | When the setup hotspot opens by itself (changed after release 5) | 5 minutes after the display is switched on, if it cannot get onto the saved Wi-Fi; on a display that has been on the network since then, only after a day off it. To get it sooner, switch the display off and on | Checks 2 and 8 | |
 | What the panel shows while that hotspot is open (changed after release 5) | The code to scan, dim, in place of the cover, until the display is back on a network. Dark when the schedule, or you, have it off; just after switching on the clock is not set yet, so then it shows even at night | Check 8 | |
-| Trying the saved Wi-Fi while that hotspot is open | Once a minute; not while a phone is joined to the hotspot, for up to 10 minutes | Check 8 | |
+| Trying the saved Wi-Fi while that hotspot is open | Once a minute; not while a phone is joined to the hotspot, for up to 10 minutes. New details from the app get 1 minute to work; after that the saved Wi-Fi is put back | Check 8 | |
 | Power, brightness and settings requests keep a 10 s limit so two attempts fit in 20 s | 10 s whole-call limit per attempt; linking Spotify has the normal 20 s limit and one attempt. On Home, a power or brightness change also has one 20 s deadline, the search for the display included | Check 6 | |
 | Committing `tools/wifi_probe.ps1` with a signal column | Column added; reads `/info` once per printed line, 2 s limit | The probe tool | |
 | The two-hour history with its new `/wifi/history` route, and the restart reason and running time in `/state` and on the Settings screen. These were added after the owner reported that the display recovered without being moved; they were not in the proposal the owner approved | `/wifi/history`: 120 one-minute entries, kept in RAM, empty at every start; `lastReset` and `uptimeS`; the Settings lines `Last 2 hours` and `Running for … last start: …` | `GET /wifi/history`; Settings; checks 1 and 5 | |

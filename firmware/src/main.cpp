@@ -101,7 +101,7 @@ void tick(bool showOwns) {
 #ifndef OTA_TEST_NO_WIFI
   sc.hotspotUp = prov::hotspotUp();
   sc.fallback = prov::fallbackHotspot();
-  sc.savedWifi = prov::hasSavedWifi();
+  sc.savedWifi = sc.hotspotUp && prov::hasSavedWifi();  // asks the Wi-Fi driver
 #endif
   sc.online = online;
   sc.clockSynced = clock.synced;
