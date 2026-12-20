@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
@@ -120,6 +121,11 @@ class HomeViewModel(
     /** The last Wi-Fi band seen, kept across launches, for the wording of the error. */
     private val loadSignal: suspend () -> SeenSignal? = { null },
     private val saveSignal: suspend (SeenSignal) -> Unit = {},
+    /**
+     * One deadline for each action the owner starts (power, a brightness change), the display look-up included.
+     * When it runs out the action is cancelled, so it cannot take effect later, and the error card shows.
+     */
+    private val actionDeadlineMs: Long = ACTION_DEADLINE_MS,
 ) : ViewModel() {
 
     constructor(repo: DisplayRepository, store: DeviceStore, updateAvailable: suspend () -> Boolean = { false }) :
@@ -278,9 +284,13 @@ class HomeViewModel(
 
     private fun sendPower(mode: String) {
         scope.launch {
-            val a = currentApi()
-            if (a == null) { showError(); return@launch }
-            if (a.power(mode) is ApiResult.Ok) refreshNow() else showError()
+            // null: the deadline ran out and the look-up or the request was cancelled.
+            val sent = withTimeoutOrNull(actionDeadlineMs) {
+                val a = currentApi() ?: return@withTimeoutOrNull false
+                a.power(mode) is ApiResult.Ok
+            }
+            // The read that follows a sent action is an ordinary read, outside the action's deadline.
+            if (sent == true) refreshNow() else showError()
         }
     }
 
@@ -331,7 +341,10 @@ class HomeViewModel(
                 pendingBrightness = null
                 sending = true
                 lastSendAt = clock()
-                try { sendBrightness(v) } finally { sending = false }
+                // An abandoned send still clears `sending` (finally), so the slider is never left locked.
+                try {
+                    if (withTimeoutOrNull(actionDeadlineMs) { sendBrightness(v) } == null) showError()
+                } finally { sending = false }
             }
         }
     }
@@ -351,6 +364,7 @@ class HomeViewModel(
         const val POLL_MS = 5000L
         const val THROTTLE_MS = 150L
         const val PATIENCE_MS = 20_000L
+        const val ACTION_DEADLINE_MS = 20_000L
         const val SAVE_EVERY_MS = 600_000L
     }
 }

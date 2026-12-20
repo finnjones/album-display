@@ -76,6 +76,19 @@ class DisplayRepositoryTest {
         assertNull(repo.api())
     }
 
+    // The saved address answers, but too late: the look-up moves on to the name search instead of waiting.
+    @Test fun slowSavedHostFallsThroughToTheSearch() = runTest {
+        live.enqueue(MockResponse().setBody(infoJson).setHeadersDelay(1500, java.util.concurrent.TimeUnit.MILLISECONDS))
+        val host = "${live.hostName}:${live.port}"
+        val store = FakeStore(SavedDisplay("AlbumDisplay-3F2A", host, "k"))
+        val finder = FakeFinder(emptyList())
+        val quick: (okhttp3.HttpUrl, String?) -> DisplayApi = { url, key -> DisplayApi(url, key, OkHttpClient(), reachCheckMs = 300) }
+        val api = DisplayRepository(store, finder, quick).api()
+        assertTrue(api != null)
+        assertEquals(1, finder.calls)
+        assertEquals(host, store.flow.value!!.host) // not found by name: the saved address is kept
+    }
+
     @Test fun lostDisplayIsSearchedFor10s() = runTest {
         val finder = FakeFinder(emptyList())
         DisplayRepository(FakeStore(SavedDisplay("AlbumDisplay-3F2A", deadHost(), "k")), finder, factory).api()

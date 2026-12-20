@@ -17,14 +17,15 @@ class DisplayRepository(
     private val apiFactory: (HttpUrl, String?) -> DisplayApi,
 ) {
     /**
-     * An api for the saved display, or null when none is saved. If the saved host does not answer /info,
-     * looks the display up again by its saved name, stores the new host and retries once. If it cannot be
-     * found, returns the api for the saved host (callers will see Unreachable).
+     * An api for the saved display, or null when none is saved. If the saved host does not answer /info
+     * within 5 s ([DisplayApi.reachCheck]), looks the display up again by its saved name (10 s), stores the new
+     * host and retries once. If it cannot be found, returns the api for the saved host (callers will see
+     * Unreachable). So the look-up takes at most about 16 s.
      */
     suspend fun api(): DisplayApi? {
         val saved = store.saved.first() ?: return null
         val api = apiFactory(DisplayApi.baseUrl(saved.host), saved.deviceKey)
-        if (api.info() !is ApiResult.Unreachable) return api
+        if (api.reachCheck() !is ApiResult.Unreachable) return api
 
         val found = withTimeoutOrNull(DISCOVERY_MS + 1000) {
             finder.find(DISCOVERY_MS).firstOrNull { it.name == saved.name }
@@ -42,8 +43,8 @@ class DisplayRepository(
  * The result of POST /spotify only means "accepted": call [awaitLinked] next.
  *
  * Token handling: the token lives only in the [signIn] argument and the request body. It is never stored
- * or logged. [DisplayApi.linkSpotify] may send it once more inside this same call, and it is still never
- * kept after the call; if the POST fails the caller must sign in again.
+ * or logged, and it is sent once only ([DisplayApi.linkSpotify] never re-sends it); if the POST fails the
+ * caller must sign in again.
  */
 suspend fun linkDisplay(api: DisplayApi, signIn: SignInResult): ApiResult<Unit>? =
     if (signIn is SignInResult.Ok) api.linkSpotify(BuildConfig.SPOTIFY_CLIENT_ID, signIn.refreshToken) else null

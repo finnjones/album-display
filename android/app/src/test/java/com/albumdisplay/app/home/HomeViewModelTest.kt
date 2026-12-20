@@ -63,7 +63,7 @@ private class FakeApi : HomeApi {
     var maxInFlight = 0
 
     override suspend fun state() = stateResult
-    override suspend fun getSettings(): ApiResult<Settings> = ApiResult.Ok(settings)
+    override suspend fun getSettings(): ApiResult<Settings> { delay(getDelayMs); return ApiResult.Ok(settings) }
     override suspend fun putSettings(s: Settings): ApiResult<Unit> {
         inFlight++; maxInFlight = maxOf(maxInFlight, inFlight)
         try {
@@ -74,7 +74,15 @@ private class FakeApi : HomeApi {
         return ApiResult.Ok(Unit)
     }
     var powerResult: ApiResult<Unit> = ApiResult.Ok(Unit)
-    override suspend fun power(mode: String): ApiResult<Unit> { powerCalls += mode; return powerResult }
+    var powerDelayMs = 0L
+    var powersDone = 0
+    var getDelayMs = 0L
+    override suspend fun power(mode: String): ApiResult<Unit> {
+        powerCalls += mode
+        delay(powerDelayMs)
+        powersDone++
+        return powerResult
+    }
     override suspend fun cover(): ApiResult<IntArray?> { coverCalls++; return ApiResult.Ok(IntArray(4096) { 0xFF00FF00.toInt() }) }
 }
 
@@ -173,7 +181,7 @@ class HomeViewModelTest {
         assertEquals(before.coverTitle, vm.ui.value.coverTitle)
         api.stateResult = ApiResult.Ok(st())
         vm.refreshNow()
-        assertFalse(vm.ui.value.unreachable)
+        assertFalse(vm.ui.value.reconnecting)
     }
 
     @Test fun noDisplaySavedShowsUnreachable() = runTest {
@@ -500,6 +508,85 @@ class HomeViewModelTest {
         advanceTimeBy(1)
         assertTrue(vm.ui.value.unreachable)
         assertFalse(vm.ui.value.reconnecting)
+    }
+
+    // ---- One 20 s deadline on each action the owner starts, the display look-up included ----
+
+    @Test fun powerWhoseLookupHangsErrorsAtTheDeadlineAndIsNeverSent() = runTest {
+        val api = FakeApi()
+        val vm = patientVm(null, provider = { delay(60_000); api })
+        vm.setOn(true)
+        advanceTimeBy(19_999)
+        assertFalse(vm.ui.value.unreachable)
+        advanceTimeBy(1)
+        runCurrent()
+        assertTrue(vm.ui.value.unreachable)
+        assertFalse(vm.ui.value.reconnecting)
+        advanceTimeBy(120_000)
+        runCurrent()
+        assertTrue(api.powerCalls.isEmpty()) // the look-up was abandoned, so nothing is sent late
+    }
+
+    @Test fun powerWhoseRequestHangsIsAbandonedAtTheDeadline() = runTest {
+        val api = FakeApi().apply { powerDelayMs = 60_000 }
+        val vm = patientVm(api)
+        vm.setOn(false)
+        advanceTimeBy(19_999)
+        assertFalse(vm.ui.value.unreachable)
+        advanceTimeBy(1)
+        runCurrent()
+        assertTrue(vm.ui.value.unreachable)
+        assertEquals(listOf("off"), api.powerCalls)
+        advanceTimeBy(120_000)
+        runCurrent()
+        assertEquals(0, api.powersDone) // cancelled, not left running
+        assertEquals(listOf("off"), api.powerCalls) // and never sent again
+    }
+
+    @Test fun brightnessIsBoundedAsAWhole() = runTest {
+        // Each step alone is well inside 20 s; together (8 + 8 + 8 s) they are not.
+        var lookupMs = 8_000L
+        val api = FakeApi().apply { getDelayMs = 8_000; putDelayMs = 8_000 }
+        val vm = patientVm(null, provider = { delay(lookupMs); api })
+        vm.onBrightnessDrag(30)
+        vm.onBrightnessRelease()
+        advanceTimeBy(19_999)
+        assertFalse(vm.ui.value.unreachable)
+        advanceTimeBy(1)
+        runCurrent()
+        assertTrue(vm.ui.value.unreachable)
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertTrue(api.puts.isEmpty()) // the write was abandoned
+        // The slider is not left locked: the display's own value is adopted again.
+        lookupMs = 0
+        api.stateResult = ApiResult.Ok(st(brightness = 35))
+        vm.refreshNow()
+        assertEquals(35, vm.ui.value.brightness)
+        assertFalse(vm.ui.value.unreachable)
+    }
+
+    @Test fun anActionInsideTheDeadlineIsUnaffected() = runTest {
+        val api = FakeApi().apply { powerDelayMs = 19_000 }
+        val vm = patientVm(api)
+        vm.refreshNow()
+        vm.setOn(false)
+        advanceTimeBy(25_000)
+        runCurrent()
+        assertEquals(1, api.powersDone)
+        assertFalse(vm.ui.value.unreachable)
+        assertFalse(vm.ui.value.reconnecting)
+    }
+
+    @Test fun aSlowBrightnessChangeInsideTheDeadlineIsSent() = runTest {
+        val api = FakeApi().apply { getDelayMs = 9_000; putDelayMs = 9_000 }
+        val vm = patientVm(api)
+        vm.onBrightnessDrag(70)
+        vm.onBrightnessRelease()
+        advanceTimeBy(25_000)
+        runCurrent()
+        assertEquals(listOf(70), api.puts)
+        assertFalse(vm.ui.value.unreachable)
     }
 
     @Test fun homeUiEqualityUsesPixelContent() {
