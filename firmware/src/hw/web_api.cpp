@@ -4,6 +4,7 @@
 #include <ArduinoJson.h>
 #include <WebServer.h>
 #include <esp_system.h>
+#include <esp_timer.h>
 
 #include <string>
 
@@ -123,7 +124,7 @@ void handleState() {
     }
   }
   ds.wifi = wifi_link::readout();  // its own lock, not taken under StateLock
-  ds.uptimeS = millis() / 1000;
+  ds.uptimeS = static_cast<uint32_t>(esp_timer_get_time() / 1000000);  // 64-bit: millis() wraps at 49.7 days
   ds.lastReset = sys_stats::lastResetName();
   ds.heap = sys_stats::heap();
   ds.poll = sys_stats::poll();

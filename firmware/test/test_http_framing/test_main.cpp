@@ -125,14 +125,17 @@ void test_chunk_extensions_and_trailers() {
 
 void test_hex_sizes_any_case() {
   const char* const wires[] = {"A\r\n0123456789\r\n0\r\n\r\n", "a\r\n0123456789\r\n0\r\n\r\n"};
-  for (const char* w : wires) {
-    FakeSource src(3);
-    src.data(w);
-    ChunkedSource cs(src);
-    std::string out = drain(cs);
-    TEST_ASSERT_EQUAL_UINT32(10, out.size());
-    TEST_ASSERT_EQUAL_STRING("0123456789", out.c_str());
-    TEST_ASSERT_TRUE(cs.complete());
+  const size_t pieces[] = {1, 3, 512};
+  for (size_t p : pieces) {
+    for (const char* w : wires) {
+      FakeSource src(p);
+      src.data(w);
+      ChunkedSource cs(src);
+      std::string out = drain(cs);
+      TEST_ASSERT_EQUAL_UINT32(10, out.size());
+      TEST_ASSERT_EQUAL_STRING("0123456789", out.c_str());
+      TEST_ASSERT_TRUE(cs.complete());
+    }
   }
 }
 
@@ -157,28 +160,34 @@ void test_split_at_every_byte() {
 }
 
 void test_closed_mid_body_is_not_complete() {
-  FakeSource src;
-  src.data("5\r\nhel");
-  src.close();
-  ChunkedSource cs(src);
-  uint8_t buf[512];
-  int n = cs.read(buf, sizeof(buf));
-  TEST_ASSERT_EQUAL_INT(3, n);
-  TEST_ASSERT_EQUAL_MEMORY("hel", buf, 3);
-  TEST_ASSERT_EQUAL_INT(-1, cs.read(buf, sizeof(buf)));
-  TEST_ASSERT_FALSE(cs.complete());
-  TEST_ASSERT_FALSE(cs.malformed());
+  const size_t pieces[] = {1, 3, 512};
+  for (size_t p : pieces) {
+    FakeSource src(p);
+    src.data("5\r\nhel");
+    src.close();
+    ChunkedSource cs(src);
+    int last = 0;
+    TEST_ASSERT_EQUAL_STRING("hel", drain(cs, &last).c_str());
+    TEST_ASSERT_EQUAL_INT(-1, last);
+    uint8_t buf[16];
+    TEST_ASSERT_EQUAL_INT(-1, cs.read(buf, sizeof(buf)));
+    TEST_ASSERT_FALSE(cs.complete());
+    TEST_ASSERT_FALSE(cs.malformed());
+  }
 }
 
 void test_bad_size_line_is_malformed() {
-  FakeSource src;
-  src.data("zz\r\n");
-  ChunkedSource cs(src);
-  uint8_t buf[16];
-  TEST_ASSERT_EQUAL_INT(-1, cs.read(buf, sizeof(buf)));
-  TEST_ASSERT_TRUE(cs.malformed());
-  TEST_ASSERT_FALSE(cs.complete());
-  TEST_ASSERT_EQUAL_INT(-1, cs.read(buf, sizeof(buf)));  // stays ended
+  const size_t pieces[] = {1, 3, 512};
+  for (size_t p : pieces) {
+    FakeSource src(p);
+    src.data("zz\r\n");
+    ChunkedSource cs(src);
+    uint8_t buf[16];
+    TEST_ASSERT_EQUAL_INT(-1, cs.read(buf, sizeof(buf)));
+    TEST_ASSERT_TRUE(cs.malformed());
+    TEST_ASSERT_FALSE(cs.complete());
+    TEST_ASSERT_EQUAL_INT(-1, cs.read(buf, sizeof(buf)));  // stays ended
+  }
 }
 
 void test_read_body_through_chunked_source() {
@@ -195,16 +204,182 @@ void test_read_body_through_chunked_source() {
 }
 
 void test_over_cap_is_refused() {
-  FakeSource src(512);
-  src.data(std::string("4E20\r\n") + pattern(20000) + "\r\n0\r\n\r\n");
+  const size_t pieces[] = {1, 3, 512};
+  for (size_t p : pieces) {
+    FakeSource src(p);
+    src.data(std::string("4E20\r\n") + pattern(20000) + "\r\n0\r\n\r\n");
+    ChunkedSource cs(src);
+    std::string out;
+    TEST_ASSERT_EQUAL(BodyStatus::TooLarge, readBody(cs, -1, 16384, 10000, out));
+    TEST_ASSERT_TRUE(out.empty());
+  }
+}
+
+// ---- Bounded framing (a broken or hostile server must not hold read() or overflow a line) ----
+
+// Hands out the same byte for ever, one per read, then closes after `limit` bytes so a reader that
+// never returns still ends. given counts what was taken.
+class EndlessSource : public BodySource {
+ public:
+  EndlessSource(std::string prefix, char fill, size_t limit) : prefix_(std::move(prefix)), fill_(fill), limit_(limit) {}
+  size_t given = 0;
+  uint32_t clock = 1000;
+  int read(uint8_t* buf, size_t n) override {
+    if (n == 0) return 0;
+    if (given >= limit_) return -1;
+    buf[0] = (uint8_t)(given < prefix_.size() ? prefix_[given] : fill_);
+    given++;
+    return 1;
+  }
+  uint32_t nowMs() override { return clock; }
+  void idle() override { clock++; }
+
+ private:
+  std::string prefix_;
+  char fill_;
+  size_t limit_;
+};
+
+static std::string remaining(const FakeSource& src) {
+  std::string s;
+  for (const auto& st : src.steps) {
+    if (st.kind == FakeSource::Step::Data) s += st.data;
+  }
+  return s;
+}
+
+void test_bytes_after_the_body_stay_in_the_source() {
+  const size_t pieces[] = {1, 3, 512};
+  for (size_t p : pieces) {
+    FakeSource src(p);
+    src.data(std::string(kTwoChunks) + "HTTP/1.1 200 OK\r\n");
+    ChunkedSource cs(src);
+    TEST_ASSERT_EQUAL_STRING("hello world", drain(cs).c_str());
+    TEST_ASSERT_TRUE(cs.complete());
+    TEST_ASSERT_EQUAL_STRING("HTTP/1.1 200 OK\r\n", remaining(src).c_str());
+  }
+}
+
+void test_overflowing_size_is_malformed() {
+  const size_t pieces[] = {1, 3, 512};
+  for (size_t p : pieces) {
+    FakeSource src(p);
+    src.data("100000000\r\nx\r\n0\r\n\r\n");  // 2^32: does not fit 32 bits
+    ChunkedSource cs(src);
+    TEST_ASSERT_TRUE(drain(cs).empty());
+    TEST_ASSERT_TRUE(cs.malformed());
+  }
+}
+
+void test_size_line_without_digits_is_malformed() {
+  const char* const wires[] = {"\r\nhello\r\n0\r\n\r\n", ";x=1\r\nhello\r\n0\r\n\r\n", " 5\r\nhello\r\n0\r\n\r\n"};
+  for (const char* w : wires) {
+    FakeSource src;
+    src.data(w);
+    ChunkedSource cs(src);
+    TEST_ASSERT_TRUE(drain(cs).empty());
+    TEST_ASSERT_TRUE(cs.malformed());
+  }
+}
+
+void test_missing_crlf_after_data_is_malformed() {
+  const size_t pieces[] = {1, 3, 512};
+  for (size_t p : pieces) {
+    FakeSource src(p);
+    src.data("5\r\nhelloX\r\n0\r\n\r\n");
+    ChunkedSource cs(src);
+    TEST_ASSERT_EQUAL_STRING("hello", drain(cs).c_str());
+    TEST_ASSERT_TRUE(cs.malformed());
+    TEST_ASSERT_FALSE(cs.complete());
+  }
+}
+
+// 256 digits on one size line (255 leading zeros, then 5) is a valid size, at the line limit.
+void test_size_line_of_256_digits_is_accepted() {
+  FakeSource src(3);
+  src.data(std::string(255, '0') + "5\r\nhello\r\n0\r\n\r\n");
   ChunkedSource cs(src);
+  TEST_ASSERT_EQUAL_STRING("hello", drain(cs).c_str());
+  TEST_ASSERT_TRUE(cs.complete());
+}
+
+void test_over_long_lines_are_malformed() {
+  const std::string wires[] = {
+      std::string(300, '0') + "5\r\nhello\r\n0\r\n\r\n",          // size line
+      "5;" + std::string(300, 'x') + "\r\nhello\r\n0\r\n\r\n",       // extension
+      "5\r\nhello\r\n0\r\nX-T: " + std::string(300, 'y') + "\r\n\r\n",  // trailer line
+  };
+  for (const std::string& w : wires) {
+    FakeSource src(512);
+    src.data(w);
+    ChunkedSource cs(src);
+    drain(cs);
+    TEST_ASSERT_TRUE(cs.malformed());
+    TEST_ASSERT_FALSE(cs.complete());
+  }
+}
+
+// Endless leading zeros: each read() returns after a bounded number of framing bytes, so the
+// caller's time limit is checked, and the over-long line ends the body as malformed.
+void test_endless_zeros_never_hold_read() {
+  EndlessSource src("", '0', 100000);
+  ChunkedSource cs(src);
+  uint8_t buf[512];
+  TEST_ASSERT_EQUAL_INT(0, cs.read(buf, sizeof(buf)));
+  TEST_ASSERT_TRUE(src.given <= 64);
+  int n = 0;
+  for (int i = 0; i < 100 && n == 0; i++) n = cs.read(buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_INT(-1, n);
+  TEST_ASSERT_TRUE(cs.malformed());
+  TEST_ASSERT_TRUE(src.given <= 257);
+}
+
+// Endless short trailer lines: never over-long, so only the caller's time limit can end them.
+class TrailerFlood : public BodySource {
+ public:
+  size_t given = 0;
+  uint32_t clock = 1000;
+  int read(uint8_t* buf, size_t n) override {
+    static const char kHead[] = "0\r\n";
+    static const char kLine[] = "X: y\r\n";
+    if (n == 0) return 0;
+    if (given > 10000000) return -1;  // a reader that never returns still ends
+    size_t i = given++;
+    buf[0] = (uint8_t)(i < 3 ? kHead[i] : kLine[(i - 3) % 6]);
+    return 1;
+  }
+  uint32_t nowMs() override { return clock; }
+  void idle() override { clock++; }
+};
+
+void test_trailer_flood_times_out() {
+  TrailerFlood src;
+  ChunkedSource cs(src);
+  uint8_t buf[512];
+  TEST_ASSERT_EQUAL_INT(0, cs.read(buf, sizeof(buf)));
+  TEST_ASSERT_TRUE(src.given <= 64);
   std::string out;
-  TEST_ASSERT_EQUAL(BodyStatus::TooLarge, readBody(cs, -1, 16384, 10000, out));
-  TEST_ASSERT_TRUE(out.empty());
+  TEST_ASSERT_EQUAL(BodyStatus::Timeout, readBody(cs, -1, 16384, 100, out));
+  TEST_ASSERT_FALSE(cs.complete());
+  TEST_ASSERT_TRUE(src.given < 100000);
+}
+
+void test_framing_choice_1xx() {
+  TEST_ASSERT_EQUAL(Framing::None, framingFor(100, -1, false));
+  TEST_ASSERT_EQUAL(Framing::None, framingFor(101, 10, true));
 }
 
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_bytes_after_the_body_stay_in_the_source);
+  RUN_TEST(test_overflowing_size_is_malformed);
+  RUN_TEST(test_size_line_without_digits_is_malformed);
+  RUN_TEST(test_missing_crlf_after_data_is_malformed);
+  RUN_TEST(test_size_line_of_256_digits_is_accepted);
+  RUN_TEST(test_over_long_lines_are_malformed);
+  RUN_TEST(test_endless_zeros_never_hold_read);
+  RUN_TEST(test_trailer_flood_times_out);
+  RUN_TEST(test_framing_choice_1xx);
   RUN_TEST(test_framing_choice);
   RUN_TEST(test_transfer_is_chunked);
   RUN_TEST(test_decodes_two_chunks);

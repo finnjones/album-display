@@ -53,28 +53,34 @@ bool ChunkedSource::step(uint8_t c) {
     case State::Size: {
       int v = hexValue(c);
       if (v >= 0) {
+        if (++lineBytes_ > kMaxLineBytes) return false;
         if (remaining_ > 0x0FFFFFFFu) return false;  // one more digit would overflow 32 bits
         remaining_ = remaining_ * 16 + (uint32_t)v;
-        digits_++;
+        sawDigit_ = true;
         return true;
       }
-      if (digits_ == 0) return false;
+      if (!sawDigit_) return false;
       if (c == '\r') {
         state_ = State::SizeLf;
         return true;
       }
       if (c == ';' || isSpace((char)c)) {
+        if (++lineBytes_ > kMaxLineBytes) return false;
         state_ = State::SizeExt;
         return true;
       }
       return false;
     }
     case State::SizeExt:
-      if (c == '\r') state_ = State::SizeLf;
-      return c != '\n';
+      if (c == '\r') {
+        state_ = State::SizeLf;
+        return true;
+      }
+      return c != '\n' && ++lineBytes_ <= kMaxLineBytes;
     case State::SizeLf:
       if (c != '\n') return false;
-      digits_ = 0;
+      lineBytes_ = 0;
+      sawDigit_ = false;
       state_ = remaining_ == 0 ? State::Trailer : State::Data;
       return true;
     case State::DataCr:
@@ -91,11 +97,15 @@ bool ChunkedSource::step(uint8_t c) {
         return true;
       }
       if (c == '\n') return false;
+      lineBytes_ = 1;
       state_ = State::TrailerLine;
       return true;
     case State::TrailerLine:
-      if (c == '\n') state_ = State::Trailer;
-      return true;
+      if (c == '\n') {
+        state_ = State::Trailer;
+        return true;
+      }
+      return ++lineBytes_ <= kMaxLineBytes + 1;  // the field and its CR
     case State::FinalLf:
       if (c != '\n') return false;
       state_ = State::Done;
@@ -111,7 +121,7 @@ bool ChunkedSource::step(uint8_t c) {
 int ChunkedSource::read(uint8_t* buf, size_t n) {
   if (state_ == State::Done || state_ == State::Bad || closed_) return -1;
   if (n == 0) return 0;
-  for (;;) {
+  for (size_t framing = 0;; framing++) {
     if (state_ == State::Data) {
       size_t want = n < remaining_ ? n : (size_t)remaining_;
       int got = inner_.read(buf, want);
@@ -125,6 +135,8 @@ int ChunkedSource::read(uint8_t* buf, size_t n) {
       if (remaining_ == 0) state_ = State::DataCr;
       return got;
     }
+    // Let the caller check its clock: framing bytes alone must not hold this call.
+    if (framing >= kFramingBytesPerRead) return 0;
     // Framing bytes are read one at a time so nothing past the body is ever taken from inner.
     uint8_t c;
     int got = inner_.read(&c, 1);
