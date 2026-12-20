@@ -206,9 +206,11 @@ bool loop(uint32_t nowMs) {
 #endif
     if (creds) {
       // A show starts from the code; a second attempt during Wind down is remembered by the show,
-      // which restarts itself when Wind down ends. Otherwise the event is consumed and ignored.
+      // which restarts itself when Wind down ends. Otherwise the event is consumed and ignored: the show is for
+      // first-time setup, not for new Wi-Fi details on a display that is already set up.
       const State st = gShow.state();
-      const bool starts = st == State::Idle && panel::shown() == panel::Shown::Setup && setup_qr_hw::modules() > 0;
+      const bool starts = st == State::Idle && !prov::fallbackHotspot() && panel::shown() == panel::Shown::Setup &&
+                          setup_qr_hw::modules() > 0;
       if (starts || st == State::WindDown) {
         gShow.credsReceived(now);
         if (starts && gShow.state() != State::Idle) {

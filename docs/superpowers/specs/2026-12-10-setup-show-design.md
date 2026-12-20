@@ -117,6 +117,8 @@ Rules that go with the table:
   details are likely absent from RAM, so the code is shown and new Wi-Fi details then start the show.
   The outcomes are harmless: with an existing Spotify link and the same song playing, the record turns
   for 30 s, fades, and the cover is reloaded; with a wrong password the old network is restored.*
+  *2026-12-21, firmware 0.4.2: the fallback hotspot now does show the code, on purpose, and the show is told not to
+  start then.*
 - **It lives in memory only.** A restart in the middle of setup comes back to today's behaviour for whatever was
   saved (the code if no Wi-Fi was saved, otherwise the normal screens).
 - **The show counts as "on", for the panel and for Spotify** (the owner's decision, 2026-12-11: "Cover, then

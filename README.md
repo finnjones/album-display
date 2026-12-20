@@ -20,6 +20,8 @@ refused.
 
 ## Recovery
 
+- **New router, or a changed Wi-Fi name or password:** unplug the display and plug it back in. When it has
+  not reached its Wi-Fi for about 5 minutes it shows a code. In the app: Settings, "Change Wi-Fi", scan it.
 - **Lost phone, or the app was uninstalled:** a display that has lost its app cannot be reset over
   Wi-Fi. Connect it to the PC with a USB cable, erase it and flash it again.
 - **Lost app signing key:** uninstall the app, install one signed with a new key, and set the

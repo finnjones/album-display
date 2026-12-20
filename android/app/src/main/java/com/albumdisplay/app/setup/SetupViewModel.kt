@@ -57,8 +57,8 @@ sealed interface SetupStep {
 }
 
 object SetupMessages {
-    const val JOIN_REFUSED = "Couldn't join the display's network. Check the password on the label."
-    const val NO_HOTSPOT = "Couldn't find the display's network. Is the display in setup mode and close to the phone?"
+    const val JOIN_REFUSED = "Couldn't join the display's network. Check the codes and try again."
+    const val NO_HOTSPOT = "Couldn't find the display's network. Is the display showing its setup code, and close to the phone?"
     const val SCAN_JOIN_REFUSED = "Couldn't join the display's network. Scan the code again, or type the codes instead."
     const val SCAN_PERMISSION = "Allow nearby Wi-Fi access so the app can connect to the display."
     const val PERMISSION = "Allow location and nearby Wi-Fi access so the app can find the display's network."
@@ -99,10 +99,8 @@ class SetupViewModel(
     scope: CoroutineScope? = null,
 ) : ViewModel() {
     private val scope: CoroutineScope = scope ?: viewModelScope
-    /** Change Wi-Fi: the display is on its fallback hotspot and shows no QR code, so open on the typed codes. */
-    private val startsTyped = mode == SetupMode.WifiOnly
-    val isWifiOnly: Boolean get() = startsTyped
-    private val _step = MutableStateFlow<SetupStep>(SetupStep.EnterLabel(showTypedFields = startsTyped))
+    val isWifiOnly: Boolean get() = mode == SetupMode.WifiOnly
+    private val _step = MutableStateFlow<SetupStep>(SetupStep.EnterLabel())
     val step: StateFlow<SetupStep> = _step.asStateFlow()
 
     private var job: Job? = null
@@ -129,7 +127,7 @@ class SetupViewModel(
     private var nameShown = false
 
     /** Once the typed fields have been opened they stay open. Showing the name field implies them. */
-    private var typedShown = startsTyped
+    private var typedShown = false
 
     /** The current attempt began with a scan, so failures get scan-specific wording. */
     private var viaScan = false

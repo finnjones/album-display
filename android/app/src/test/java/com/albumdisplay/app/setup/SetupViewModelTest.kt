@@ -301,7 +301,7 @@ class SetupViewModelTest {
         val vm = vm(prov = prov)
         vm.submitLabel("wrong", "pop")
         val s = vm.await { it is SetupStep.EnterLabel && it.error != null } as SetupStep.EnterLabel
-        assertEquals("Couldn't join the display's network. Check the password on the label.", s.error)
+        assertEquals("Couldn't join the display's network. Check the codes and try again.", s.error)
         assertTrue("leave" in prov.calls)
         // retry works
         prov.join = true
@@ -688,11 +688,8 @@ class SetupViewModelTest {
         assertTrue("secret" !in ScanResult.Code("secret").toString())
     }
 
-    @Test fun wifiOnlyStartsWithTypedFields() {
-        val vm = vm(mode = SetupMode.WifiOnly)
-        assertEquals(SetupStep.EnterLabel(showTypedFields = true), vm.step.value)
-        vm.cancel()
-        assertTrue((vm.step.value as SetupStep.EnterLabel).showTypedFields)
+    @Test fun wifiOnlyStartsWithScanFirst() {
+        assertEquals(SetupStep.EnterLabel(), vm(mode = SetupMode.WifiOnly).step.value)
     }
 
     @Test fun fullModeStartsWithScanFirst() {

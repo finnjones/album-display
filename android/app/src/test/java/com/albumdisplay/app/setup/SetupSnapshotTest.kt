@@ -39,7 +39,9 @@ class SetupSnapshotTest {
     @Test fun enterLabelTypedErrorDark() = shot(true) { Label(typedWithError) }
     @Test fun enterLabelLocationOffLight() = shot(false) { Label(locationOff) }
     @Test fun enterLabelLocationOffDark() = shot(true) { Label(locationOff) }
-    @Test fun enterLabelWifiOnlyLight() = shot(false) { Label(SetupStep.EnterLabel(showTypedFields = true), wifiOnly = true) }
+    @Test fun enterLabelWifiOnlyLight() = shot(false) { Label(SetupStep.EnterLabel(), wifiOnly = true) }
+    @Test fun enterLabelWifiOnlyDark() = shot(true) { Label(SetupStep.EnterLabel(), wifiOnly = true) }
+    @Test fun enterLabelWifiOnlyTypedLight() = shot(false) { Label(SetupStep.EnterLabel(showTypedFields = true), wifiOnly = true) }
     @Test fun pickWifiLight() = shot(false) { PickWifiContent(wifi) { _, _ -> } }
     @Test fun pickWifiDark() = shot(true) { PickWifiContent(wifi) { _, _ -> } }
     @Test fun findingErrorLight() = shot(false) { FindingDisplayContent(SetupStep.FindingDisplay(SetupMessages.NOT_FOUND), {}, {}) }

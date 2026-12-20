@@ -155,7 +155,7 @@ fun EnterLabelContent(
     onConnect: (String, String, String) -> Unit,
     onOpenLocation: () -> Unit,
     onCancel: () -> Unit,
-    /** Change Wi-Fi: the display shows no QR code, so the scan option is hidden. */
+    /** Change Wi-Fi: the display shows its code only once it cannot reach the Wi-Fi it knows, so say how to get it. */
     wifiOnly: Boolean = false,
 ) {
     var hotspotPw by rememberSaveable { mutableStateOf("") }
@@ -163,9 +163,9 @@ fun EnterLabelContent(
     var netName by rememberSaveable { mutableStateOf("") }
     SetupPage {
         ScanArt()
-        Heading("Set up your display")
+        Heading(if (wifiOnly) "Change Wi-Fi" else "Set up your display")
         Para(
-            if (wifiOnly) "The display has no code on its screen right now. Type the two codes from the label on the display."
+            if (wifiOnly) "When the display can't reach the Wi-Fi it knows, it shows a code to scan. Unplug it, plug it back in and wait about 5 minutes for the code."
             else "Scan the code on the display. It's on the display's screen while it waits to be set up.",
         )
         if (!s.showTypedFields) {
@@ -176,10 +176,8 @@ fun EnterLabelContent(
             return@SetupPage
         }
         // Typing: the scan stays one tap away, but the form's own button leads.
-        if (!wifiOnly) {
-            OutlinePill("Scan the code on the display", onScan)
-            Para("Type the two codes from the display's label.")
-        }
+        OutlinePill("Scan the code on the display", onScan)
+        if (!wifiOnly) Para("Type the two codes from the display's label.")
         OutlinedTextField(
             hotspotPw, { hotspotPw = it }, Modifier.fillMaxWidth(), singleLine = true,
             label = { Text("Display Wi-Fi password") }, textStyle = fieldText(),

@@ -3,7 +3,12 @@
 void HotspotRule::restart(uint32_t nowMs) {
   offline_ = true;
   offlineAt_ = nowMs;
-  ownRejoin_ = holding_ = held_ = false;
+  due_ = startFailed_ = ownRejoin_ = waiting_ = false;
+}
+
+void HotspotRule::startFailed(uint32_t nowMs) {
+  startFailed_ = true;
+  startFailedAt_ = nowMs;
 }
 
 void HotspotRule::onOwnRejoin(uint32_t nowMs) {
@@ -11,27 +16,19 @@ void HotspotRule::onOwnRejoin(uint32_t nowMs) {
   ownRejoinAt_ = nowMs;
 }
 
-bool HotspotRule::step(uint32_t nowMs, bool online, bool onWifi) {
-  holding_ = false;
+bool HotspotRule::step(uint32_t nowMs, bool online, bool onWifi, bool savedWifi) {
   if (online) {
     // Right after onOwnRejoin() the station can still read as online: it has yet to leave.
     if (offline_ || nowMs - ownRejoinAt_ >= REJOIN_LEFT_BY_MS) ownRejoin_ = false;
-    offline_ = false;
+    beenOnline_ = true;
+    offline_ = due_ = startFailed_ = waiting_ = false;
     return false;
   }
   if (!offline_) {
     offline_ = true;
     offlineAt_ = nowMs;
-    held_ = false;
   }
-  const uint32_t offMs = nowMs - offlineAt_;
-  if (ownRejoin_ && offMs < HOTSPOT_HOLD_MAX_MS) {
-    if (onWifi) {
-      holding_ = held_ = true;
-      heldAt_ = nowMs;
-      return false;
-    }
-    if (held_) return nowMs - heldAt_ >= OFFLINE_BEFORE_HOTSPOT_MS;  // lost the Wi-Fi itself: 5 minutes from then
-  }
-  return offMs >= OFFLINE_BEFORE_HOTSPOT_MS;
+  waiting_ = ownRejoin_ && onWifi;
+  if (nowMs - offlineAt_ >= (beenOnline_ && savedWifi ? HOTSPOT_AFTER_ONLINE_MS : HOTSPOT_AFTER_POWER_ON_MS)) due_ = true;
+  return due_ && !(startFailed_ && nowMs - startFailedAt_ < HOTSPOT_START_AGAIN_MS);
 }
