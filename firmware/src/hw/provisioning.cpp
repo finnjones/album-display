@@ -32,6 +32,7 @@ constexpr uint32_t STA_RETRY_MS = 60000;
 constexpr uint32_t SUCCESS_STOP_MS = 30000;   // stop provisioning this long after credentials succeed
 constexpr uint32_t KEY_READ_STOP_MS = 2000;   // ...or this long after the app read device-key (when that read was after success)
 constexpr uint32_t SUCCESS_AFTER_KEY_STOP_MS = 12000;  // ...or this long after success when the app read device-key before success (the phone polls status every 5 s)
+constexpr uint32_t REJOIN_LEAVE_WAIT_MS = 1000;  // rejoin(): longest wait for the station to report it left
 constexpr const char* KEY_ENDPOINT = "device-key";
 
 NvsStore store("album");
@@ -298,11 +299,14 @@ void loop(uint32_t now) {
 }
 
 // WiFi.disconnect() reports reason ASSOC_LEAVE, after which Arduino's station code does not reconnect by
-// itself, hence the explicit begin(). online() falls to false and the hotspot rule above runs unchanged.
+// itself, hence the explicit join. WiFi.begin() does nothing while the station still reads as connected,
+// so first wait (bounded) for the "disconnected" event to clear that; if the wait fails, reconnect()
+// issues the connect regardless. online() falls to false and the hotspot rule above runs unchanged.
 bool rejoin() {
   if (!gBegun || gHotspot || !hasSavedCredentials()) return false;
-  WiFi.disconnect(false, false);  // keep the saved network, keep the radio on
-  WiFi.begin();
+  // Keep the saved network, keep the radio on.
+  if (WiFi.disconnect(false, false, REJOIN_LEAVE_WAIT_MS)) WiFi.begin();
+  else WiFi.reconnect();
   return true;
 }
 
