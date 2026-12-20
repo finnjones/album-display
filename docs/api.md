@@ -77,11 +77,12 @@ Newer firmware adds these to `GET /state` (all always present there; older firmw
 - `heap`: 8-bit heap in bytes: free now, its largest free block now, and the lowest free figure seen since
   start.
 - `poll`: requests to the Spotify API since start (each "what is playing" and "recently played" request,
-  including the one repeated after a refused token; not the token refresh or cover downloads). `ok`: an HTTP
-  status came back, whatever it was (a 429 or 5xx counts here); `failed`: no status came back (connection, TLS
-  or time limit). `opened`: the request went out on a connection opened for it, counted even when opening that
-  connection failed; `reused`: it went out on one kept open from the request before (only with the kept-open
-  connection switched on). So `ok + failed` and `opened + reused` are the same total.
+  including the one repeated after a refused token; not the token refresh or cover downloads). `ok`: a whole
+  reply came back, whatever its status (a 429 or 5xx counts here); `failed`: no whole reply (the connection, TLS
+  or a time limit failed, or a reply's body could not be read to its end). `opened`: the request went out on a
+  connection opened for it, counted even when opening that connection failed; `reused`: it went out on one kept
+  open from the request before (only with the kept-open connection switched on). So `ok + failed` and
+  `opened + reused` are the same total.
 
 `GET /wifi/history` (needs `X-Device-Key`) returns the last two hours, one entry per minute, oldest first:
 

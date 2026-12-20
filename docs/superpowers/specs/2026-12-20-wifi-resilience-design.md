@@ -496,8 +496,9 @@ written for the build as it is.
   (except the firmware upload) can be cancelled; the "is it still at the saved address" check in the look-up has a
   5 s limit of its own (the name search keeps its 10 s), so the look-up takes at most about 16 s again; and on Home
   each power or brightness change, the look-up and the brightness change's read of the settings included, runs
-  under one 20 s deadline. When it runs out the action is cancelled, so it cannot take effect later, and the error
-  card shows at once. Known limit: Settings and Schedule have no such deadline. They keep their present error
+  under one 20 s deadline. When it runs out the app stops sending the action and the error card shows at once; a
+  request that had already reached the display can still take effect, and the next reading shows the real state.
+  Known limit: Settings and Schedule have no such deadline. They keep their present error
   handling, so their worst case is about what it was before this branch plus the longer per-call limit.
 - **Linking Spotify is sent once only.** Part 4 had the Spotify link re-sent once like power and settings. On a weak
   link the first request can arrive while its reply is lost; the display may then already have used the refresh

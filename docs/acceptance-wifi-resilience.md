@@ -351,7 +351,9 @@ Steps:
    compare against the app you had before. A power, brightness or settings request that fails as unreachable is
    sent once more before the failure shows; linking Spotify is sent once only. On Home, a power or brightness
    change that has not gone through after about 20 s (the search for the display included) is given up and the
-   error shows; it will not take effect later.
+   error shows. The app then stops sending it. A request that had already reached the display can still take
+   effect; Home shows the display's real state at its next reading, so a panel that changes just after the error
+   is not a fault.
 
 Record:
 

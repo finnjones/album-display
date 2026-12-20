@@ -123,7 +123,8 @@ class HomeViewModel(
     private val saveSignal: suspend (SeenSignal) -> Unit = {},
     /**
      * One deadline for each action the owner starts (power, a brightness change), the display look-up included.
-     * When it runs out the action is cancelled, so it cannot take effect later, and the error card shows.
+     * When it runs out the app stops sending the action and the error card shows. A request that had already
+     * reached the display can still take effect; the next read shows the real state.
      */
     private val actionDeadlineMs: Long = ACTION_DEADLINE_MS,
 ) : ViewModel() {
