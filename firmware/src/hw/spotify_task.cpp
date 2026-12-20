@@ -21,6 +21,7 @@
 #include "hw/ota.h"
 #include "hw/panel.h"
 #include "hw/setup_show_hw.h"
+#include "hw/wifi_link.h"
 
 namespace spotify_task {
 namespace {
@@ -404,6 +405,9 @@ void taskMain(void*) {
         wasReady = true;
         if (!rateHold || (int32_t)(now - nextPollAt) >= 0) nextPollAt = now;
       }
+      // The link just came back: poll at once. Taken on every pass so a stale wake is never kept;
+      // a Retry-After hold is never cut.
+      if (wifi_link::takeWakePoll() && wakeCutsWait(gErrors, rateHold)) nextPollAt = now;
       const int32_t remaining = (int32_t)(nextPollAt - now);
       if (remaining > 0) {
         waitMs((uint32_t)remaining < IDLE_CHECK_MS ? (uint32_t)remaining : IDLE_CHECK_MS);

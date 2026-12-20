@@ -14,6 +14,7 @@
 
 #include "core/cover_url.h"
 #include "core/http_body.h"
+#include "core/wifi_signal.h"
 
 // Memory rules (no PSRAM; the TLS session alone takes ~45 KB of 8-bit heap while open):
 // - no large allocation while TLS is open: the body is read in BODY_CHUNK_BYTES pieces from a
@@ -26,7 +27,6 @@
 
 namespace {
 
-constexpr uint32_t kTimeoutMs = 10000;
 constexpr size_t kMaxBodyBytes = 16384;  // API replies are ~2.6 KB; refuse anything absurd
 
 struct Heap8 {
@@ -94,6 +94,8 @@ Exchange exchange(Method method, const std::string& url, const std::string& extr
     Serial.printf("http: refused %s (plain HTTP is only for i.scdn.co covers)\n", logPath(url).c_str());
     return ex;
   }
+  // Read once: a signal change mid-request must not mix two limits.
+  const uint32_t limitMs = transportLimitMs(wifi_link::band());
   const uint32_t t0 = millis();
 #ifdef DEV_LOG_KEY
   uint32_t tOpen = t0;
@@ -121,13 +123,13 @@ Exchange exchange(Method method, const std::string& url, const std::string& extr
       NetworkClientSecure* secure = new NetworkClientSecure();
       client.reset(secure);
       secure->useBuiltinCACertBundle();
-      secure->setHandshakeTimeout(kTimeoutMs / 1000);  // seconds; framework default is 120 s
+      secure->setHandshakeTimeout(limitMs / 1000);  // seconds; framework default is 120 s
     }
     NetworkClient& tls = *client;
     HTTPClient http;
-    tls.setTimeout(kTimeoutMs);                    // milliseconds (Stream::setTimeout)
-    http.setTimeout(kTimeoutMs);
-    http.setConnectTimeout(kTimeoutMs);
+    tls.setTimeout(limitMs);                    // milliseconds (Stream::setTimeout)
+    http.setTimeout(limitMs);
+    http.setConnectTimeout(limitMs);
     http.useHTTP10(true);  // no chunked encoding: the body is plain bytes
     http.setReuse(false);
     const char* headers[] = {"Retry-After"};
@@ -158,7 +160,7 @@ Exchange exchange(Method method, const std::string& url, const std::string& extr
         clen = expectedBodyLength(code, http.getSize());  // -1: no Content-Length, read to close
         if (http.hasHeader("Retry-After")) ex.retryAfterS = (uint32_t)http.header("Retry-After").toInt();
         TlsBodySource src(tls);
-        BodyStatus bs = readBody(src, clen, cap, kTimeoutMs, body);
+        BodyStatus bs = readBody(src, clen, cap, limitMs, body);
         full = heap8();  // body held, TLS still open: the low point of the request
         if (bs != BodyStatus::Ok) failure = bodyStatusName(bs);
       }
