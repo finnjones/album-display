@@ -434,6 +434,34 @@ class HomeViewModelTest {
         vm.stop()
     }
 
+    @Test fun failedSignalSaveNeverStopsPolling() = runTest {
+        val api = FakeApi().apply { stateResult = ApiResult.Ok(st(quality = "weak")) }
+        var attempts = 0
+        val vm = HomeViewModel(
+            apiProvider = { api },
+            dispatcher = StandardTestDispatcher(testScheduler),
+            clock = { testScheduler.currentTime },
+            saveSignal = { attempts++; throw java.io.IOException("disk full") },
+        )
+        vm.start()
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals("weak", vm.ui.value.signal)
+        assertFalse(vm.ui.value.unreachable)
+        assertFalse(vm.ui.value.reconnecting)
+        assertEquals(1, attempts)
+        api.stateResult = ApiResult.Ok(st(quality = "good", coverId = "c2"))
+        advanceTimeBy(5_000) // the next poll still runs and is picked up
+        runCurrent()
+        assertEquals("good", vm.ui.value.signal)
+        assertEquals("Title c2", vm.ui.value.coverTitle)
+        assertEquals(2, attempts) // retried because the band changed, not on every poll
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(2, attempts) // same band, within 600 s: not retried
+        vm.stop()
+    }
+
     @Test fun weakNoticeFollowsTheRule() = runTest {
         val api = FakeApi().apply { stateResult = ApiResult.Ok(st(quality = "weak", lastError = "spotify_unreachable")) }
         val vm = patientVm(api)

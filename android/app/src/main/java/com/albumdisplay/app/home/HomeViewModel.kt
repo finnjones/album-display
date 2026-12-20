@@ -266,7 +266,14 @@ class HomeViewModel(
         savedBand = band
         savedAt = now
         remembered = SeenSignal(band, now)
-        saveSignal(SeenSignal(band, now))
+        // Bookkeeping above is set before the write on purpose: a failing store is retried on the next band change
+        // or after 10 minutes, not on every poll. A hint that cannot be saved must never stop the poll.
+        try {
+            saveSignal(SeenSignal(band, now))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
     }
 
     private fun sendPower(mode: String) {
