@@ -12,6 +12,9 @@ struct NowPlaying {
   std::string title;     // album or show name
   std::string imageUrl;
   uint16_t imageWidth = 0;
+  // ms since 1970, 0 when not given. currently-playing: Spotify's "timestamp" (the last change of play state);
+  // recently-played: "played_at".
+  int64_t spotifyAtMs = 0;
 };
 
 // 204, non-200 or unparseable body -> Nothing. Items without a usable image

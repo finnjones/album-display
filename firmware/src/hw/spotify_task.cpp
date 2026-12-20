@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "config.h"
+#include "core/cover_recency.h"
 #include "core/cover_url.h"
 #include "core/display_policy.h"
 #include "core/image.h"
@@ -22,6 +23,7 @@
 #include "hw/ota.h"
 #include "hw/panel.h"
 #include "hw/setup_show_hw.h"
+#include "hw/wallclock.h"
 #include "hw/wifi_link.h"
 
 namespace spotify_task {
@@ -35,6 +37,7 @@ constexpr uint32_t STACK_BYTES = 8192;
 constexpr UBaseType_t PRIORITY = 1;  // same as the Arduino loop task; Wi-Fi/lwIP run far higher
 constexpr BaseType_t CORE = 0;
 constexpr size_t MAX_JPEG_BYTES = 32768;
+constexpr const char* KEY_COVER_SEEN = "cover_seen";  // CoverRecency::storedForm() of the saved cover
 constexpr uint32_t IDLE_CHECK_MS = 1000;  // longest sleep before re-checking state
 
 // lastError codes (docs/api.md).
@@ -54,6 +57,7 @@ SpotifyService* gSpotify = nullptr;  // built in start(): NVS is not ready durin
 // Task-local state (no lock needed).
 RecentPolicy gRecent;
 std::string gShownId, gShownTitle;  // mirror of what this task last put on the panel
+CoverRecency gRecency;  // when the cover on the panel was last known to be playing
 std::string gUndecodableId;
 std::string gFailedFetchId;     // cover id whose download last failed completely
 uint32_t gFailedFetchAtMs = 0;
@@ -126,6 +130,20 @@ void showCover(const uint16_t* px, const std::string& id, const std::string& tit
   gS->title = title;
 }
 
+// Writes when the shown cover was last seen playing, once it is due (a new cover, or 10 minutes on).
+uint32_t gRecencyFailedAtMs = 0;  // a write failed: the next try waits a minute, not a poll
+void storeRecency() {
+  if (!gRecency.storeDue()) return;
+  if (gRecencyFailedAtMs != 0 && millis() - gRecencyFailedAtMs < 60000) return;
+  if (gStore.putString(KEY_COVER_SEEN, gRecency.storedForm())) {
+    gRecency.stored();
+    gRecencyFailedAtMs = 0;
+  } else {
+    const uint32_t t = millis();
+    gRecencyFailedAtMs = t ? t : 1;
+  }
+}
+
 // Restores /cover.bin onto the panel. Returns false (and publishes "no cover") when there is no
 // usable saved cover. Allocates ~16 KB for a moment; never called while TLS is open.
 bool restoreSavedCover() {
@@ -148,11 +166,15 @@ bool restoreSavedCover() {
   }
   gShownId = id;
   gShownTitle.clear();
+  std::string seen;
+  if (!ok || !gStore.getString(KEY_COVER_SEEN, seen)) seen.clear();
+  gRecency.restore(id, seen);
   return ok;
 }
 
-// Download, decode, resample, show, save. Any failure keeps the old cover.
-void fetchCover(const NowPlaying& np) {
+// Download, decode, resample, show, save. Any failure keeps the old cover. fromHistory: np is a recently-played
+// answer, and its time is when it was played.
+void fetchCover(const NowPlaying& np, bool fromHistory) {
   const uint32_t t0 = millis();
   std::vector<uint16_t> px;
   uint16_t w = 0, h = 0;
@@ -207,6 +229,7 @@ void fetchCover(const NowPlaying& np) {
   DEV_LOGF("cover: draw done at %u ms\n", (unsigned)(millis() - t0));
   gShownId = np.coverId;
   gShownTitle = np.title;
+  gRecency.shown(np.coverId, fromHistory ? np.spotifyAtMs : 0);
   gUndecodableId.clear();
   gFailedFetchId.clear();
   clearError(ERR_DOWNLOAD);
@@ -224,7 +247,7 @@ void fetchCover(const NowPlaying& np) {
                 (unsigned)heap8());
 }
 
-void applyCover(const NowPlaying& np) {
+void applyCover(const NowPlaying& np, bool fromHistory) {
   if (np.hasCover && np.coverId == gShownId) {
     if (np.title != gShownTitle) {  // e.g. first poll after a restore from flash
       gShownTitle = np.title;
@@ -242,7 +265,12 @@ void applyCover(const NowPlaying& np) {
     }
     return;
   }
-  fetchCover(np);
+  if (fromHistory && !gRecency.recentMayReplace(np.spotifyAtMs)) {
+    Serial.printf("cover: %s from recently-played was played before %s was last seen playing; keeping it\n",
+                  np.coverId.c_str(), gShownId.c_str());
+    return;
+  }
+  fetchCover(np, fromHistory);
 }
 
 // Handles one poll result. Returns false when the cycle should stop here (failure or no link).
@@ -264,7 +292,11 @@ bool handle(const PollResult& r, bool nowPlaying) {
   clearError(ERR_UNREACHABLE);
   clearError(ERR_RATE_LIMITED);
   if (nowPlaying) gLastState = r.np.state;
-  applyCover(r.np);
+  applyCover(r.np, !nowPlaying);
+  if (nowPlaying && r.np.hasCover && r.np.coverId == gShownId) {
+    gRecency.seenPlaying(wallclock::epochMs(), r.np.spotifyAtMs);
+  }
+  storeRecency();
   return true;
 }
 

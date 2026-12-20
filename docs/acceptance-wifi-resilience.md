@@ -466,6 +466,27 @@ already back on the Wi-Fi by itself.
 | B: schedule and Spotify link kept (yes / no) | |
 | Anything unexpected | |
 
+### 9. The cover does not go back to an older album
+
+Needs firmware 0.4.3 or later. Before it, the display could swap the cover for an older album a few seconds after a
+restart, or once Spotify stopped reporting anything playing. In both cases it asks Spotify for your listening history,
+which lists only music played for a while and can lag. Now that history may replace the cover only with something
+played after the cover on the panel was last seen playing.
+
+Steps:
+
+1. Play two or three tracks of album A to the end.
+2. Start album B. Once its cover is on the panel, pause after about 15 seconds.
+3. Unplug the display and plug it back in. Watch it for 2 minutes after the cover is back.
+4. Optional: unplug the display, play a few tracks of album C on your phone, stop, and plug the display back in.
+
+Expected: after step 3, B stays. After step 4, C replaces B, because it was played later.
+
+| | Result |
+|---|---|
+| Step 3: B stayed (yes / no; which album appeared) | |
+| Step 4: C appeared (yes / no / not tried) | |
+
 ## Calls to check
 
 Each was a proposal, not discussed. Fill in "keep / change" after you have seen real figures.
@@ -481,6 +502,7 @@ Each was a proposal, not discussed. Fill in "keep / change" after you have seen 
 | The 3c pass marks | `heap.free` at or above 30 KB and `heap.minFree` never below 20 KB | Check 7 | |
 | 3c written but switched off, switched on only after a measurement on a build you load | `HOLD_SPOTIFY_CONNECTION` is 0 in `firmware/include/config.h` | Check 7 | |
 | Memory and Spotify-check counts in `/state` and as a Settings line | `heap` and `poll` in `/state`; the "Memory free … KB, lowest … KB" line | Settings; `GET /state` | |
+| When Spotify's listening history may replace the cover (added after release 6) | Only with something played more than 10 seconds after the cover on the panel was last seen playing. A cover with no known time (the first restart after the update) is kept. The time is stored with the saved cover at most every 10 minutes | Check 9 | |
 | When the setup hotspot opens by itself (changed after release 5) | 5 minutes after the display is switched on, if it cannot get onto the saved Wi-Fi; on a display that has been on the network since then, only after a day off it. To get it sooner, switch the display off and on | Checks 2 and 8 | |
 | What the panel shows while that hotspot is open (changed after release 5) | The code to scan, dim, in place of the cover, until the display is back on a network. Dark when the schedule, or you, have it off; just after switching on the clock is not set yet, so then it shows even at night | Check 8 | |
 | Trying the saved Wi-Fi while that hotspot is open | Once a minute; not while a phone is joined to the hotspot, for up to 10 minutes. New details from the app get 1 minute to work; after that the saved Wi-Fi is put back | Check 8 | |

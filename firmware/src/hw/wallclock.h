@@ -15,4 +15,7 @@ void setTz(const std::string& tz);
 // synced is true once time() is past 2024-01-01. weekday 0 = Sunday, local time.
 ClockState now();
 
+// Milliseconds since 1970 (UTC), or 0 while the clock is not set.
+int64_t epochMs();
+
 }  // namespace wallclock
