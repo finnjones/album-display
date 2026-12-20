@@ -306,7 +306,7 @@ void loop(uint32_t now) {
 // station is back on the Wi-Fi but has no address yet.
 bool rejoin() {
   if (!gBegun || gHotspot || !hasSavedCredentials()) return false;
-  gHotspotRule.onOwnRejoin();
+  gHotspotRule.onOwnRejoin(millis());
   // Keep the saved network, keep the radio on.
   if (WiFi.disconnect(false, false, REJOIN_LEAVE_WAIT_MS)) WiFi.begin();
   else WiFi.reconnect();

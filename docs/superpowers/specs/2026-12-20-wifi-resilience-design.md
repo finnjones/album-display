@@ -521,9 +521,20 @@ written for the build as it is.
 - **The setup hotspot is held off after a re-join (firmware 0.4.1).** Decided by the owner on 2026-12-20, after
   release 4; it settles the open question in the first entry above and changes Part 2's "the hotspot rule is not
   special-cased". After a re-join the display started itself, and while it is on the Wi-Fi without an address, the
-  hotspot stays down for up to 30 minutes counted from when it lost the network. Meanwhile it re-joins again at the
+  hotspot stays down for up to 24 hours counted from when it lost the network. Meanwhile it re-joins again at the
   waits of Part 2 (5, then 15 minutes after the one before), so that a Wi-Fi connection that is itself stuck is not
-  left waiting. If it cannot get back on the Wi-Fi for 5 minutes, or the 30 minutes run out, the hotspot comes up.
+  left waiting. If it cannot get back on the Wi-Fi for 5 minutes, or the 24 hours run out, the hotspot is due.
   An outage without a re-join of its own (a restart while the router is down, an access point without power) follows
   the 5-minute rule as before. So in acceptance step 2 the display re-joins after about 2, 7 and 22 minutes with no
   hotspot, as Part 2 intended. The rule is in `firmware/src/core/hotspot_rule.h`. Not yet seen on the real radio.
+- **Two older faults in the fallback hotspot (found 2026-12-20 by reading the source, not fixed, not yet seen on
+  the device).** They date from the first hotspot code, and neither affects first-time setup.
+  (1) When the Wi-Fi itself is gone, opening the hotspot probably fails: the station is nearly always in the middle
+  of a connection attempt, and the driver refuses the settings change the provisioning library makes first
+  (`ESP_ERR_WIFI_STATE`). The display then keeps trying the saved network, and recovers when it returns.
+  (2) When the hotspot does open with a saved network (on the Wi-Fi without an address), the library blanks the
+  saved network in memory. The 60 s retry in `provisioning.cpp` then never runs and the panel shows the setup code,
+  so the display stays off the network until someone uses the app or restarts it. This is what makes a long router
+  outage costly on firmware 0.4.0, and why the hold above lasts a day.
+  They must be fixed together: with only (1) fixed, every access point outage over 5 minutes would end in (2). The
+  fix also has to decide what the panel shows, because the setup code is needed to join the hotspot.

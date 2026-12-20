@@ -6,12 +6,16 @@ void HotspotRule::restart(uint32_t nowMs) {
   ownRejoin_ = holding_ = held_ = false;
 }
 
-void HotspotRule::onOwnRejoin() { ownRejoin_ = true; }
+void HotspotRule::onOwnRejoin(uint32_t nowMs) {
+  ownRejoin_ = true;
+  ownRejoinAt_ = nowMs;
+}
 
 bool HotspotRule::step(uint32_t nowMs, bool online, bool onWifi) {
   holding_ = false;
   if (online) {
-    if (offline_) ownRejoin_ = false;  // not while it has yet to leave: the station can still read as online then
+    // Right after onOwnRejoin() the station can still read as online: it has yet to leave.
+    if (offline_ || nowMs - ownRejoinAt_ >= REJOIN_LEFT_BY_MS) ownRejoin_ = false;
     offline_ = false;
     return false;
   }
