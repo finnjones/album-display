@@ -141,6 +141,20 @@ void test_token_other_failures_are_retry() {
   TEST_ASSERT_EQUAL(TokenResult::Retry, parseTokenResponse(200, "{\"token_type\":\"Bearer\"}").kind);
 }
 
+void test_currently_playing_time() {
+  const char* body =
+      "{\"timestamp\":1796264799595,\"is_playing\":true,\"item\":{\"type\":\"track\",\"album\":{\"id\":\"a\","
+      "\"name\":\"A\",\"images\":[{\"url\":\"u\",\"width\":64}]}}}";
+  NowPlaying np = parseCurrentlyPlaying(200, body);
+  TEST_ASSERT_TRUE(np.hasCover);
+  TEST_ASSERT_EQUAL_INT64(1796264799595LL, np.spotifyAtMs);
+  TEST_ASSERT_EQUAL_INT64(0, parseCurrentlyPlaying(200, fixture("track_playing.json")).spotifyAtMs);
+}
+
+void test_recently_played_time() {
+  TEST_ASSERT_EQUAL_INT64(1796264799595LL, parseRecentlyPlayed(fixture("recently_played.json")).spotifyAtMs);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_track_playing_picks_64);
@@ -159,5 +173,7 @@ int main() {
   RUN_TEST(test_token_expires_defaults);
   RUN_TEST(test_token_invalid_grant);
   RUN_TEST(test_token_other_failures_are_retry);
+  RUN_TEST(test_currently_playing_time);
+  RUN_TEST(test_recently_played_time);
   return UNITY_END();
 }

@@ -155,6 +155,9 @@ this section.
 - On boot, and when `currently-playing` returns nothing, ask
   `GET /v1/me/player/recently-played?limit=1` once, so a freshly powered
   display shows the last album rather than a blank or stale one.
+  *2026-12-21, firmware 0.4.3: that answer now replaces a cover only if it was played after the cover on the panel
+  was last seen playing (`firmware/src/core/cover_recency.h`). The history lists only music played for a while and
+  can lag, so it used to put back an older album, after a restart or once Spotify stopped reporting a player.*
 - The last cover's raw pixels (64×64×RGB565, 8 KB) and its album ID are saved
   to flash, so after a power cut the last cover is back immediately, before
   Wi-Fi is up.

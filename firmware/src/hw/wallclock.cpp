@@ -1,6 +1,7 @@
 #include "wallclock.h"
 
 #include <Arduino.h>
+#include <sys/time.h>
 #include <time.h>
 
 namespace {
@@ -22,6 +23,12 @@ ClockState now() {
   struct tm lt;
   localtime_r(&t, &lt);
   return {true, (uint8_t)lt.tm_wday, (uint16_t)(lt.tm_hour * 60 + lt.tm_min)};
+}
+
+int64_t epochMs() {
+  struct timeval tv;
+  if (gettimeofday(&tv, nullptr) != 0 || tv.tv_sec < kSyncedAfter) return 0;
+  return (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
 }
 
 }  // namespace wallclock

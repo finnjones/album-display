@@ -1,4 +1,5 @@
 #include "spotify_parse.h"
+#include "cover_recency.h"
 #include <ArduinoJson.h>
 #include <string.h>
 
@@ -62,6 +63,7 @@ NowPlaying parseCurrentlyPlaying(int httpStatus, std::string_view body) {
 
   JsonDocument filter;
   filter["is_playing"] = true;
+  filter["timestamp"] = true;
   JsonObject item = filter["item"].to<JsonObject>();
   item["type"] = true;
   addImagesFilter(item);  // episodes carry their own images
@@ -76,6 +78,7 @@ NowPlaying parseCurrentlyPlaying(int httpStatus, std::string_view body) {
   if (!doc.is<JsonObject>()) return np;
 
   np.state = (doc["is_playing"] | false) ? PlayState::Playing : PlayState::Paused;
+  np.spotifyAtMs = doc["timestamp"] | (int64_t)0;
 
   JsonObjectConst it = doc["item"];
   if (it.isNull()) return np;  // ad or nothing loaded: state only
@@ -94,6 +97,7 @@ NowPlaying parseRecentlyPlayed(std::string_view body) {
 
   JsonDocument filter;
   addCoverFilter(filter["items"][0]["track"]["album"].to<JsonObject>());
+  filter["items"][0]["played_at"] = true;
 
   JsonDocument doc;
   if (deserializeJson(doc, body.data(), body.size(), DeserializationOption::Filter(filter),
@@ -105,6 +109,7 @@ NowPlaying parseRecentlyPlayed(std::string_view body) {
 
   np.state = PlayState::Paused;
   readCover(album, JsonArrayConst(), np);
+  np.spotifyAtMs = parseUtcMs(doc["items"][0]["played_at"] | "");
   return np;
 }
 
