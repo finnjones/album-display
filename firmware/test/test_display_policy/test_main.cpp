@@ -146,6 +146,34 @@ void test_panel_target() {
   TEST_ASSERT_EQUAL_UINT8(0, t.brightnessPct);
 }
 
+void test_setup_code_first_time() {
+  SetupCodeInputs in;
+  in.hotspotUp = true;
+  in.savedWifi = false;
+  TEST_ASSERT_TRUE(showSetupCode(in));  // whatever the clock and the schedule say
+  in.clockSynced = true;
+  TEST_ASSERT_TRUE(showSetupCode(in));
+  in.savedWifi = true;  // the app has sent the Wi-Fi details
+  TEST_ASSERT_FALSE(showSetupCode(in));
+  in.savedWifi = false;
+  in.hotspotUp = false;
+  TEST_ASSERT_FALSE(showSetupCode(in));
+}
+
+void test_setup_code_when_the_saved_wifi_is_unreachable() {
+  SetupCodeInputs in;
+  in.hotspotUp = in.fallback = in.savedWifi = true;
+  TEST_ASSERT_TRUE(showSetupCode(in));  // just switched on: the clock is not set, so the schedule cannot say
+  in.savedWifi = false;                 // blank for a moment while the hotspot starts, or after a failed attempt
+  TEST_ASSERT_TRUE(showSetupCode(in));
+  in.clockSynced = true;
+  TEST_ASSERT_FALSE(showSetupCode(in));  // off by the schedule or by hand: stay dark
+  in.powerOn = true;
+  TEST_ASSERT_TRUE(showSetupCode(in));
+  in.online = true;  // back on the network: the cover, while the hotspot closes
+  TEST_ASSERT_FALSE(showSetupCode(in));
+}
+
 void test_cover_retry_hold() {
   // No failure recorded: try.
   TEST_ASSERT_TRUE(coverRetryAllowed("", "abc", 0));
@@ -179,6 +207,8 @@ int main() {
   RUN_TEST(test_recent_reset_makes_it_due_again);
   RUN_TEST(test_should_fetch_cover);
   RUN_TEST(test_panel_target);
+  RUN_TEST(test_setup_code_first_time);
+  RUN_TEST(test_setup_code_when_the_saved_wifi_is_unreachable);
   RUN_TEST(test_cover_retry_hold);
   RUN_TEST(test_cover_retry_wrap_safe);
   return UNITY_END();

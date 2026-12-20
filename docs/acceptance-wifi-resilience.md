@@ -152,14 +152,12 @@ only as logic on a PC. Expect surprises, and write down everything unexpected.
 
 The setup: the display stays joined to the access point but the router is unreachable, so nothing gets through.
 
-Read this before you start. It describes firmware 0.4.1 or later. The router is also what hands out addresses on
+Read this before you start. It describes firmware 0.4.2 or later. The router is also what hands out addresses on
 your network, and a re-join gives up the display's address. So during this test the display re-joins the Wi-Fi
-about 2 minutes in, and then has no address until the cable is back. It waits for one with the setup hotspot held
-off, for up to a day, and re-joins again after 5 minutes and then every 15, in case the Wi-Fi connection itself was
-the problem. The picture on the panel stays as it is.
-
-Firmware 0.4.0 does not wait: its setup hotspot should come up about 7 minutes into the outage. The panel then probably
-shows the setup code, and the display probably stays off your network until it is unplugged and plugged in again.
+about 2 minutes in, and then has no address until the cable is back. It waits for one, and re-joins again after 5
+minutes and then every 15, in case the Wi-Fi connection itself was the problem. The picture on the panel stays as it
+is, and the setup hotspot stays closed: on a display that has been on the network since it was switched on, it opens
+only after a day. Check 8 is the one for the hotspot.
 
 Start at least 30 minutes after any earlier outage or re-join; before that the waits are the longer ones. All of
 this is reasoning from the framework's source and has never run on the real radio, so write down what really
@@ -197,8 +195,7 @@ What should happen (reasoning from the source, not yet seen on the real radio):
   stays the same.
 - It joins the access point again each time but gets no address, because the router that hands addresses out cannot
   be reached.
-- The setup hotspot does not come up. (It is due only after a day without an address, or 5 minutes after the display
-  was last on the Wi-Fi, if it cannot get back on it.)
+- The setup hotspot does not come up. (On a display that has been on the network it opens only after a day.)
 - The picture on the panel does not change, go dark or flicker at any point, and the display does not restart.
 - When the cable goes back, the display gets its address again and Spotify is polled at once: the new cover within
   about a minute or two of the cable going back.
@@ -239,8 +236,8 @@ Record:
 ### 2b. Optional: the growing waits between re-joins (not needed to accept the build)
 
 Start at least 30 minutes after check 2 ended, or the waits are the longer ones. Either leave the cable of check 2
-out for about 25 minutes, or, if you are comfortable adding a temporary firewall
-rule on the router, use the steps below. They test the other case: the display keeps getting an address, but
+out for about 25 minutes, or, if you are comfortable adding a temporary firewall rule on the router, use the steps
+below. They test the other case: the display keeps getting an address, but
 nothing else gets through. Both should show the same three re-joins.
 
 Steps:
@@ -420,6 +417,44 @@ settings are not touched to make room.
 | Lowest `heap.minFree` / `heap.free` read | |
 | **Verdict: pass / fail** | |
 
+### 8. The setup hotspot when the saved Wi-Fi cannot be reached
+
+This has never been seen to work on the device; everything below is reasoning from the source. Do it before you
+depend on it, for example before changing your router. Needs firmware 0.4.2 and app 0.3.1 or later. If something goes
+wrong, switching the display off and on with your normal Wi-Fi working should always bring it back; tell me if it
+does not.
+
+Part A, without changing anything:
+
+1. Note that the display is working. Switch off the access point (not just the router), or carry the display out of
+   its range.
+2. Unplug the display and plug it back in. Note the time.
+3. Watch the panel and the phone's Wi-Fi list for 8 minutes.
+4. Switch the access point back on (or bring the display back). Do not join the display's hotspot. Note the time.
+
+Expected: the panel is dark or shows nothing new at first. After about 5 minutes the dim code appears on the panel and
+a network named after the display (`AlbumDisplay-...`) appears in the phone's list. Once the access point is fully up
+the display is back on it within about a minute or two: the hotspot goes, and the panel shows the cover again (or
+stays dark if the schedule says off).
+
+Part B, the way you would use it after a new router or a changed password:
+
+1. Repeat steps 1 and 2 and wait for the code. Then switch the access point back on and go on at once, before the
+   display has found it; or use a different network that the display does not know yet (a guest network, say).
+2. In the app: Settings, "Change Wi-Fi", "Scan the code on the display". Choose a network and enter its password.
+
+Expected: the app finds the display again on that network. Its schedule and Spotify link are still there, and the
+panel shows the cover. No setup animation plays.
+
+| | Result |
+|---|---|
+| A: minutes from switching on to the code on the panel | |
+| A: hotspot seen in the phone's list (yes / no) | |
+| A: minutes from the access point being back to the cover | |
+| B: scan, network list and password accepted (yes / no; where it stopped) | |
+| B: schedule and Spotify link kept (yes / no) | |
+| Anything unexpected | |
+
 ## Calls to check
 
 Each was a proposal, not discussed. Fill in "keep / change" after you have seen real figures.
@@ -435,7 +470,9 @@ Each was a proposal, not discussed. Fill in "keep / change" after you have seen 
 | The 3c pass marks | `heap.free` at or above 30 KB and `heap.minFree` never below 20 KB | Check 7 | |
 | 3c written but switched off, switched on only after a measurement on a build you load | `HOLD_SPOTIFY_CONNECTION` is 0 in `firmware/include/config.h` | Check 7 | |
 | Memory and Spotify-check counts in `/state` and as a Settings line | `heap` and `poll` in `/state`; the "Memory free … KB, lowest … KB" line | Settings; `GET /state` | |
-| The setup hotspot is held off after a re-join (added after release 4, at your request) | After a re-join of its own, while the display is on the Wi-Fi but has no address (the router is down), no hotspot for up to a day since it lost the network, and further re-joins after 5 minutes and then every 15. If it cannot get back on the Wi-Fi itself, the hotspot is due 5 minutes after it was last on it. An outage without a re-join of its own follows the old 5-minute rule. To get the hotspot sooner, for example to change the Wi-Fi settings, switch the display off and on: it should open after 5 minutes without an address | Check 2 | |
+| When the setup hotspot opens by itself (changed after release 5) | 5 minutes after the display is switched on, if it cannot get onto the saved Wi-Fi; on a display that has been on the network since then, only after a day off it. To get it sooner, switch the display off and on | Checks 2 and 8 | |
+| What the panel shows while that hotspot is open (changed after release 5) | The code to scan, dim, in place of the cover, until the display is back on a network. Dark when the schedule, or you, have it off; just after switching on the clock is not set yet, so then it shows even at night | Check 8 | |
+| Trying the saved Wi-Fi while that hotspot is open | Once a minute; not while a phone is joined to the hotspot, for up to 10 minutes | Check 8 | |
 | Power, brightness and settings requests keep a 10 s limit so two attempts fit in 20 s | 10 s whole-call limit per attempt; linking Spotify has the normal 20 s limit and one attempt. On Home, a power or brightness change also has one 20 s deadline, the search for the display included | Check 6 | |
 | Committing `tools/wifi_probe.ps1` with a signal column | Column added; reads `/info` once per printed line, 2 s limit | The probe tool | |
 | The two-hour history with its new `/wifi/history` route, and the restart reason and running time in `/state` and on the Settings screen. These were added after the owner reported that the display recovered without being moved; they were not in the proposal the owner approved | `/wifi/history`: 120 one-minute entries, kept in RAM, empty at every start; `lastReset` and `uptimeS`; the Settings lines `Last 2 hours` and `Running for … last start: …` | `GET /wifi/history`; Settings; checks 1 and 5 | |

@@ -688,11 +688,8 @@ class SetupViewModelTest {
         assertTrue("secret" !in ScanResult.Code("secret").toString())
     }
 
-    @Test fun wifiOnlyStartsWithTypedFields() {
-        val vm = vm(mode = SetupMode.WifiOnly)
-        assertEquals(SetupStep.EnterLabel(showTypedFields = true), vm.step.value)
-        vm.cancel()
-        assertTrue((vm.step.value as SetupStep.EnterLabel).showTypedFields)
+    @Test fun wifiOnlyStartsWithScanFirst() {
+        assertEquals(SetupStep.EnterLabel(), vm(mode = SetupMode.WifiOnly).step.value)
     }
 
     @Test fun fullModeStartsWithScanFirst() {

@@ -99,10 +99,8 @@ class SetupViewModel(
     scope: CoroutineScope? = null,
 ) : ViewModel() {
     private val scope: CoroutineScope = scope ?: viewModelScope
-    /** Change Wi-Fi: the display is on its fallback hotspot and shows no QR code, so open on the typed codes. */
-    private val startsTyped = mode == SetupMode.WifiOnly
-    val isWifiOnly: Boolean get() = startsTyped
-    private val _step = MutableStateFlow<SetupStep>(SetupStep.EnterLabel(showTypedFields = startsTyped))
+    val isWifiOnly: Boolean get() = mode == SetupMode.WifiOnly
+    private val _step = MutableStateFlow<SetupStep>(SetupStep.EnterLabel())
     val step: StateFlow<SetupStep> = _step.asStateFlow()
 
     private var job: Job? = null
@@ -129,7 +127,7 @@ class SetupViewModel(
     private var nameShown = false
 
     /** Once the typed fields have been opened they stay open. Showing the name field implies them. */
-    private var typedShown = startsTyped
+    private var typedShown = false
 
     /** The current attempt began with a scan, so failures get scan-specific wording. */
     private var viaScan = false

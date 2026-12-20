@@ -33,7 +33,8 @@ are ours unless marked as the owner's.
 
 - A QR code for joining an already-set-up display from a new phone (no reset). Follow-up.
 - A QR code while the fallback hotspot is up (saved Wi-Fi unreachable for 5 minutes). Today that hotspot shows the
-  cover or placeholder, not the setup pattern; unchanged. Follow-up.
+  cover or placeholder, not the setup pattern; unchanged. Follow-up. (Done in firmware 0.4.2: see "Found during the
+  build" in `2026-12-20-wifi-resilience-design.md`.)
 - Replacing the home Wi-Fi password entry or the Spotify sign-in (Android cannot share saved Wi-Fi passwords;
   Spotify requires the person to grant access).
 - Any change to the provisioning protocol, security level or codes.

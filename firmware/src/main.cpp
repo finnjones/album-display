@@ -80,10 +80,8 @@ void tick(bool showOwns) {
   const ClockState clock = wallclock::now();
 #ifndef OTA_TEST_NO_WIFI
   const bool online = prov::online();
-  const bool setupMode = prov::hotspotUp() && !prov::hasSavedWifi();
 #else
   const bool online = false;
-  const bool setupMode = false;
 #endif
 
   panel::Lock pl;  // decision and drawing are one step against the Spotify task's cover draws
@@ -99,6 +97,16 @@ void tick(bool showOwns) {
     hasCover = gState.hasCover;
     bootCoverDone = gState.bootCoverDone;
   }
+  SetupCodeInputs sc;
+#ifndef OTA_TEST_NO_WIFI
+  sc.hotspotUp = prov::hotspotUp();
+  sc.fallback = prov::fallbackHotspot();
+  sc.savedWifi = prov::hasSavedWifi();
+#endif
+  sc.online = online;
+  sc.clockSynced = clock.synced;
+  sc.powerOn = pd.on;
+  const bool setupMode = showSetupCode(sc);
 
   if (clock.synced && !clockLogged) {
     clockLogged = true;

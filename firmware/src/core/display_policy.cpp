@@ -31,6 +31,12 @@ bool shouldFetchCover(const NowPlaying& np, const std::string& shownId, const st
   return np.coverId != undecodableId;
 }
 
+bool showSetupCode(const SetupCodeInputs& in) {
+  if (!in.hotspotUp) return false;
+  if (!in.fallback) return !in.savedWifi;
+  return !in.online && (in.powerOn || !in.clockSynced);
+}
+
 PanelTarget panelTarget(bool setupMode, bool powerOn, bool hasCover, uint8_t brightnessPct) {
   if (setupMode) return {PanelContent::Setup, SETUP_BRIGHTNESS_PCT};
   return {hasCover ? PanelContent::Cover : PanelContent::Placeholder, powerOn ? brightnessPct : (uint8_t)0};

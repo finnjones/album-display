@@ -521,7 +521,7 @@ written for the build as it is.
   forgetting or resetting the display switches it off. While it is off the app does not ask for the two-hour
   history. This hides the power-dip and crash warnings on the "Running for" line too. The signal word and the
   weak-signal notice on Home are not behind the switch.
-- **The setup hotspot is held off after a re-join (firmware 0.4.1).** Decided by the owner on 2026-12-20, after
+- **The setup hotspot is held off after a re-join (firmware 0.4.1; widened in 0.4.2, see the last entry).** Decided by the owner on 2026-12-20, after
   release 4; it settles the open question in the first entry above and changes Part 2's "the hotspot rule is not
   special-cased". After a re-join the display started itself, and while it is on the Wi-Fi without an address, the
   hotspot stays down for up to 24 hours counted from when it lost the network. Meanwhile it re-joins again at the
@@ -530,8 +530,8 @@ written for the build as it is.
   An outage without a re-join of its own (a restart while the router is down, an access point without power) follows
   the 5-minute rule as before. So in acceptance step 2 the display re-joins after about 2, 7 and 22 minutes with no
   hotspot, as Part 2 intended. The rule is in `firmware/src/core/hotspot_rule.h`. Not yet seen on the real radio.
-- **Two older faults in the fallback hotspot (found 2026-12-20 by reading the source, not fixed, not yet seen on
-  the device).** They date from the first hotspot code, and neither affects first-time setup.
+- **Two older faults in the fallback hotspot (found 2026-12-20 by reading the source, not yet seen on the device;
+  fixed in firmware 0.4.2, see the next entry).** They date from the first hotspot code, and neither affects first-time setup.
   (1) When the Wi-Fi itself is gone, opening the hotspot probably fails: the station is nearly always in the middle
   of a connection attempt, and the driver refuses the settings change the provisioning library makes first
   (`ESP_ERR_WIFI_STATE`). The display then keeps trying the saved network, and recovers when it returns.
@@ -541,3 +541,26 @@ written for the build as it is.
   would make a long router outage costly on firmware 0.4.0, and is why the hold above lasts a day.
   They must be fixed together: with only (1) fixed, every access point outage over 5 minutes would end in (2). The
   fix also has to decide what the panel shows, because the setup code is needed to join the hotspot.
+- **The fallback hotspot made to work (firmware 0.4.2, app 0.3.1).** Requested by the owner on 2026-12-21 ("Fix
+  them"); the rules below are the builder's calls, for the owner to check.
+  (1) Before opening the hotspot the display stops its own connection attempts (framework reconnect off, then leave),
+  which clears the state in which the driver refuses the library; checked in the driver's code. It tries a second
+  time if an attempt slipped in, and again after 5 minutes if that fails too.
+  (2) Once the hotspot is open the saved network is put back in memory and tried once a minute
+  (`firmware/src/core/saved_wifi_retry.h`). A phone on the hotspot pauses that for up to 10 minutes, because an
+  attempt makes the driver refuse the phone's scan and the new details. The framework's own reconnect stays off until
+  the hotspot closes.
+  (3) The codes for joining the hotspot exist only in the code on the panel: since each display makes its own, there is
+  no label, and the app does not keep them. So the panel has to show it, and it replaces the cover. To keep the cover
+  through ordinary outages the hotspot now opens 5 minutes after power-on without the network, but on a display that
+  has been on the network since power-on only after a day off it, whatever the cause. This replaces both the old
+  5-minute rule for a running display and the hold of 0.4.1; the re-joins at 5 and 15 minutes are kept. The code is
+  dark when the schedule or the owner has the panel off. Right after power-on the clock is not set, so there it shows
+  at any hour. The 2026-12-03 design had the panel follow the normal rules in recovery "so it never lights up at night
+  just because Wi-Fi is down"; that still holds, except after a power cut that leaves the network down for over 5
+  minutes.
+  (4) Off the network with no hotspot, the display starts a connection attempt once a minute besides the framework's
+  own, which gives up after some failures (a refused password, for one).
+  (5) The setup animation stays for first-time setup only, as its design says. The app's Change Wi-Fi leads with
+  scanning and says how to get the code; it used to ask for codes from a label that does not exist.
+  Not seen on the device: acceptance check 8.

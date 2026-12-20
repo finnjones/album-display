@@ -49,7 +49,21 @@ struct PanelTarget {
 
 constexpr uint8_t SETUP_BRIGHTNESS_PCT = 10;
 
-// setupMode: first-time setup (hotspot up, no Wi-Fi saved). It shows the dim setup pattern even
+// Whether the panel shows the setup code, the only place the codes for joining the hotspot can be read.
+struct SetupCodeInputs {
+  bool hotspotUp = false;
+  bool fallback = false;     // the hotspot opened because the saved Wi-Fi could not be reached
+  bool savedWifi = false;    // Wi-Fi details are stored now
+  bool online = false;
+  bool clockSynced = false;
+  bool powerOn = false;      // the power decision (schedule, or switched by hand)
+};
+// First-time setup: always, until the app has sent the Wi-Fi details. With the saved Wi-Fi unreachable: until the
+// display is back on a network, and dark when the power decision says off. Just after it is switched on the clock is
+// not set, so that decision means nothing yet and the code shows.
+bool showSetupCode(const SetupCodeInputs& in);
+
+// setupMode: showSetupCode(). It shows the dim setup pattern even
 // though the clock is not set (spec, "First-time setup"). Otherwise the power decision rules:
 // off is brightness 0 with the frame kept; on is the user's brightness. The content is a cover
 // when one exists, else the placeholder.
