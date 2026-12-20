@@ -210,21 +210,18 @@ class SettingsViewModelTest {
         HealthLine("Memory free 41 KB, lowest 21 KB · Spotify checks 5123 ok, 17 failed, 0 reused"),
     )
 
-    private fun SettingsViewModel.awaitHealth(): List<HealthLine> =
-        runBlocking { withTimeout(5000) { health.first { it.isNotEmpty() } } }
-
     @Test fun healthLinesFromStateAndHistory() {
         newFields = newStateFields
         val v = vm()
-        v.refresh()
-        assertEquals(spec, v.awaitHealth())
+        runBlocking { withTimeout(5000) { v.refresh().join() } }
+        assertEquals(spec, v.health.value)
         assertTrue(requests.any { it.path == "/wifi/history" })
     }
 
     @Test fun oldFirmwareShowsNoHealthAndAsksNoHistory() {
         val v = vm()
-        v.refresh()
-        v.await { it.spotify.isNotEmpty() }
+        runBlocking { withTimeout(5000) { v.refresh().join() } }
+        assertEquals("linked", v.ui.value.spotify)
         assertEquals(emptyList<HealthLine>(), v.health.value)
         assertTrue(requests.none { it.path == "/wifi/history" })
     }
@@ -233,8 +230,8 @@ class SettingsViewModelTest {
         newFields = newStateFields
         historyStatus = 404
         val v = vm()
-        v.refresh()
-        val lines = v.awaitHealth()
+        runBlocking { withTimeout(5000) { v.refresh().join() } }
+        val lines = v.health.value
         assertEquals(spec.filterIndexed { i, _ -> i != 2 }, lines)
         assertTrue(lines.none { it.text.startsWith("Last 2 hours") })
         assertEquals("linked", v.ui.value.spotify)

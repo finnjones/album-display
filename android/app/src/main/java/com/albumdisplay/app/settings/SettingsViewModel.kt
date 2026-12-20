@@ -19,6 +19,7 @@ import com.albumdisplay.app.spotify.SpotifySignIn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -80,7 +81,7 @@ class SettingsViewModel(
     val events: Flow<SettingsEvent> = _events.receiveAsFlow()
 
     /** Reads the display name, firmware version, Spotify status and Wi-Fi health lines. Sends requests, so the screen calls it, not init. */
-    fun refresh() {
+    fun refresh(): Job =
         scope.launch {
             val api = apiProvider() ?: return@launch
             (api.info() as? ApiResult.Ok)?.let { _info.value = it.value }
@@ -91,7 +92,6 @@ class SettingsViewModel(
                 _health.value = healthLines(s.value, history)
             }
         }
-    }
 
     /** The Spotify browser intent for [onSignInResult]. */
     fun signInIntent(): Intent = signIn.intent()
