@@ -10,12 +10,20 @@
 #
 # Reading the display column: a good link loses nothing and answers in a few ms. Lost replies, or a
 # typical time over about 50 ms, mean a weak link. It needs no device key and no firmware change.
+#
+# The signal column is the display's own figure for how well it hears the access point, read once per
+# printed line from the open page http://<display>/info (limit 2 s per read, so a display that does not
+# answer delays that line by at most 2 s). It reads like "-71 dBm": closer to 0 is stronger; -65 or
+# better is good, -66 to -75 fair, -76 to -85 weak, below -85 very weak. It reads "-" when the page
+# does not answer or the firmware does not report a signal yet (firmware older than the Wi-Fi
+# resilience update never does). The per-position summary shows the typical (median) signal.
 param(
     [string]$Target = "albumdisplay.local",
     [int]$Seconds = 0,          # 0 = run until q
     [int]$WindowSeconds = 5,    # one printed line covers this long
     [int]$IntervalMs = 250,     # gap between pings
-    [int]$TimeoutMs = 1000
+    [int]$TimeoutMs = 1000,
+    [int]$InfoTimeoutMs = 2000  # limit for one read of the display's /info page
 )
 
 $ErrorActionPreference = "Stop"
@@ -43,6 +51,38 @@ function Format-Stats($s) {
     return "lost {0,3:N0}%  {1,4} ms (max {2,4})" -f $s.LostPct, $s.Typical, $s.Worst
 }
 
+function Get-Signal($ip) {
+    # The display's Wi-Fi signal in dBm from the open /info page, or $null when the read fails or the
+    # reply has no signal. Never takes longer than $InfoTimeoutMs.
+    try {
+        $req = [System.Net.HttpWebRequest]::Create("http://$ip/info")
+        $req.Timeout = $InfoTimeoutMs
+        $req.ReadWriteTimeout = $InfoTimeoutMs
+        $req.Proxy = $null
+        $req.KeepAlive = $false
+        $resp = $req.GetResponse()
+        try {
+            $reader = New-Object System.IO.StreamReader($resp.GetResponseStream())
+            $text = $reader.ReadToEnd()
+            $reader.Close()
+        } finally { $resp.Close() }
+        $info = $text | ConvertFrom-Json
+        if ($null -ne $info.rssi -and "$($info.rssi)" -match '^-?\d+$') { return [int]$info.rssi }
+    } catch { }
+    return $null
+}
+
+function Format-Signal($rssi) {
+    if ($null -eq $rssi) { return "-" }
+    return "{0} dBm" -f $rssi
+}
+
+function Get-Median($values) {
+    $v = @($values | Sort-Object)
+    if ($v.Count -eq 0) { return $null }
+    return $v[[int][math]::Floor($v.Count / 2)]
+}
+
 function Read-Key {
     try {
         if ([Console]::KeyAvailable) { return [Console]::ReadKey($true).KeyChar }
@@ -64,12 +104,13 @@ Write-Host "Display $displayIp, router $routerIp (this PC reaches it over $($rou
 if ($viaWifi) { Write-Host "This PC is on Wi-Fi too, so watch the router column: it shows the PC's own link." }
 Write-Host "Keys: 1-9 label what follows, q stops. One line per $WindowSeconds s."
 Write-Host ""
-Write-Host "time      label  display                        router"
+Write-Host "time      label  display                        router                        signal"
 
 $pingA = New-Object System.Net.NetworkInformation.Ping
 $pingB = New-Object System.Net.NetworkInformation.Ping
 $label = "-"
 $byLabel = [ordered]@{}
+$signalByLabel = @{}
 $winDisplay = New-Object System.Collections.Generic.List[int]
 $winRouter = New-Object System.Collections.Generic.List[int]
 $started = Get-Date
@@ -88,8 +129,13 @@ function Close-Window {
     if ($winDisplay.Count -eq 0) { return }
     $d = Get-Stats $winDisplay
     $r = Get-Stats $winRouter
-    Write-Host ("{0:HH:mm:ss}  {1,-5}  {2}  {3}" -f (Get-Date), $script:label, (Format-Stats $d), (Format-Stats $r))
-    if (-not $byLabel.Contains($script:label)) { $byLabel[$script:label] = New-Object System.Collections.Generic.List[int] }
+    $rssi = Get-Signal $displayIp
+    Write-Host ("{0:HH:mm:ss}  {1,-5}  {2}  {3}  {4}" -f (Get-Date), $script:label, (Format-Stats $d), (Format-Stats $r), (Format-Signal $rssi))
+    if (-not $byLabel.Contains($script:label)) {
+        $byLabel[$script:label] = New-Object System.Collections.Generic.List[int]
+        $signalByLabel[$script:label] = New-Object System.Collections.Generic.List[int]
+    }
+    if ($null -ne $rssi) { $signalByLabel[$script:label].Add($rssi) }
     $byLabel[$script:label].AddRange($winDisplay)
     $winDisplay.Clear()
     $winRouter.Clear()
@@ -116,8 +162,9 @@ while (-not $stop) {
 Close-Window
 
 Write-Host ""
-Write-Host "Summary (display only)"
+Write-Host "Summary (display only; signal is the typical value read from /info)"
 foreach ($name in $byLabel.Keys) {
     $s = Get-Stats $byLabel[$name]
-    Write-Host ("  position {0,-3} {1}  from {2} pings" -f $name, (Format-Stats $s), $s.Sent)
+    $typicalSignal = Format-Signal (Get-Median $signalByLabel[$name])
+    Write-Host ("  position {0,-3} {1}  signal {2,-8}  from {3} pings" -f $name, (Format-Stats $s), $typicalSignal, $s.Sent)
 }
