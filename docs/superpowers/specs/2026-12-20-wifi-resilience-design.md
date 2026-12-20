@@ -471,3 +471,43 @@ These were not discussed; each is a proposal.
 - The two-hour history with its new `/wifi/history` route, and the restart reason and running time in `/state` and
   on the Settings screen. These were added after the owner reported that the display recovered without being moved;
   they were not in the proposal the owner approved.
+
+## Found during the build (for the owner to check)
+
+Added 2026-12-20, after the whole-branch review. The text above is as approved and is not changed; these entries
+say where the build differs from it or adds to it. The acceptance notes (`docs/acceptance-wifi-resilience.md`) are
+written for the build as it is.
+
+- **What a re-join costs when the router is down.** Leaving the network gives up the display's address, and getting
+  one back needs the router, which also hands out addresses here. So with the router unreachable (the access
+  point's cable pulled, or a router outage longer than about 2 minutes) the first re-join leaves the display on the
+  Wi-Fi with no address. It then counts as not joined, so the 5- and 15-minute re-joins do not happen, and about 5
+  minutes after the re-join the setup hotspot comes up. The firmware now on the display stays on the Wi-Fi with its
+  address through such an outage and never raises the hotspot. When the router is back the display asks for its
+  address again (at most about once a minute), so it is back within about a minute or two rather than half a
+  minute. Acceptance step 2 above ("re-joins after about 2 minutes, then waits 5 and 15; the picture never
+  changes") is right about the picture, which keeps its cover throughout, and wrong about the further re-joins for
+  that test; the acceptance notes now predict one re-join and the hotspot, and add an optional check with a router
+  firewall rule that shows the growing waits. This is reasoning from the framework's source and has not run on the
+  real radio. Not changed in this build: whether to hold the hotspot off while the display is on the Wi-Fi without
+  an address after a re-join it started itself. That is for the owner to decide after check 2.
+- **A deadline on Home's actions.** The limits in Part 4 added up to more than 20 s for an action that first had to
+  find the display again: up to about 51 s for power and about 71 s for brightness. Now every request the app sends
+  (except the firmware upload) can be cancelled; the "is it still at the saved address" check in the look-up has a
+  5 s limit of its own (the name search keeps its 10 s), so the look-up takes at most about 16 s again; and on Home
+  each power or brightness change, the look-up and the brightness change's read of the settings included, runs
+  under one 20 s deadline. When it runs out the action is cancelled, so it cannot take effect later, and the error
+  card shows at once. Known limit: Settings and Schedule have no such deadline. They keep their present error
+  handling, so their worst case is about what it was before this branch plus the longer per-call limit.
+- **Linking Spotify is sent once only.** Part 4 had the Spotify link re-sent once like power and settings. On a weak
+  link the first request can arrive while its reply is lost; the display may then already have used the refresh
+  token, and Spotify hands out a new one on each refresh, which the display stores. A re-sent older token could undo
+  a link that worked and leave the display asking to be re-linked. So linking Spotify is sent once, with the normal
+  20 s limit, like unlinking and reset. Power and settings keep their one re-send.
+- **How a build with the kept-open connection (3c) reaches the display.** By a commit that changes the 0 in
+  `#define HOLD_SPOTIFY_CONNECTION 0` in `firmware/include/config.h` to 1, released as usual. `tools/release.sh`
+  refuses extra build flags, so setting the switch from the command line works only for a compile check on the PC.
+- **"About 10 seconds" is "about half a minute" as built.** After a short outage (one that ends before any
+  re-join), the display notices the link is back at its next router probe (every 30 s while quiet) or at its own
+  next Spotify attempt (the wait after a failure starts at 30 s), so Spotify is polled again within about half a
+  minute, not about 10 seconds.
