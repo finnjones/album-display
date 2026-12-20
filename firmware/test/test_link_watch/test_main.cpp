@@ -178,6 +178,20 @@ void test_wait_returns_to_first_after_30_calm_minutes() {
   Hit h = run(w, t, lastProof + 300000, false);
   TEST_ASSERT_EQUAL_UINT8((uint8_t)LinkAction::Rejoin, (uint8_t)h.action);
   TEST_ASSERT_EQUAL_UINT32(lastProof + 120000, h.at);
+  // The wait really went back to the first level: the next gap is 5 min, not 15.
+  uint32_t calmRejoin = h.at;
+  w.onJoined(calmRejoin + 3000);
+  t = calmRejoin + 3000;
+  h = {LinkAction::None, t};
+  uint32_t limit = t + 2000000;
+  while (h.action != LinkAction::Rejoin && t != limit) {
+    w.onFailure(t);
+    w.onFailure(t);
+    h = run(w, t, t + 1000, false);
+  }
+  TEST_ASSERT_EQUAL_UINT8((uint8_t)LinkAction::Rejoin, (uint8_t)h.action);
+  TEST_ASSERT_TRUE(h.at - calmRejoin >= 300000);
+  TEST_ASSERT_TRUE(h.at - calmRejoin < 900000);
 }
 
 void test_never_when_blocked_and_clock_restarts() {
