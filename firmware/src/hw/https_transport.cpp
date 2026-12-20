@@ -9,6 +9,8 @@
 #include <utility>
 #include "hw/dev_log.h"
 #include "hw/ota.h"
+#include "hw/sys_stats.h"
+#include "hw/wifi_link.h"
 
 #include "core/cover_url.h"
 #include "core/http_body.h"
@@ -108,6 +110,7 @@ Exchange exchange(Method method, const std::string& url, const std::string& extr
   int32_t clen = -1;
   const char* failure = nullptr;
   String errText;
+  bool ran = false;  // the request was sent (not refused, begin() worked)
 
   {
     // One client only, never both: the plain one holds no TLS state.
@@ -133,6 +136,7 @@ Exchange exchange(Method method, const std::string& url, const std::string& extr
     if (!http.begin(tls, url.c_str())) {
       failure = "bad url";
     } else {
+      ran = true;
       if (method == Method::Get) {
         if (!extra.empty()) http.addHeader("Authorization", String("Bearer ") + extra.c_str());
         code = http.GET();
@@ -168,7 +172,9 @@ Exchange exchange(Method method, const std::string& url, const std::string& extr
   if (watching) {
     minFree = (long)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT);
     heap_caps_monitor_local_minimum_free_size_stop();
+    sys_stats::noteHeapLow((uint32_t)minFree);
   }
+  if (ran) wifi_link::noteOutbound(code > 0);
   if (!failure) ex.status = code;
   DEV_LOGF("%s: connect%s+headers %u ms, status %d, body %u ms\n", scheme, plain ? "" : "+TLS", (unsigned)(tOpen - t0), code,
            (unsigned)(millis() - tOpen));
@@ -190,6 +196,7 @@ HttpResponse HttpsTransport::get(const std::string& url, const std::string& bear
   if (ota::uploading()) return HttpResponse{0, std::string(), 0};  // OTA upload: open no TLS
   std::string body;
   Exchange ex = exchange(Method::Get, url, bearer, kMaxBodyBytes, false, body);
+  sys_stats::countPoll(ex.status != 0, false);
   return HttpResponse{ex.status, std::move(body), ex.status ? ex.retryAfterS : 0};
 }
 

@@ -7,8 +7,9 @@ answers `401 {"error":"unauthorized"}`. Bad input gives `400 {"error":"<reason>"
 
 | Method + path | Request | Response |
 | --- | --- | --- |
-| `GET /info` | - | `200 {"name":"AlbumDisplay-3F2A","firmware":"0.2.0","build":2,"api":1,"setUp":true}` |
-| `GET /state` | - | `200 {"power":{"on":false,"reason":"schedule","manualOnRemainingS":0,"nextChange":"07:00"},"brightness":60,"cover":{"id":"…","title":"…"},"spotify":"linked","clockSynced":true,"lastError":""}`. `reason` is one of `schedule, manual_on, manual_off, clock_not_synced, schedule_disabled`; `nextChange` is `"HH:MM"` or `null`; `cover` is `null` when none; `spotify` is one of `not_linked, linked, needs_relink` |
+| `GET /info` | - | `200 {"name":"AlbumDisplay-3F2A","firmware":"0.2.0","build":2,"api":1,"setUp":true,"rssi":-71}`. `rssi` (dBm, the smoothed Wi-Fi signal, see `wifi.rssi` below) is left out when the display has no signal figure and by older firmware |
+| `GET /state` | - | `200 {"power":{"on":false,"reason":"schedule","manualOnRemainingS":0,"nextChange":"07:00"},"brightness":60,"cover":{"id":"…","title":"…"},"spotify":"linked","clockSynced":true,"lastError":""}`. `reason` is one of `schedule, manual_on, manual_off, clock_not_synced, schedule_disabled`; `nextChange` is `"HH:MM"` or `null`; `cover` is `null` when none; `spotify` is one of `not_linked, linked, needs_relink`. Newer firmware adds `wifi`, `uptimeS`, `lastReset`, `heap` and `poll` (see "Wi-Fi and health fields" below) |
+| `GET /wifi/history` | - | `200 {"minutes":120,"rssiMin":[-70,-71,null,-88],"ok":[true,true,false,null]}`, see "Wi-Fi and health fields" below. Older firmware answers `404` |
 | `GET /cover.raw` | - | `200` `application/octet-stream`, 8192 bytes, 64x64 RGB565 little-endian, row-major from top-left; `404` when none |
 | `GET /settings` | - | `200 {"brightness":60,"tz":"AEST-10AEDT,M10.1.0,M4.1.0/3","schedule":{"enabled":true,"everyday":{"off":"22:30","on":"07:00"},"weekend":null}}` |
 | `PUT /settings` | same shape, all fields required | `204`; `400` leaves settings unchanged |
@@ -40,6 +41,58 @@ answers `401 {"error":"unauthorized"}`. Bad input gives `400 {"error":"<reason>"
 - `cover.title` is `""` for a cover restored from flash at boot until the first Spotify poll.
 - While the panel is off (schedule or manual), the display does not poll Spotify; it polls once
   as soon as it is on again.
+
+## Wi-Fi and health fields
+
+Newer firmware adds these to `GET /state` (all always present there; older firmware has none of them):
+
+```json
+"wifi": {"rssi": -71, "quality": "fair", "bssid": "aa:bb:cc:dd:ee:ff", "channel": 6,
+         "drops": 2, "rejoins": 1, "lastDrop": "beacon_timeout", "sinceOkS": 3, "probeOk": true},
+"uptimeS": 11520, "lastReset": "power_on",
+"heap": {"free": 41000, "largest": 30000, "minFree": 21000},
+"poll": {"ok": 5123, "failed": 17, "opened": 5140, "reused": 0}
+```
+
+- `wifi.rssi`: the Wi-Fi signal in dBm, the median of the last five samples taken every 5 s while joined;
+  `null` while not joined.
+- `wifi.quality`: `good` (-65 or better), `fair` (-66 to -75), `weak` (-76 to -85), `very_weak` (below -85),
+  or `""` when `rssi` is `null`.
+- `wifi.bssid`, `wifi.channel`: the access point the display is joined to (lower-case address) and its
+  channel; `""` and `0` while not joined.
+- `wifi.drops`: losses of the access point link since power-on. A loss counts once however long it lasts,
+  and a re-join the display started itself is not a drop. `wifi.lastDrop` is the reason of the most recent
+  one as a short lower-case name (for example `beacon_timeout`, `auth_expire`, `assoc_leave`; an unlisted
+  code reads `reason_<number>`), `""` when there has been none.
+- `wifi.rejoins`: times the display left the network and joined it again by itself, because nothing had got
+  through for 2 minutes while attempts kept failing.
+- `wifi.sinceOkS`: seconds since anything last got through (an outbound request got an HTTP status, a local
+  API request was answered, or the router answered a probe); `null` until the first time.
+- `wifi.probeOk`: whether the router has ever answered the display's probe (an ICMP echo sent after 30 s
+  with nothing getting through). Some routers never answer; then probe failures are not held against the
+  link.
+- `uptimeS`: seconds since the display started. `lastReset`: why it last started, one of `power_on`,
+  `brownout`, `panic`, `watchdog`, `software` (a restart the firmware asked for, for example after an
+  update), `other`.
+- `heap`: 8-bit heap in bytes: free now, its largest free block now, and the lowest free figure seen since
+  start.
+- `poll`: Spotify polls since start: `ok` got an answer, `failed` failed in transport; `opened` used a new
+  connection, `reused` one kept open from the poll before.
+
+`GET /wifi/history` (needs `X-Device-Key`) returns the last two hours, one entry per minute, oldest first:
+
+```json
+{"minutes": 120, "rssiMin": [-70, -71, null, -88], "ok": [true, true, false, null]}
+```
+
+- `minutes` is always 120, the length of the window. The arrays hold one entry per minute the display has
+  been up, at most 120, so they are shorter for the first two hours after a start. The history is kept in
+  RAM and starts empty at every start.
+- `rssiMin`: the weakest signal sampled in that minute, in dBm; `null` means the display was not joined in
+  that minute.
+- `ok`: `true` when anything got through in that minute, `false` when something was tried and nothing got
+  through (a minute spent off the network counts as `false`), `null` when nothing was tried (for example an
+  idle display whose router does not answer probes). Only `false` minutes count as a gap.
 
 ## `POST /update`
 

@@ -19,8 +19,10 @@
 #include "hw/panel.h"
 #include "hw/provisioning.h"
 #include "hw/setup_show_hw.h"
+#include "hw/sys_stats.h"
 #include "hw/update_receiver.h"
 #include "hw/wallclock.h"
+#include "hw/wifi_link.h"
 
 namespace {
 
@@ -65,9 +67,18 @@ void sendError(int code, const char* reason) {
   std::string out;
   serializeJson(doc, out);
   gServer.send(code, "application/json", out.c_str());
+  wifi_link::noteServed();
 }
 
-void sendJson(int code, const std::string& body) { gServer.send(code, "application/json", body.c_str()); }
+void sendJson(int code, const std::string& body) {
+  gServer.send(code, "application/json", body.c_str());
+  wifi_link::noteServed();
+}
+
+void sendEmpty(int code) {
+  gServer.send(code);
+  wifi_link::noteServed();
+}
 
 bool authorized() {
   String given = gServer.header("X-Device-Key");
@@ -88,7 +99,7 @@ bool readBody(std::string& out) {
 }
 
 void handleInfo() {
-  sendJson(200, infoToJson(prov::deviceName(), true));
+  sendJson(200, infoToJson(prov::deviceName(), true, wifi_link::rssiForInfo()));
 }
 
 void handleState() {
@@ -111,7 +122,17 @@ void handleState() {
       if (m != NO_SCHEDULED_CHANGE) ds.nextChangeMinute = static_cast<int16_t>(m);
     }
   }
+  ds.wifi = wifi_link::readout();  // its own lock, not taken under StateLock
+  ds.uptimeS = millis() / 1000;
+  ds.lastReset = sys_stats::lastResetName();
+  ds.heap = sys_stats::heap();
+  ds.poll = sys_stats::poll();
   sendJson(200, stateToJson(ds));
+}
+
+void handleWifiHistory() {
+  if (!authorized()) return;
+  sendJson(200, wifi_link::historyJson());
 }
 
 void handleCover() {
@@ -125,7 +146,8 @@ void handleCover() {
         gServer.sendContent(reinterpret_cast<const char*>(data), n);
         return true;
       });
-  if (!ok) sendError(404, "no cover");
+  if (ok) wifi_link::noteServed();
+  else sendError(404, "no cover");
 }
 
 void handleGetSettings() {
@@ -161,7 +183,7 @@ void handlePutSettings() {
   }
   gStore.putString("settings", settingsToJson(next));
   if (tzChanged) wallclock::setTz(next.tz);
-  gServer.send(204);
+  sendEmpty(204);
 }
 
 void handlePower() {
@@ -186,7 +208,7 @@ void handlePower() {
     return;
   }
   setup_show_hw::onPowerCommand();  // no StateLock held here
-  gServer.send(204);
+  sendEmpty(204);
 }
 
 // Only records the request; the Spotify task applies it (SpotifyService is not thread-safe).
@@ -215,7 +237,7 @@ void handleLinkSpotify() {
   }
   wipeSecret(refresh);
   wakeWorker(*gState);
-  gServer.send(204);
+  sendEmpty(204);
 }
 
 void handleUnlinkSpotify() {
@@ -228,12 +250,12 @@ void handleUnlinkSpotify() {
     gState->unlinkPending = true;
   }
   wakeWorker(*gState);
-  gServer.send(204);
+  sendEmpty(204);
 }
 
 void handleReset() {
   if (!authorized()) return;
-  gServer.send(202);
+  sendEmpty(202);
   gResetPending = true;
   gResetAtMs = millis() + RESET_DELAY_MS;
 }
@@ -356,6 +378,7 @@ void handleLog() {
     gServer.sendContent(chunk, n);
   }
   gServer.sendContent("");  // end of the chunked body
+  wifi_link::noteServed();
   if (clearAfter) devlog::clear();
 }
 
@@ -367,7 +390,7 @@ void handleDevShow() {
     sendError(409, "busy");
     return;
   }
-  gServer.send(204);
+  sendEmpty(204);
 }
 #endif
 
@@ -383,6 +406,7 @@ void begin(SharedState& state) {
   gServer.collectHeaders(keys, 3);
   gServer.on("/info", HTTP_GET, handleInfo);
   gServer.on("/state", HTTP_GET, handleState);
+  gServer.on("/wifi/history", HTTP_GET, handleWifiHistory);
   gServer.on("/cover.raw", HTTP_GET, handleCover);
   gServer.on("/settings", HTTP_GET, handleGetSettings);
   gServer.on("/settings", HTTP_PUT, handlePutSettings);

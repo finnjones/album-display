@@ -36,6 +36,10 @@ bool takeCredsReceived();
 bool takeJoinOk();
 bool takeJoinFailed();
 
+// Leaves the saved network and joins it again (the saved network is kept, the radio stays on); false
+// (and nothing done) when the hotspot is up or no network is saved. Main loop task only.
+bool rejoin();
+
 // Erases Wi-Fi credentials, the "album" NVS namespace and the cached cover, then restarts.
 void factoryReset();
 

@@ -24,9 +24,11 @@
 #include "hw/setup_show_hw.h"
 #include "hw/shared_state.h"
 #include "hw/spotify_task.h"
+#include "hw/sys_stats.h"
 #include "hw/update_receiver.h"
 #include "hw/wallclock.h"
 #include "hw/web_api.h"
+#include "hw/wifi_link.h"
 
 #ifdef SHOW_BENCH
 #include "core/show_render.h"
@@ -74,6 +76,7 @@ void tick(bool showOwns) {
   static bool clockLogged = false;
   static uint32_t lastHeapLogMs = 0;
 
+  sys_stats::noteHeapLow(heap8Free());
   const ClockState clock = wallclock::now();
 #ifndef OTA_TEST_NO_WIFI
   const bool online = prov::online();
@@ -239,6 +242,7 @@ void runShowBench() {
 
 void setup() {
   Serial.begin(115200);
+  sys_stats::begin();
   Serial.printf("boot: heap8 free %u largest %u (before panel)\n", (unsigned)heap8Free(), (unsigned)heap8Largest());
 
   gState.mutex = xSemaphoreCreateMutex();
@@ -248,6 +252,7 @@ void setup() {
 
 #ifndef OTA_TEST_NO_WIFI
   prov::setBeforeHotspot([] { web_api::setListening(false); });  // the hotspot's server needs port 80
+  wifi_link::begin();  // before prov::begin(), so the first join is seen
   prov::begin();
   Serial.printf("device name %s\n", prov::deviceName().c_str());
   setup_qr_hw::build();
@@ -279,6 +284,9 @@ void loop() {
 
   const uint32_t now = millis();
   const bool showOwns = setup_show_hw::loop(now);
+#ifndef OTA_TEST_NO_WIFI
+  wifi_link::loop(now, prov::online(), ota::uploading() || prov::hotspotUp() || showOwns);
+#endif
   if (now - lastTick >= TICK_MS) {
     lastTick = now;
     tick(showOwns);

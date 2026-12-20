@@ -297,6 +297,15 @@ void loop(uint32_t now) {
   }
 }
 
+// WiFi.disconnect() reports reason ASSOC_LEAVE, after which Arduino's station code does not reconnect by
+// itself, hence the explicit begin(). online() falls to false and the hotspot rule above runs unchanged.
+bool rejoin() {
+  if (!gBegun || gHotspot || !hasSavedCredentials()) return false;
+  WiFi.disconnect(false, false);  // keep the saved network, keep the radio on
+  WiFi.begin();
+  return true;
+}
+
 // Clears the "album" namespace, which holds the setup code and hotspot password, so the display
 // makes new ones on the next boot (the QR then shows the new pair).
 void factoryReset() {
