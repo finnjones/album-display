@@ -59,9 +59,10 @@ class SettingsSnapshotTest {
         info: Info?,
         updates: UpdatesUi,
         confirm: Boolean = false,
+        developer: Boolean = false,
         health: List<HealthLine> = emptyList(),
     ) = BackWithBar({}) {
-        SettingsContent(ui, info, health, updates, now, confirm, ui.busy, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
+        SettingsContent(ui, info, developer, health, updates, now, confirm, ui.busy, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
     }
 
     private fun shot(
@@ -70,8 +71,15 @@ class SettingsSnapshotTest {
         info: Info? = this.info,
         updates: UpdatesUi = upToDate,
         confirm: Boolean = false,
-        health: List<HealthLine> = emptyList(),
-    ) = paparazzi.snapshot { VinylTheme(dark = dark) { Screen(ui, info, updates, confirm, health) } }
+    ) = paparazzi.snapshot { VinylTheme(dark = dark) { Screen(ui, info, updates, confirm) } }
+
+    /** A tall screen, so the developer card at the bottom is in the picture. */
+    private fun tall(dark: Boolean, developer: Boolean, health: List<HealthLine>) {
+        paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(screenHeight = 4200))
+        paparazzi.snapshot {
+            VinylTheme(dark = dark) { Screen(linked, info, upToDate, developer = developer, health = health) }
+        }
+    }
 
     @Test fun mainLight() = shot(false, linked)
     @Test fun mainDark() = shot(true, linked)
@@ -90,7 +98,10 @@ class SettingsSnapshotTest {
     @Test fun updatesNeedsCableLight() = shot(false, linked, updates = needsCable)
     @Test fun updatesNotConnectedLight() = shot(false, linked, updates = notConnected)
 
-    @Test fun healthLight() = shot(false, linked, health = healthLines)
-    @Test fun healthDark() = shot(true, linked, health = healthLines)
-    @Test fun healthBrownoutLight() = shot(false, linked, health = brownoutLines)
+    /** Lines left from an earlier look stay hidden while the switch is off. */
+    @Test fun developerOffLight() = tall(false, developer = false, healthLines)
+    @Test fun developerOnLight() = tall(false, developer = true, healthLines)
+    @Test fun developerOnDark() = tall(true, developer = true, healthLines)
+    @Test fun developerBrownoutLight() = tall(false, developer = true, brownoutLines)
+    @Test fun developerNothingYetLight() = tall(false, developer = true, emptyList())
 }

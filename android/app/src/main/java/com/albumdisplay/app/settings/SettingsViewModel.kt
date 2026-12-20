@@ -27,9 +27,12 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -75,22 +78,43 @@ class SettingsViewModel(
     val info: StateFlow<Info?> = _info.asStateFlow()
     private val _health = MutableStateFlow<List<HealthLine>>(emptyList())
     val health: StateFlow<List<HealthLine>> = _health.asStateFlow()
+
+    /** The developer switch, as saved on this phone. The [health] lines are fetched and shown only while it is on. */
+    val developer: StateFlow<Boolean> = store.developer.stateIn(scope, SharingStarted.Eagerly, false)
     private val _ui = MutableStateFlow(SettingsUi())
     val ui: StateFlow<SettingsUi> = _ui.asStateFlow()
     private val _events = Channel<SettingsEvent>(Channel.BUFFERED)
     val events: Flow<SettingsEvent> = _events.receiveAsFlow()
 
-    /** Reads the display name, firmware version, Spotify status and Wi-Fi health lines. Sends requests, so the screen calls it, not init. */
+    /**
+     * Reads the display name, firmware version and Spotify status, and the health lines while the developer switch
+     * is on. Sends requests, so the screen calls it, not init.
+     */
     fun refresh(): Job =
         scope.launch {
             val api = apiProvider() ?: return@launch
             (api.info() as? ApiResult.Ok)?.let { _info.value = it.value }
             (api.state() as? ApiResult.Ok)?.let { s ->
                 _ui.update { it.copy(spotify = s.value.spotify) }
+                if (!store.developer.first()) return@launch
                 // An older display reports no wifi object and has no history route: ask nothing.
                 val history = if (s.value.wifi != null) (api.wifiHistory() as? ApiResult.Ok)?.value else null
                 _health.value = healthLines(s.value, history)
             }
+        }
+
+    /** Saves the developer switch; turning it on reads the lines at once. [developer] follows the saved value. */
+    fun setDeveloper(on: Boolean): Job =
+        scope.launch {
+            try {
+                store.saveDeveloper(on)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _ui.update { it.copy(error = SetupMessages.UNEXPECTED) }
+                return@launch
+            }
+            if (on) refresh().join()
         }
 
     /** The Spotify browser intent for [onSignInResult]. */

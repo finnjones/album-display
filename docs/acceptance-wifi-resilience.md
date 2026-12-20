@@ -35,16 +35,19 @@ waits until you have sent it a build. All results are left empty for you to fill
    so send it while the link is good. For this first update the display is still on the old firmware, which has
    no signal line on Settings: judge the link by the probe tool instead (the display column should show little
    or no loss, see "The probe tool"), or at least by the app reaching the display without "Can't reach the
-   display". For later updates, send while the signal line on Settings reads Good or Fair, not Weak.
-4. After the display restarts (about half a minute), open Settings again. A new `Running for …` line starting
-   from "under a minute" and `last start: restart` shows the new build is running. If the Settings screen has no
-   Wi-Fi lines at all, the display is still on the old firmware.
+   display". For later updates, send while the signal on Home reads Good or Fair, not Weak.
+4. After the display restarts (about half a minute), open Settings, scroll to the bottom and switch on
+   **Developer settings**. Every Settings line named in these notes is under that switch. It is off until you turn
+   it on, the phone remembers it, and "Forget this display" or "Reset display" turns it off again. A new `Running for …` line starting
+   from "under a minute" and `last start: restart` shows the new build is running. If it says
+   "Nothing from the display yet" and stays that way while the app can reach the display, the display is still on
+   the old firmware.
 
 ## Where each figure is read
 
 | What | Where | Key needed |
 |---|---|---|
-| Wi-Fi signal and band, drops, last 2 hours, running time and last start, memory and Spotify checks | The app's Settings screen, one line each (a line is left out when the display has nothing to report for it) | no |
+| Wi-Fi signal and band, drops, last 2 hours, running time and last start, memory and Spotify checks | The app's Settings screen with **Developer settings** switched on, one line each (a line is left out when the display has nothing to report for it) | no |
 | Everything in the Settings lines and more: `wifi.rejoins`, `wifi.probeOk`, `wifi.sinceOkS`, `wifi.lastDrop`, `heap`, `poll`, `uptimeS`, `lastReset` | `GET http://<display address>/state` | yes: header `X-Device-Key`, you supply your own |
 | Signal per minute for the last 2 hours | `GET http://<display address>/wifi/history` | yes: header `X-Device-Key`, you supply your own |
 | Signal only (`rssi`, in dBm) | `GET http://<display address>/info` | no |
@@ -115,7 +118,7 @@ Record:
 
 Steps:
 
-1. With the display where it normally sits, read the signal on Settings and with `tools\wifi_probe.ps1`. Note the
+1. With the display where it normally sits, read the signal on Settings (under Developer settings) and with `tools\wifi_probe.ps1`. Note the
    figure and band.
 2. Turn the display around, or move it away from the access point, one position at a time, labelling each with
    keys 1-9 in the probe tool. Keep each position for at least 30 s (the figure is the median of the last five

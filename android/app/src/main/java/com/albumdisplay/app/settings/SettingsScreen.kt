@@ -41,6 +41,7 @@ import com.albumdisplay.app.ui.vinyl.DestructivePill
 import com.albumdisplay.app.ui.vinyl.OutlinePill
 import com.albumdisplay.app.ui.vinyl.PrimaryPill
 import com.albumdisplay.app.ui.vinyl.StripeBand
+import com.albumdisplay.app.ui.vinyl.SwitchRow
 import com.albumdisplay.app.ui.vinyl.VinylCard
 import com.albumdisplay.app.ui.vinyl.actionText
 
@@ -56,6 +57,7 @@ fun SettingsScreen(
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val info by vm.info.collectAsStateWithLifecycle()
+    val developer by vm.developer.collectAsStateWithLifecycle()
     val health by vm.health.collectAsStateWithLifecycle()
     val updatesUi by updates.ui.collectAsStateWithLifecycle()
     val nowMs by produceState(System.currentTimeMillis()) {
@@ -89,6 +91,7 @@ fun SettingsScreen(
     SettingsContent(
         ui,
         info,
+        developer,
         health,
         updatesUi,
         nowMs,
@@ -104,6 +107,7 @@ fun SettingsScreen(
         onForget = vm::forgetDisplay,
         onCancelReset = { confirmReset = false },
         onConfirmReset = { confirmReset = false; vm.resetDisplay() },
+        onDeveloper = { vm.setDeveloper(it) },
     )
 }
 
@@ -111,6 +115,7 @@ fun SettingsScreen(
 fun SettingsContent(
     ui: SettingsUi,
     info: Info?,
+    developer: Boolean,
     health: List<HealthLine>,
     updates: UpdatesUi,
     nowMs: Long,
@@ -126,6 +131,7 @@ fun SettingsContent(
     onForget: () -> Unit,
     onCancelReset: () -> Unit,
     onConfirmReset: () -> Unit,
+    onDeveloper: (Boolean) -> Unit,
 ) {
     val enabled = !busyDisabled
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -136,7 +142,7 @@ fun SettingsContent(
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 Text("Settings", style = MaterialTheme.typography.headlineMedium)
-                if (info != null || health.isNotEmpty() || ui.spotify.isNotEmpty()) {
+                if (info != null || ui.spotify.isNotEmpty()) {
                     VinylCard(spacing = 6.dp) {
                         info?.let {
                             Text(it.name, style = MaterialTheme.typography.titleMedium)
@@ -144,13 +150,6 @@ fun SettingsContent(
                                 "Firmware ${it.firmware}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        health.forEach {
-                            Text(
-                                it.text,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (it.error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         if (ui.spotify.isNotEmpty()) {
@@ -175,6 +174,7 @@ fun SettingsContent(
                     DestructivePill("Reset display", onAskReset, enabled)
                     DestructivePill("Forget this display", onForget, enabled)
                 }
+                DeveloperCard(developer, health, onDeveloper)
             }
         }
     }
@@ -196,6 +196,29 @@ fun SettingsContent(
                 }
             },
         )
+    }
+}
+
+/** The developer switch, with the display's Wi-Fi and health lines under it while it is on. */
+@Composable
+private fun DeveloperCard(on: Boolean, health: List<HealthLine>, onChange: (Boolean) -> Unit) {
+    VinylCard(spacing = 6.dp) {
+        SwitchRow("Developer settings", on, onChange)
+        if (!on) return@VinylCard
+        if (health.isEmpty()) {
+            Text(
+                "Nothing from the display yet. Older firmware doesn't report its Wi-Fi and health.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        health.forEach {
+            Text(
+                it.text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (it.error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

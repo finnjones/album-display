@@ -512,3 +512,9 @@ written for the build as it is.
   re-join), the display notices the link is back at its next router probe (every 30 s while quiet) or at its own
   next Spotify attempt (the wait after a failure starts at 30 s), so Spotify is polled again within about half a
   minute, not about 10 seconds.
+- **The Wi-Fi and health lines are behind a switch.** The design put them on Settings under the firmware line. At
+  the owner's request (2026-12-20, after the build) they are now in a "Developer settings" card at the bottom of
+  Settings, shown only while its switch is on. It is off until switched on and is remembered on the phone;
+  forgetting or resetting the display switches it off. While it is off the app does not ask for the two-hour
+  history. This hides the power-dip and crash warnings on the "Running for" line too. The signal word and the
+  weak-signal notice on Home are not behind the switch.

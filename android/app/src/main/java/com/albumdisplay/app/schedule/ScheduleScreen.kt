@@ -18,9 +18,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchColors
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -33,13 +30,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.albumdisplay.app.ui.theme.LocalVinyl
 import com.albumdisplay.app.ui.vinyl.PrimaryPill
 import com.albumdisplay.app.ui.vinyl.SpinningRecord
 import com.albumdisplay.app.ui.vinyl.StripeBand
+import com.albumdisplay.app.ui.vinyl.SwitchRow
 import com.albumdisplay.app.ui.vinyl.VinylCard
 import com.albumdisplay.app.ui.vinyl.actionText
 import java.time.LocalTime
@@ -113,28 +110,6 @@ fun ScheduleContent(
 }
 
 private fun time(hhmm: String): LocalTime = LocalTime.parse(hhmm)
-
-/** A switch whose off state is outlined in secondary text: the pale Track colour alone would be under 3:1. */
-@Composable
-internal fun vinylSwitchColors(): SwitchColors {
-    val c = MaterialTheme.colorScheme
-    return SwitchDefaults.colors(
-        checkedTrackColor = c.primary,
-        checkedThumbColor = c.onPrimary,
-        checkedBorderColor = c.primary,
-        uncheckedTrackColor = Color.Transparent,
-        uncheckedThumbColor = c.onSurfaceVariant,
-        uncheckedBorderColor = c.onSurfaceVariant,
-    )
-}
-
-@Composable
-private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-        Switch(checked, onChange, colors = vinylSwitchColors())
-    }
-}
 
 @Composable
 private fun PairRow(title: String, off: String, on: String, onChange: (LocalTime, LocalTime) -> Unit) {

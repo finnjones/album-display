@@ -1,6 +1,7 @@
 package com.albumdisplay.app.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -19,6 +20,10 @@ interface DeviceStore {
     val saved: Flow<SavedDisplay?>
     val lastSignal: Flow<SeenSignal?> get() = flowOf(null)
     suspend fun saveSignal(s: SeenSignal) {}
+
+    /** Whether Settings shows the developer lines. Off until switched on; forgetting the display switches it off. */
+    val developer: Flow<Boolean> get() = flowOf(false)
+    suspend fun saveDeveloper(on: Boolean) {}
     suspend fun save(d: SavedDisplay)
     suspend fun clear()
 }
@@ -47,6 +52,12 @@ class DataStoreDeviceStore(context: Context) : DeviceStore {
     override suspend fun saveSignal(s: SeenSignal) {
         ds.edit { it[kBand] = s.band; it[kBandAt] = s.atMs }
     }
+
+    private val kDeveloper = booleanPreferencesKey("developer")
+
+    override val developer: Flow<Boolean> = ds.data.map { it[kDeveloper] ?: false }
+
+    override suspend fun saveDeveloper(on: Boolean) { ds.edit { it[kDeveloper] = on } }
 
     override suspend fun save(d: SavedDisplay) {
         ds.edit { it[kName] = d.name; it[kHost] = d.host; it[kKey] = d.deviceKey }
