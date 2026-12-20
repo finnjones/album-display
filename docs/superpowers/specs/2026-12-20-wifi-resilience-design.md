@@ -518,3 +518,12 @@ written for the build as it is.
   forgetting or resetting the display switches it off. While it is off the app does not ask for the two-hour
   history. This hides the power-dip and crash warnings on the "Running for" line too. The signal word and the
   weak-signal notice on Home are not behind the switch.
+- **The setup hotspot is held off after a re-join (firmware 0.4.1).** Decided by the owner on 2026-12-20, after
+  release 4; it settles the open question in the first entry above and changes Part 2's "the hotspot rule is not
+  special-cased". After a re-join the display started itself, and while it is on the Wi-Fi without an address, the
+  hotspot stays down for up to 30 minutes counted from when it lost the network. Meanwhile it re-joins again at the
+  waits of Part 2 (5, then 15 minutes after the one before), so that a Wi-Fi connection that is itself stuck is not
+  left waiting. If it cannot get back on the Wi-Fi for 5 minutes, or the 30 minutes run out, the hotspot comes up.
+  An outage without a re-join of its own (a restart while the router is down, an access point without power) follows
+  the 5-minute rule as before. So in acceptance step 2 the display re-joins after about 2, 7 and 22 minutes with no
+  hotspot, as Part 2 intended. The rule is in `firmware/src/core/hotspot_rule.h`. Not yet seen on the real radio.

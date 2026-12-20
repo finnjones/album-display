@@ -55,6 +55,19 @@ void test_self_rejoin_is_not_a_drop() {
   TEST_ASSERT_EQUAL_UINT32(1, r.rejoins);
 }
 
+void test_rejoins_again_while_waiting_for_an_address() {
+  WifiMonitor m;
+  TEST_ASSERT_EQUAL_UINT8((uint8_t)LinkAction::Rejoin, (uint8_t)driveToRejoin(m));
+  m.onDropped(122500, 8);
+  uint32_t t = 123000;
+  while (m.step(t, false, false, true) != LinkAction::Rejoin && t < 1000000) t += 1000;
+  TEST_ASSERT_UINT32_WITHIN(5000, 420000, t);  // 5 minutes after the first
+  m.onDropped(t + 500, 8);
+  WifiReadout r = m.readout(t + 1000);
+  TEST_ASSERT_EQUAL_UINT32(0, r.drops);
+  TEST_ASSERT_EQUAL_UINT32(2, r.rejoins);
+}
+
 void test_drop_after_self_rejoin_completes_counts() {
   WifiMonitor m;
   TEST_ASSERT_EQUAL_UINT8((uint8_t)LinkAction::Rejoin, (uint8_t)driveToRejoin(m));
@@ -154,6 +167,7 @@ int main(int, char**) {
   RUN_TEST(test_band_from_first_sample);
   RUN_TEST(test_drop_counted_once_per_loss);
   RUN_TEST(test_self_rejoin_is_not_a_drop);
+  RUN_TEST(test_rejoins_again_while_waiting_for_an_address);
   RUN_TEST(test_drop_after_self_rejoin_completes_counts);
   RUN_TEST(test_drop_clears_signal);
   RUN_TEST(test_since_ok_null_until_first_proof);

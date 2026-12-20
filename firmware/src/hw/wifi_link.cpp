@@ -247,7 +247,7 @@ void begin() {
   WiFi.onEvent(onWifiEvent, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
 }
 
-void loop(uint32_t nowMs, bool joined, bool blocked) {
+void loop(uint32_t nowMs, bool joined, bool blocked, bool waitingForAddress) {
   if (!gMutex) return;
   drainEvents(nowMs, joined);
   if (gJoinedSeen && nowMs - gLastSampleMs >= SAMPLE_MS) sample(nowMs);
@@ -260,7 +260,7 @@ void loop(uint32_t nowMs, bool joined, bool blocked) {
     Locked l;
     if (!l) return;
     const uint32_t t = monitorTime(nowMs);
-    action = gMonitor.step(t, joined, blocked);
+    action = gMonitor.step(t, joined, blocked, waitingForAddress);
     if (action == LinkAction::Rejoin) r = gMonitor.readout(t);
   }
   if (action == LinkAction::Probe && !startProbe(nowMs)) {

@@ -12,6 +12,8 @@ void loop(uint32_t nowMs);
 
 // Station has an IP address.
 bool online();
+// On the Wi-Fi without an address after rejoin(), with the hotspot held off (core/hotspot_rule.h).
+bool waitingForAddress();
 // The provisioning hotspot is up (or being torn down).
 bool hotspotUp();
 // Station credentials are stored (false on a fresh device: first-time setup).

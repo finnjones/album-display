@@ -65,7 +65,7 @@ Newer firmware adds these to `GET /state` (all always present there; older firmw
   one as a short lower-case name (for example `beacon_timeout`, `auth_expire`, `assoc_leave`; an unlisted
   code reads `reason_<number>`), `""` when there has been none.
 - `wifi.rejoins`: times the display left the network and joined it again by itself, because nothing had got
-  through for 2 minutes while attempts kept failing.
+  through for 2 minutes while attempts kept failing, or because it got no address after the previous re-join.
 - `wifi.sinceOkS`: seconds since anything last got through (an outbound request got an HTTP status, a local
   API request was answered, or the router answered a probe); `null` until the first time.
 - `wifi.probeOk`: whether the router has ever answered the display's probe (an ICMP echo sent after 30 s
