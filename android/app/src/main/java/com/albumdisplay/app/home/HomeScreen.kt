@@ -61,6 +61,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.albumdisplay.app.domain.SignalMessages
+import com.albumdisplay.app.domain.bandBars
+import com.albumdisplay.app.domain.bandLabel
 import com.albumdisplay.app.ui.theme.LocalVinyl
 import com.albumdisplay.app.ui.vinyl.SpinningRecord
 import com.albumdisplay.app.ui.vinyl.StripeBand
@@ -119,7 +122,7 @@ fun HomeContent(
                 Text("Now spinning", style = MaterialTheme.typography.headlineMedium)
                 if (ui.unreachable) {
                     NoticeCard(
-                        text = "Can't reach the display",
+                        text = ui.unreachableText,
                         tone = MaterialTheme.colorScheme.error,
                         emphasis = true,
                         action = "Retry",
@@ -146,6 +149,12 @@ fun HomeContent(
                         tone = LocalVinyl.current.teal,
                         action = "Open Settings",
                         onAction = onUpdate,
+                    )
+                }
+                if (ui.weakNotice) {
+                    NoticeCard(
+                        text = SignalMessages.WEAK_NOTICE,
+                        tone = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Sleeve(ui.coverPixels, spinning = ui.on)
@@ -223,12 +232,20 @@ private fun BlankSleeve(modifier: Modifier) {
 private fun NowPlaying(ui: HomeUi, onUseSchedule: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ui.coverTitle?.let { Text(it, style = MaterialTheme.typography.titleLarge) }
-        if (ui.status.isNotBlank() || ui.overrideActive) {
+        val signalWord = if (ui.reconnecting) null else bandLabel(ui.signal)
+        if (ui.status.isNotBlank() || ui.overrideActive || ui.reconnecting || signalWord != null) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (ui.status.isNotBlank()) StatusPill(ui.status, ui.on, Modifier.align(Alignment.CenterVertically))
+                if (ui.reconnecting) {
+                    StatusPill(SignalMessages.RECONNECTING, on = false, Modifier.align(Alignment.CenterVertically))
+                } else if (ui.status.isNotBlank()) {
+                    StatusPill(ui.status, ui.on, Modifier.align(Alignment.CenterVertically))
+                }
+                if (signalWord != null) {
+                    SignalPill(signalWord, bandBars(ui.signal), Modifier.align(Alignment.CenterVertically))
+                }
                 if (ui.overrideActive) BackToSchedule(onUseSchedule, Modifier.align(Alignment.CenterVertically))
             }
         }
@@ -251,6 +268,31 @@ private fun StatusPill(status: String, on: Boolean, modifier: Modifier = Modifie
     ) {
         Box(Modifier.size(9.dp).clip(CircleShape).background(lamp).border(1.5.dp, ring, CircleShape))
         Text(status, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/** "Wi-Fi", four bars of rising height with [lit] of them filled, and the band word. One spoken label. */
+@Composable
+private fun SignalPill(word: String, lit: Int, modifier: Modifier = Modifier) {
+    val on = MaterialTheme.colorScheme.onSurface
+    val off = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+    Row(
+        modifier
+            .heightIn(min = 36.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .padding(start = 12.dp, end = 14.dp)
+            .semantics(mergeDescendants = true) { contentDescription = "Wi-Fi signal $word" },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("Wi-Fi", style = MaterialTheme.typography.bodyMedium)
+        Row(Modifier.height(14.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            for (i in 1..4) {
+                Box(Modifier.width(4.dp).height((4 + 3 * (i - 1)).dp).clip(RoundedCornerShape(1.dp)).background(if (i <= lit) on else off))
+            }
+        }
+        Text(word, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold))
     }
 }
 

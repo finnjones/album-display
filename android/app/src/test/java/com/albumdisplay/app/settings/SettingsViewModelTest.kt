@@ -5,6 +5,7 @@ import com.albumdisplay.app.api.DisplayApi
 import com.albumdisplay.app.data.DeviceStore
 import com.albumdisplay.app.data.LinkOutcome
 import com.albumdisplay.app.data.SavedDisplay
+import com.albumdisplay.app.domain.HealthLine
 import com.albumdisplay.app.setup.SetupMessages
 import com.albumdisplay.app.setup.SetupMode
 import com.albumdisplay.app.spotify.SignInResult
@@ -28,6 +29,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 
 class SettingsViewModelTest {
@@ -42,10 +44,19 @@ class SettingsViewModelTest {
     @Volatile private var deleteStatus = 204
     @Volatile private var spotifyAfterDelete = "not_linked"
     @Volatile private var spotifyNow = "linked"
+    @Volatile private var newFields = ""
+    @Volatile private var historyStatus = 200
 
     private val store = object : DeviceStore {
         val flow = MutableStateFlow<SavedDisplay?>(SavedDisplay("AlbumDisplay-3F2A", "h", "k"))
         override val saved: Flow<SavedDisplay?> = flow
+        val dev = MutableStateFlow(false)
+        @Volatile var devSaveFails = false
+        override val developer: Flow<Boolean> = dev
+        override suspend fun saveDeveloper(on: Boolean) {
+            if (devSaveFails) throw IOException("disk full")
+            dev.value = on
+        }
         override suspend fun save(d: SavedDisplay) { flow.value = d }
         override suspend fun clear() { events += "clear"; flow.value = null }
     }
@@ -64,8 +75,13 @@ class SettingsViewModelTest {
                 return when ("${request.method} ${request.path}") {
                     "GET /info" -> MockResponse().setBody("""{"name":"AlbumDisplay-3F2A","firmware":"0.1.0","api":1,"setUp":true}""")
                     "GET /state" -> MockResponse().setBody(
-                        """{"power":{"on":true,"reason":"schedule","manualOnRemainingS":0,"nextChange":null},"brightness":50,"cover":null,"spotify":"$spotifyNow","clockSynced":true,"lastError":""}""",
+                        """{"power":{"on":true,"reason":"schedule","manualOnRemainingS":0,"nextChange":null},"brightness":50,"cover":null,"spotify":"$spotifyNow","clockSynced":true,"lastError":""$newFields}""",
                     )
+                    "GET /wifi/history" -> if (historyStatus == 200) {
+                        val rssi = (0 until 120).joinToString(",") { if (it == 50) "-88" else "-60" }
+                        val ok = (0 until 120).joinToString(",") { if (it in 94..99) "false" else "true" }
+                        MockResponse().setBody("""{"minutes":120,"rssiMin":[$rssi],"ok":[$ok]}""")
+                    } else MockResponse().setResponseCode(historyStatus)
                     "POST /spotify" -> MockResponse().setResponseCode(204)
                     "DELETE /spotify" -> {
                         if (deleteStatus == 204) spotifyNow = spotifyAfterDelete
@@ -188,5 +204,95 @@ class SettingsViewModelTest {
         val v = vm()
         v.unlinkSpotify()
         assertEquals(SettingsMessages.UNLINK_FAILED, v.await { !it.busy && it.error != null }.error)
+    }
+
+    private val newStateFields =
+        ""","wifi":{"rssi":-71,"quality":"fair","channel":6,"drops":2},"uptimeS":11520,"lastReset":"power_on",""" +
+            """"heap":{"free":41000,"largest":30000,"minFree":21000},"poll":{"ok":5123,"failed":17,"opened":5140,"reused":0}"""
+
+    private val spec = listOf(
+        HealthLine("Wi-Fi signal -71 dBm (fair) · channel 6"),
+        HealthLine("Dropped 2 times since power-on"),
+        HealthLine("Last 2 hours: weakest -88 dBm · longest gap 6 min, 20 min ago"),
+        HealthLine("Running for 3 h 12 min · last start: power on"),
+        HealthLine("Memory free 41 KB, lowest 21 KB · Spotify checks 5123 ok, 17 failed, 0 reused"),
+    )
+
+    @Test fun healthLinesFromStateAndHistory() {
+        newFields = newStateFields
+        store.dev.value = true
+        val v = vm()
+        runBlocking { withTimeout(5000) { v.refresh().join() } }
+        assertEquals(spec, v.health.value)
+        assertTrue(requests.any { it.path == "/wifi/history" })
+    }
+
+    @Test fun oldFirmwareShowsNoHealthAndAsksNoHistory() {
+        store.dev.value = true
+        val v = vm()
+        runBlocking { withTimeout(5000) { v.refresh().join() } }
+        assertEquals("linked", v.ui.value.spotify)
+        assertEquals(emptyList<HealthLine>(), v.health.value)
+        assertTrue(requests.none { it.path == "/wifi/history" })
+    }
+
+    @Test fun historyFailureKeepsTheOtherLines() {
+        newFields = newStateFields
+        historyStatus = 404
+        store.dev.value = true
+        val v = vm()
+        runBlocking { withTimeout(5000) { v.refresh().join() } }
+        val lines = v.health.value
+        assertEquals(spec.filterIndexed { i, _ -> i != 2 }, lines)
+        assertTrue(lines.none { it.text.startsWith("Last 2 hours") })
+        assertEquals("linked", v.ui.value.spotify)
+        assertNull(v.ui.value.error)
+    }
+
+    private fun SettingsViewModel.awaitDeveloper(on: Boolean) =
+        runBlocking { withTimeout(5000) { developer.first { it == on } } }
+
+    @Test fun developerOffByDefaultShowsNoHealthAndAsksNoHistory() {
+        newFields = newStateFields
+        val v = vm()
+        runBlocking { withTimeout(5000) { v.refresh().join() } }
+        assertFalse(v.developer.value)
+        assertEquals("linked", v.ui.value.spotify)
+        assertEquals(emptyList<HealthLine>(), v.health.value)
+        assertTrue(requests.none { it.path == "/wifi/history" })
+    }
+
+    @Test fun turningDeveloperOnSavesItAndFetchesTheLines() {
+        newFields = newStateFields
+        val v = vm()
+        runBlocking { withTimeout(5000) { v.setDeveloper(true).join() } }
+        v.awaitDeveloper(true)
+        assertTrue(store.dev.value)
+        assertEquals(spec, v.health.value)
+    }
+
+    @Test fun turningDeveloperOffSavesItAndSendsNothing() {
+        store.dev.value = true
+        val v = vm()
+        v.awaitDeveloper(true)
+        runBlocking { withTimeout(5000) { v.setDeveloper(false).join() } }
+        v.awaitDeveloper(false)
+        assertFalse(store.dev.value)
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test fun developerChoiceIsRememberedByTheNextScreen() {
+        val first = vm()
+        runBlocking { withTimeout(5000) { first.setDeveloper(true).join() } }
+        vm().awaitDeveloper(true)
+    }
+
+    @Test fun failedDeveloperSaveSaysSoAndLeavesTheSwitch() {
+        store.devSaveFails = true
+        val v = vm()
+        runBlocking { withTimeout(5000) { v.setDeveloper(true).join() } }
+        assertEquals(SetupMessages.UNEXPECTED, v.ui.value.error)
+        assertFalse(v.developer.value)
+        assertTrue(requests.isEmpty())
     }
 }

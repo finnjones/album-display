@@ -1,0 +1,108 @@
+package com.albumdisplay.app.domain
+
+import com.albumdisplay.app.api.DisplayState
+import com.albumdisplay.app.api.HeapState
+import com.albumdisplay.app.api.PollStats
+import com.albumdisplay.app.api.PowerState
+import com.albumdisplay.app.api.WifiHistory
+import com.albumdisplay.app.api.WifiState
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class HealthLinesTest {
+    private fun state(
+        wifi: WifiState? = WifiState(rssi = -71, quality = "fair", channel = 6, drops = 2),
+        uptimeS: Long? = 11520,
+        lastReset: String? = "power_on",
+        heap: HeapState? = HeapState(free = 41000, largest = 30000, minFree = 21000),
+        poll: PollStats? = PollStats(ok = 5123, failed = 17, opened = 5140, reused = 0),
+    ) = DisplayState(
+        power = PowerState(true, "schedule", 0, null),
+        brightness = 50, cover = null, spotify = "linked", clockSynced = true, lastError = "",
+        wifi = wifi, uptimeS = uptimeS, lastReset = lastReset, heap = heap, poll = poll,
+    )
+
+    private fun history(
+        ok: List<Boolean?>,
+        rssi: List<Int?> = List(ok.size) { -60 },
+    ) = WifiHistory(minutes = 120, rssiMin = rssi, ok = ok)
+
+    @Test fun allFiveLinesAsInTheSpec() {
+        val rssi = List<Int?>(120) { if (it == 50) -88 else -60 }
+        val ok = List<Boolean?>(120) { it !in 94..99 }
+        assertEquals(listOf(
+            HealthLine("Wi-Fi signal -71 dBm (fair) · channel 6"),
+            HealthLine("Dropped 2 times since power-on"),
+            HealthLine("Last 2 hours: weakest -88 dBm · longest gap 6 min, 20 min ago"),
+            HealthLine("Running for 3 h 12 min · last start: power on"),
+            HealthLine("Memory free 41 KB, lowest 21 KB · Spotify checks 5123 ok, 17 failed, 0 reused"),
+        ), healthLines(state(), history(ok, rssi)))
+    }
+
+    @Test fun noDropsLineAtZeroAndSingular() {
+        val zero = healthLines(state(wifi = WifiState(rssi = -71, quality = "fair", channel = 6, drops = 0)), null)
+        assertEquals(false, zero.any { it.text.startsWith("Dropped") })
+        val one = healthLines(state(wifi = WifiState(rssi = -71, quality = "fair", channel = 6, drops = 1)), null)
+        assertEquals(HealthLine("Dropped 1 time since power-on"), one[1])
+    }
+
+    @Test fun channelLeftOutAtZero() {
+        val lines = healthLines(state(wifi = WifiState(rssi = -71, quality = "fair", channel = 0)), null)
+        assertEquals(HealthLine("Wi-Fi signal -71 dBm (fair)"), lines[0])
+    }
+
+    @Test fun historyWithoutGapOrFigure() {
+        val noGap = healthLines(state(), history(List(10) { true }, List(10) { if (it == 3) -88 else -60 }))
+        assertEquals(HealthLine("Last 2 hours: weakest -88 dBm"), noGap[2])
+        val noFigure = healthLines(state(), history(listOf(true, false, false, false), List(4) { null }))
+        assertEquals(HealthLine("Last 2 hours: longest gap 3 min, just now"), noFigure[2])
+        val neither = healthLines(state(), history(List(4) { true }, List(4) { null }))
+        assertEquals(false, neither.any { it.text.startsWith("Last 2 hours") })
+        val none = healthLines(state(), null)
+        assertEquals(false, none.any { it.text.startsWith("Last 2 hours") })
+    }
+
+    @Test fun nullMinutesBreakAGap() {
+        val lines = healthLines(state(), history(listOf(false, false, null, false), List(4) { null }))
+        assertEquals(HealthLine("Last 2 hours: longest gap 2 min, 2 min ago"), lines[2])
+    }
+
+    @Test fun laterGapWinsATie() {
+        val lines = healthLines(state(), history(listOf(false, false, true, false, false, true), List(6) { null }))
+        assertEquals(HealthLine("Last 2 hours: longest gap 2 min, 1 min ago"), lines[2])
+    }
+
+    @Test fun brownoutAndCrashAreErrors() {
+        val brown = healthLines(state(uptimeS = 300, lastReset = "brownout"), null).first { it.text.startsWith("Running") }
+        assertEquals(HealthLine("Running for 5 min · last start: power dip, Wi-Fi on reduced power until restarted", error = true), brown)
+        for (r in listOf("panic", "watchdog")) {
+            val l = healthLines(state(uptimeS = 300, lastReset = r), null).first { it.text.startsWith("Running") }
+            assertEquals(HealthLine("Running for 5 min · last start: crash", error = true), l)
+        }
+    }
+
+    @Test fun softwareAndOtherResets() {
+        assertEquals("Running for 5 min · last start: restart",
+            healthLines(state(uptimeS = 300, lastReset = "software"), null).first { it.text.startsWith("Running") }.text)
+        assertEquals("Running for 5 min · last start: unknown",
+            healthLines(state(uptimeS = 300, lastReset = "other"), null).first { it.text.startsWith("Running") }.text)
+    }
+
+    @Test fun durations() {
+        fun run(s: Long) = healthLines(state(uptimeS = s), null).first { it.text.startsWith("Running") }.text
+        assertEquals("Running for under a minute · last start: power on", run(59))
+        assertEquals("Running for 12 min · last start: power on", run(720))
+        assertEquals("Running for 3 h 12 min · last start: power on", run(11520))
+        assertEquals("Running for 2 d 3 h · last start: power on", run(183600))
+    }
+
+    @Test fun veryWeakReadsWithASpace() {
+        val l = healthLines(state(wifi = WifiState(rssi = -90, quality = "very_weak", channel = 11)), null)
+        assertEquals(HealthLine("Wi-Fi signal -90 dBm (very weak) · channel 11"), l[0])
+    }
+
+    @Test fun oldFirmwareGivesNoLines() {
+        assertEquals(emptyList<HealthLine>(),
+            healthLines(state(wifi = null, uptimeS = null, lastReset = null, heap = null, poll = null), null))
+    }
+}

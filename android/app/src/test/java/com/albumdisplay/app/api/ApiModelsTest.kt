@@ -55,4 +55,43 @@ class ApiModelsTest {
         val json = ApiJson.encodeToString(Settings(60, "UTC0", Schedule(true, SchedulePair("22:30", "07:00"), null)))
         assertEquals("""{"brightness":60,"tz":"UTC0","schedule":{"enabled":true,"everyday":{"off":"22:30","on":"07:00"},"weekend":null}}""", json)
     }
+
+    private val wifiJson = """{"rssi":-71,"quality":"fair","bssid":"aa:bb:cc:dd:ee:ff","channel":6,"drops":2,"rejoins":1,"lastDrop":"beacon_timeout","sinceOkS":3,"probeOk":true}"""
+    // Open object: tests append more members (or just "}").
+    private val stateHead = """{"power":{"on":false,"reason":"schedule","manualOnRemainingS":0,"nextChange":"07:00"},"brightness":60,"cover":null,"spotify":"linked","clockSynced":true,"lastError":""" + "\"\""
+
+    @Test fun parsesStateWithWifiHealth() {
+        val s = ApiJson.decodeFromString<DisplayState>(
+            """$stateHead,"wifi":$wifiJson,"uptimeS":11520,"lastReset":"power_on","heap":{"free":41000,"largest":30000,"minFree":21000},"poll":{"ok":5123,"failed":17,"opened":5140,"reused":0}}""")
+        assertEquals(WifiState(-71, "fair", "aa:bb:cc:dd:ee:ff", 6, 2, 1, "beacon_timeout", 3L, true), s.wifi)
+        assertEquals(11520L, s.uptimeS)
+        assertEquals("power_on", s.lastReset)
+        assertEquals(HeapState(41000, 30000, 21000), s.heap)
+        assertEquals(PollStats(5123, 17, 5140, 0), s.poll)
+    }
+
+    @Test fun oldStateParsesWithNullWifi() {
+        val s = ApiJson.decodeFromString<DisplayState>("$stateHead}")
+        assertNull(s.wifi); assertNull(s.uptimeS); assertNull(s.lastReset); assertNull(s.heap); assertNull(s.poll)
+    }
+
+    @Test fun wifiWithNullRssiAndSinceOk() {
+        val s = ApiJson.decodeFromString<DisplayState>(
+            """$stateHead,"wifi":{"rssi":null,"quality":"","bssid":"","channel":0,"drops":0,"rejoins":0,"lastDrop":"","sinceOkS":null,"probeOk":false}}""")
+        assertEquals(WifiState(null, "", "", 0, 0, 0, "", null, false), s.wifi)
+        assertNull(s.wifi!!.rssi); assertNull(s.wifi!!.sinceOkS)
+    }
+
+    @Test fun parsesInfoWithRssi() {
+        val head = """{"name":"AlbumDisplay-3F2A","firmware":"0.2.0","api":1,"setUp":true,"build":2"""
+        assertEquals(-71, ApiJson.decodeFromString<Info>("$head,\"rssi\":-71}").rssi)
+        assertNull(ApiJson.decodeFromString<Info>("$head}").rssi)
+    }
+
+    @Test fun parsesHistoryWithNulls() {
+        val h = ApiJson.decodeFromString<WifiHistory>("""{"minutes":120,"rssiMin":[-70,-71,null,-88],"ok":[true,true,false,null]}""")
+        assertEquals(120, h.minutes)
+        assertEquals(listOf(-70, -71, null, -88), h.rssiMin)
+        assertEquals(listOf(true, true, false, null), h.ok)
+    }
 }

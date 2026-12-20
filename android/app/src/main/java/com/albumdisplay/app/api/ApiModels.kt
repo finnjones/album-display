@@ -11,7 +11,7 @@ val ApiJson: Json = Json {
 }
 
 @Serializable
-data class Info(val name: String, val firmware: String, val api: Int, val setUp: Boolean, val build: Int? = null)
+data class Info(val name: String, val firmware: String, val api: Int, val setUp: Boolean, val build: Int? = null, val rssi: Int? = null)
 
 /** reason: schedule, manual_on, manual_off, clock_not_synced, schedule_disabled (kept as String so unknown values parse). */
 @Serializable
@@ -34,6 +34,42 @@ data class DisplayState(
     val spotify: String,
     val clockSynced: Boolean,
     val lastError: String,
+    val wifi: WifiState? = null,
+    val uptimeS: Long? = null,
+    val lastReset: String? = null,
+    val heap: HeapState? = null,
+    val poll: PollStats? = null,
+)
+
+/**
+ * Newer firmware only. quality: good, fair, weak, very_weak or "" (kept as String so unknown values parse);
+ * lastDrop: a short reason name or "". rssi and sinceOkS are null while not joined / before the first success.
+ */
+@Serializable
+data class WifiState(
+    val rssi: Int? = null,
+    val quality: String = "",
+    val bssid: String = "",
+    val channel: Int = 0,
+    val drops: Int = 0,
+    val rejoins: Int = 0,
+    val lastDrop: String = "",
+    val sinceOkS: Long? = null,
+    val probeOk: Boolean = false,
+)
+
+@Serializable
+data class HeapState(val free: Long = 0, val largest: Long = 0, val minFree: Long = 0)
+
+@Serializable
+data class PollStats(val ok: Long = 0, val failed: Long = 0, val opened: Long = 0, val reused: Long = 0)
+
+/** GET /wifi/history: one entry per minute, oldest first. null rssiMin = not joined; ok null = nothing tried. */
+@Serializable
+data class WifiHistory(
+    val minutes: Int = 0,
+    val rssiMin: List<Int?> = emptyList(),
+    val ok: List<Boolean?> = emptyList(),
 )
 
 @Serializable

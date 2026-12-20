@@ -3,6 +3,7 @@ package com.albumdisplay.app.home
 import androidx.compose.runtime.Composable
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
+import com.albumdisplay.app.domain.SignalMessages
 import com.albumdisplay.app.nav.BackWithBar
 import com.albumdisplay.app.nav.HomeWithBar
 import com.albumdisplay.app.ui.theme.VinylTheme
@@ -29,6 +30,12 @@ class HomeSnapshotTest {
     private val needsRelink = on.copy(needsRelink = true)
     private val loading = HomeUi()
     private val update = on.copy(updateAvailable = true)
+    private val signalGood = on.copy(signal = "good")
+    private val weakNotice = on.copy(signal = "weak", weakNotice = true)
+    private val reconnecting = on.copy(reconnecting = true)
+    private val unreachableWeak = HomeUi(
+        loading = false, unreachable = true, unreachableText = SignalMessages.UNREACHABLE_WEAK,
+    )
 
     @Composable
     private fun Home(ui: HomeUi) = HomeContent(ui, {}, {}, {}, {}, {}, {}, {})
@@ -47,6 +54,14 @@ class HomeSnapshotTest {
     @Test fun needsRelinkDark() = shot(true, needsRelink)
     @Test fun updateLight() = shot(false, update)
     @Test fun updateDark() = shot(true, update)
+    @Test fun signalGoodLight() = shot(false, signalGood)
+    @Test fun signalGoodDark() = shot(true, signalGood)
+    @Test fun weakNoticeLight() = shot(false, weakNotice)
+    @Test fun weakNoticeDark() = shot(true, weakNotice)
+    @Test fun reconnectingLight() = shot(false, reconnecting)
+    @Test fun reconnectingDark() = shot(true, reconnecting)
+    @Test fun unreachableWeakLight() = shot(false, unreachableWeak)
+    @Test fun unreachableWeakDark() = shot(true, unreachableWeak)
     @Test fun loadingLight() = shot(false, loading)
     @Test fun loadingDark() = shot(true, loading)
 

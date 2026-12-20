@@ -9,9 +9,15 @@
 #include <utility>
 #include "hw/dev_log.h"
 #include "hw/ota.h"
+#include "hw/sys_stats.h"
+#include "hw/wifi_link.h"
 
 #include "core/cover_url.h"
 #include "core/http_body.h"
+#include "core/wifi_signal.h"
+#if HOLD_SPOTIFY_CONNECTION
+#include "core/http_framing.h"
+#endif
 
 // Memory rules (no PSRAM; the TLS session alone takes ~45 KB of 8-bit heap while open):
 // - no large allocation while TLS is open: the body is read in BODY_CHUNK_BYTES pieces from a
@@ -24,7 +30,6 @@
 
 namespace {
 
-constexpr uint32_t kTimeoutMs = 10000;
 constexpr size_t kMaxBodyBytes = 16384;  // API replies are ~2.6 KB; refuse anything absurd
 
 struct Heap8 {
@@ -92,6 +97,8 @@ Exchange exchange(Method method, const std::string& url, const std::string& extr
     Serial.printf("http: refused %s (plain HTTP is only for i.scdn.co covers)\n", logPath(url).c_str());
     return ex;
   }
+  // Read once: a signal change mid-request must not mix two limits.
+  const uint32_t limitMs = transportLimitMs(wifi_link::band());
   const uint32_t t0 = millis();
 #ifdef DEV_LOG_KEY
   uint32_t tOpen = t0;
@@ -108,6 +115,7 @@ Exchange exchange(Method method, const std::string& url, const std::string& extr
   int32_t clen = -1;
   const char* failure = nullptr;
   String errText;
+  bool ran = false;  // the request was sent (not refused, begin() worked)
 
   {
     // One client only, never both: the plain one holds no TLS state.
@@ -118,13 +126,13 @@ Exchange exchange(Method method, const std::string& url, const std::string& extr
       NetworkClientSecure* secure = new NetworkClientSecure();
       client.reset(secure);
       secure->useBuiltinCACertBundle();
-      secure->setHandshakeTimeout(kTimeoutMs / 1000);  // seconds; framework default is 120 s
+      secure->setHandshakeTimeout(limitMs / 1000);  // seconds; framework default is 120 s
     }
     NetworkClient& tls = *client;
     HTTPClient http;
-    tls.setTimeout(kTimeoutMs);                    // milliseconds (Stream::setTimeout)
-    http.setTimeout(kTimeoutMs);
-    http.setConnectTimeout(kTimeoutMs);
+    tls.setTimeout(limitMs);                    // milliseconds (Stream::setTimeout)
+    http.setTimeout(limitMs);
+    http.setConnectTimeout(limitMs);
     http.useHTTP10(true);  // no chunked encoding: the body is plain bytes
     http.setReuse(false);
     const char* headers[] = {"Retry-After"};
@@ -133,6 +141,7 @@ Exchange exchange(Method method, const std::string& url, const std::string& extr
     if (!http.begin(tls, url.c_str())) {
       failure = "bad url";
     } else {
+      ran = true;
       if (method == Method::Get) {
         if (!extra.empty()) http.addHeader("Authorization", String("Bearer ") + extra.c_str());
         code = http.GET();
@@ -154,7 +163,7 @@ Exchange exchange(Method method, const std::string& url, const std::string& extr
         clen = expectedBodyLength(code, http.getSize());  // -1: no Content-Length, read to close
         if (http.hasHeader("Retry-After")) ex.retryAfterS = (uint32_t)http.header("Retry-After").toInt();
         TlsBodySource src(tls);
-        BodyStatus bs = readBody(src, clen, cap, kTimeoutMs, body);
+        BodyStatus bs = readBody(src, clen, cap, limitMs, body);
         full = heap8();  // body held, TLS still open: the low point of the request
         if (bs != BodyStatus::Ok) failure = bodyStatusName(bs);
       }
@@ -168,7 +177,9 @@ Exchange exchange(Method method, const std::string& url, const std::string& extr
   if (watching) {
     minFree = (long)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT);
     heap_caps_monitor_local_minimum_free_size_stop();
+    sys_stats::noteHeapLow((uint32_t)minFree);
   }
+  if (ran) wifi_link::noteOutbound(code > 0);
   if (!failure) ex.status = code;
   DEV_LOGF("%s: connect%s+headers %u ms, status %d, body %u ms\n", scheme, plain ? "" : "+TLS", (unsigned)(tOpen - t0), code,
            (unsigned)(millis() - tOpen));
@@ -186,14 +197,167 @@ Exchange exchange(Method method, const std::string& url, const std::string& extr
 
 }  // namespace
 
+#if HOLD_SPOTIFY_CONNECTION
+// The held connection (HOLD_SPOTIFY_CONNECTION). HTTP/1.1 with keep-alive, so a reply may be
+// chunked: the body is framed by core/http_framing and read from the raw stream with readBody, under
+// the same cap and limits as above. Unlike the rule above, the TLS session stays open while the body
+// is parsed and until the connection is closed: that held heap is what this switch costs, and the
+// "heap8" figures below are what it is measured by. The objects exist only while a connection is
+// held: closing it frees them, so a closed connection costs no heap.
+
+struct HttpsTransport::Held {
+  NetworkClientSecure tls;  // declared before http: http's destructor stops it, so it must outlive http
+  HTTPClient http;
+  std::string origin;       // "https://host[:port]" the connection is open to
+};
+
+namespace {
+
+std::string originOf(const std::string& url) {
+  size_t start = url.find("://");
+  return url.substr(0, url.find('/', start == std::string::npos ? 0 : start + 3));
+}
+
+}  // namespace
+
+HttpsTransport::~HttpsTransport() { closeHeld(); }
+
+void HttpsTransport::closeHeld() {
+  if (!held_) return;
+  held_->tls.stop();  // frees the mbedTLS session
+  delete held_;
+  held_ = nullptr;
+  const Heap8 h = heap8();
+  Serial.printf("https: held connection closed | heap8 free/largest %u/%u\n", (unsigned)h.free, (unsigned)h.largest);
+}
+
+void HttpsTransport::closeHeldIfIdle(uint32_t nowMs) {
+  if (held_ && nowMs - lastGetMs_ >= HELD_IDLE_MS) closeHeld();
+}
+
+HttpResponse HttpsTransport::heldGet(const std::string& url, const std::string& bearer, bool& reused) {
+  const std::string origin = originOf(url);
+  // A connection to another host, or one the server has visibly closed, is not reused.
+  if (held_ && (held_->origin != origin || !held_->tls.connected())) closeHeld();
+  // Read once: a signal change mid-request must not mix two limits.
+  const uint32_t limitMs = transportLimitMs(wifi_link::band());
+  std::string body;
+  uint32_t retryAfterS = 0;
+  int status = 0;
+
+  // A held connection the server dropped silently looks open until the request fails on it: then
+  // the request is repeated once on a new connection, and the first failure is not reported.
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    reused = held_ != nullptr;
+    if (!held_) {
+      held_ = new Held();
+      held_->origin = origin;
+      held_->tls.useBuiltinCACertBundle();
+      held_->http.setReuse(true);  // HTTP/1.1 keep-alive (useHTTP10 is left false)
+      const char* headers[] = {"Retry-After", "Transfer-Encoding"};
+      held_->http.collectHeaders(headers, 2);
+    }
+    NetworkClientSecure& tls = held_->tls;
+    HTTPClient& http = held_->http;
+    tls.setHandshakeTimeout(limitMs / 1000);  // seconds; framework default is 120 s
+    tls.setTimeout(limitMs);                  // milliseconds (Stream::setTimeout)
+    http.setTimeout(limitMs);
+    http.setConnectTimeout(limitMs);
+
+    const uint32_t t0 = millis();
+    const Heap8 pre = heap8();
+    const bool watching = heap_caps_monitor_local_minimum_free_size_start() == ESP_OK;
+    Heap8 open = {0, 0}, full = {0, 0};
+    int code = 0;
+    Framing framing = Framing::None;
+    const char* failure = nullptr;
+    String errText;
+    bool ran = false;  // the request was sent (begin() worked)
+    retryAfterS = 0;
+
+    if (!http.begin(tls, url.c_str())) {
+      failure = "bad url";
+    } else {
+      ran = true;
+      if (!bearer.empty()) http.addHeader("Authorization", String("Bearer ") + bearer.c_str());
+      code = http.GET();
+      open = heap8();
+      if (code <= 0) {  // negative HTTPClient codes are transport errors
+        errText = HTTPClient::errorToString(code);
+        failure = errText.c_str();
+      } else {
+        if (http.hasHeader("Retry-After")) retryAfterS = (uint32_t)http.header("Retry-After").toInt();
+        const int32_t clen = http.getSize();  // -1: no Content-Length
+        framing = framingFor(code, clen, transferIsChunked(http.header("Transfer-Encoding").c_str()));
+        TlsBodySource src(tls);
+        BodyStatus bs = BodyStatus::Ok;
+        if (framing == Framing::Length) {
+          bs = readBody(src, clen, kMaxBodyBytes, limitMs, body);
+        } else if (framing == Framing::Chunked) {
+          ChunkedSource chunked(src);
+          bs = readBody(chunked, -1, kMaxBodyBytes, limitMs, body);
+          if (bs == BodyStatus::Ok && !chunked.complete()) failure = chunked.malformed() ? "bad chunking" : "chunks cut short";
+        } else if (framing == Framing::ToClose) {
+          bs = readBody(src, -1, kMaxBodyBytes, limitMs, body);
+        }
+        full = heap8();
+        if (bs != BodyStatus::Ok) failure = bodyStatusName(bs);
+      }
+    }
+    http.end();  // leaves the connection open only if both sides kept it alive
+    // Kept only after a whole reply whose end was framed; a ToClose body ends with the connection.
+    if (failure || framing == Framing::ToClose || !tls.connected()) closeHeld();
+
+    long minFree = -1;
+    if (watching) {
+      minFree = (long)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT);
+      heap_caps_monitor_local_minimum_free_size_stop();
+      sys_stats::noteHeapLow((uint32_t)minFree);
+    }
+    if (ran && code <= 0 && reused && attempt == 0) {
+      Serial.printf("https: GET %s on the held connection -> %d %s; once more on a new one\n", logPath(url).c_str(),
+                    code, failure);
+      continue;  // not reported, not counted, not passed to wifi_link
+    }
+    if (ran) wifi_link::noteOutbound(code > 0);
+    if (!failure) status = code;
+    const Heap8 after = heap8();
+    Serial.printf("https: GET %s -> %d%s%s, %d B, %u ms, %s connection%s | heap8 free/largest pre %u/%u open %u/%u "
+                  "body %u/%u after %u/%u min %ld | stack %u\n",
+                  logPath(url).c_str(), code, failure ? " FAIL " : "", failure ? failure : "", (int)body.size(),
+                  (unsigned)(millis() - t0), reused ? "reused" : "new", held_ ? ", held" : "", (unsigned)pre.free,
+                  (unsigned)pre.largest, (unsigned)open.free, (unsigned)open.largest, (unsigned)full.free,
+                  (unsigned)full.largest, (unsigned)after.free, (unsigned)after.largest, minFree,
+                  (unsigned)uxTaskGetStackHighWaterMark(nullptr));
+    if (failure) std::string().swap(body);
+    break;
+  }
+  lastGetMs_ = millis();
+  return HttpResponse{status, std::move(body), status ? retryAfterS : 0};
+}
+#endif  // HOLD_SPOTIFY_CONNECTION
+
 HttpResponse HttpsTransport::get(const std::string& url, const std::string& bearer) {
   if (ota::uploading()) return HttpResponse{0, std::string(), 0};  // OTA upload: open no TLS
+#if HOLD_SPOTIFY_CONNECTION
+  if (!isPlainHttp(url)) {
+    bool reused = false;
+    HttpResponse r = heldGet(url, bearer, reused);
+    sys_stats::countPoll(r.status != 0, reused);
+    return r;
+  }
+  closeHeld();  // a plain-HTTP request opens its own connection: never two at once
+#endif
   std::string body;
   Exchange ex = exchange(Method::Get, url, bearer, kMaxBodyBytes, false, body);
+  sys_stats::countPoll(ex.status != 0, false);
   return HttpResponse{ex.status, std::move(body), ex.status ? ex.retryAfterS : 0};
 }
 
 HttpResponse HttpsTransport::postForm(const std::string& url, const std::string& form) {
+#if HOLD_SPOTIFY_CONNECTION
+  closeHeld();  // never two connections at once
+#endif
   if (ota::uploading()) return HttpResponse{0, std::string(), 0};
   std::string body;
   Exchange ex = exchange(Method::PostForm, url, form, kMaxBodyBytes, false, body);
@@ -201,6 +365,9 @@ HttpResponse HttpsTransport::postForm(const std::string& url, const std::string&
 }
 
 bool HttpsTransport::download(const std::string& url, std::vector<uint8_t>& out, size_t maxBytes) {
+#if HOLD_SPOTIFY_CONNECTION
+  closeHeld();  // never two connections at once
+#endif
   if (ota::uploading()) return false;
   Exchange ex = exchange(Method::Get, url, std::string(), maxBytes, true, out);
   return ex.status == 200;

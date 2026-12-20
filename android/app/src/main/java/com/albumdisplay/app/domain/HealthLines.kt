@@ -1,0 +1,88 @@
+package com.albumdisplay.app.domain
+
+import com.albumdisplay.app.api.DisplayState
+import com.albumdisplay.app.api.WifiHistory
+
+data class HealthLine(val text: String, val error: Boolean = false)
+
+private const val SEP = " · "
+
+/** The Settings health lines, in display order; each is left out when the display did not report its data. */
+fun healthLines(s: DisplayState, h: WifiHistory?): List<HealthLine> = listOfNotNull(
+    signalLine(s),
+    dropsLine(s),
+    historyLine(h),
+    runningLine(s),
+    memoryLine(s),
+)
+
+private fun signalLine(s: DisplayState): HealthLine? {
+    val w = s.wifi ?: return null
+    val rssi = w.rssi ?: return null
+    val channel = if (w.channel != 0) "${SEP}channel ${w.channel}" else ""
+    return HealthLine("Wi-Fi signal $rssi dBm (${w.quality.replace('_', ' ')})$channel")
+}
+
+private fun dropsLine(s: DisplayState): HealthLine? {
+    val n = s.wifi?.drops ?: return null
+    if (n <= 0) return null
+    return HealthLine("Dropped $n ${if (n == 1) "time" else "times"} since power-on")
+}
+
+private fun historyLine(h: WifiHistory?): HealthLine? {
+    if (h == null) return null
+    val parts = mutableListOf<String>()
+    h.rssiMin.filterNotNull().minOrNull()?.let { parts += "weakest $it dBm" }
+    longestGap(h.ok)?.let { (length, ago) ->
+        parts += "longest gap $length min, ${if (ago == 0) "just now" else "$ago min ago"}"
+    }
+    if (parts.isEmpty()) return null
+    return HealthLine("Last 2 hours: ${parts.joinToString(SEP)}")
+}
+
+/** (length, entries after the run) of the longest run of `false`; the most recent on a tie. */
+private fun longestGap(ok: List<Boolean?>): Pair<Int, Int>? {
+    var best: Pair<Int, Int>? = null
+    var i = 0
+    while (i < ok.size) {
+        if (ok[i] == false) {
+            var j = i
+            while (j < ok.size && ok[j] == false) j++
+            val length = j - i
+            if (best == null || length >= best.first) best = length to (ok.size - j)
+            i = j
+        } else i++
+    }
+    return best
+}
+
+private fun runningLine(s: DisplayState): HealthLine? {
+    val up = s.uptimeS ?: return null
+    val start = when (s.lastReset) {
+        "power_on" -> "power on" to false
+        "brownout" -> "power dip, Wi-Fi on reduced power until restarted" to true
+        "panic", "watchdog" -> "crash" to true
+        "software" -> "restart" to false
+        else -> "unknown" to false
+    }
+    return HealthLine("Running for ${duration(up)}${SEP}last start: ${start.first}", start.second)
+}
+
+private fun duration(seconds: Long): String {
+    val minutes = seconds / 60
+    return when {
+        seconds < 60 -> "under a minute"
+        minutes < 60 -> "$minutes min"
+        minutes < 24 * 60 -> "${minutes / 60} h ${minutes % 60} min"
+        else -> "${minutes / (24 * 60)} d ${minutes % (24 * 60) / 60} h"
+    }
+}
+
+private fun memoryLine(s: DisplayState): HealthLine? {
+    val heap = s.heap ?: return null
+    val poll = s.poll ?: return null
+    return HealthLine(
+        "Memory free ${heap.free / 1000} KB, lowest ${heap.minFree / 1000} KB${SEP}" +
+            "Spotify checks ${poll.ok} ok, ${poll.failed} failed, ${poll.reused} reused",
+    )
+}

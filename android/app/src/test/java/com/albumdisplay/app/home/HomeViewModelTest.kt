@@ -9,11 +9,15 @@ import com.albumdisplay.app.api.PowerState
 import com.albumdisplay.app.api.Schedule
 import com.albumdisplay.app.api.SchedulePair
 import com.albumdisplay.app.api.Settings
+import com.albumdisplay.app.api.WifiState
+import com.albumdisplay.app.data.SeenSignal
+import com.albumdisplay.app.domain.SignalMessages
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
@@ -37,8 +41,10 @@ private fun st(
     spotify: String = "linked",
     reason: String = "schedule",
     lastError: String = "",
+    quality: String? = null,
 ) = DisplayState(
     power(reason), brightness, coverId?.let { Cover(it, "Title $it") }, spotify, true, lastError,
+    wifi = quality?.let { WifiState(quality = it) },
 )
 
 private val SETTINGS = Settings(
@@ -57,7 +63,7 @@ private class FakeApi : HomeApi {
     var maxInFlight = 0
 
     override suspend fun state() = stateResult
-    override suspend fun getSettings(): ApiResult<Settings> = ApiResult.Ok(settings)
+    override suspend fun getSettings(): ApiResult<Settings> { delay(getDelayMs); return ApiResult.Ok(settings) }
     override suspend fun putSettings(s: Settings): ApiResult<Unit> {
         inFlight++; maxInFlight = maxOf(maxInFlight, inFlight)
         try {
@@ -67,7 +73,16 @@ private class FakeApi : HomeApi {
         } finally { inFlight-- }
         return ApiResult.Ok(Unit)
     }
-    override suspend fun power(mode: String): ApiResult<Unit> { powerCalls += mode; return ApiResult.Ok(Unit) }
+    var powerResult: ApiResult<Unit> = ApiResult.Ok(Unit)
+    var powerDelayMs = 0L
+    var powersDone = 0
+    var getDelayMs = 0L
+    override suspend fun power(mode: String): ApiResult<Unit> {
+        powerCalls += mode
+        delay(powerDelayMs)
+        powersDone++
+        return powerResult
+    }
     override suspend fun cover(): ApiResult<IntArray?> { coverCalls++; return ApiResult.Ok(IntArray(4096) { 0xFF00FF00.toInt() }) }
 }
 
@@ -160,12 +175,13 @@ class HomeViewModelTest {
         assertFalse(before.loading)
         api.stateResult = ApiResult.Unreachable
         vm.refreshNow()
-        assertTrue(vm.ui.value.unreachable)
+        assertTrue(vm.ui.value.reconnecting) // a single failed read is no longer an error
+        assertFalse(vm.ui.value.unreachable)
         assertEquals(before.status, vm.ui.value.status)
         assertEquals(before.coverTitle, vm.ui.value.coverTitle)
         api.stateResult = ApiResult.Ok(st())
         vm.refreshNow()
-        assertFalse(vm.ui.value.unreachable)
+        assertFalse(vm.ui.value.reconnecting)
     }
 
     @Test fun noDisplaySavedShowsUnreachable() = runTest {
@@ -182,8 +198,9 @@ class HomeViewModelTest {
         val real = DisplayApi(url, "key", OkHttpClient()).asHomeApi()
         val vm = vm(real)
         vm.refreshNow()
-        assertTrue(vm.ui.value.unreachable)
-        assertFalse(vm.ui.value.loading)
+        // one failed read is only "reconnecting"; the error waits for the patience clock
+        assertTrue(vm.ui.value.reconnecting)
+        assertFalse(vm.ui.value.unreachable)
     }
 
     @Test fun coverFetchedOnlyOnChange_realApi() = runTest {
@@ -306,6 +323,270 @@ class HomeViewModelTest {
         api.stateResult = ApiResult.Ok(st(brightness = 35)) // idle: display value is adopted
         vm.refreshNow()
         assertEquals(35, vm.ui.value.brightness)
+    }
+
+    private fun TestScope.patientVm(
+        api: HomeApi?,
+        loadSignal: suspend () -> SeenSignal? = { null },
+        saves: MutableList<SeenSignal> = mutableListOf(),
+        provider: (suspend () -> HomeApi?)? = null,
+    ) = HomeViewModel(
+        apiProvider = provider ?: { api },
+        dispatcher = StandardTestDispatcher(testScheduler),
+        clock = { testScheduler.currentTime },
+        loadSignal = loadSignal,
+        saveSignal = { saves += it },
+    )
+
+    @Test fun failedReadShowsReconnectingNotError() = runTest {
+        val api = FakeApi()
+        val vm = patientVm(api)
+        vm.start()
+        advanceTimeBy(1)
+        val before = vm.ui.value
+        api.stateResult = ApiResult.Unreachable
+        advanceTimeBy(5_000)
+        val ui = vm.ui.value
+        assertTrue(ui.reconnecting)
+        assertFalse(ui.unreachable)
+        assertEquals(before.status, ui.status)
+        assertEquals(before.coverTitle, ui.coverTitle)
+        assertNotNull(ui.coverPixels)
+        assertFalse(ui.loading)
+        vm.stop()
+    }
+
+    @Test fun errorOnlyAfter20sWithoutARead() = runTest {
+        val api = FakeApi()
+        val vm = patientVm(api)
+        vm.start()
+        advanceTimeBy(1) // last Ok at T = 0
+        api.stateResult = ApiResult.Unreachable
+        advanceTimeBy(19_998) // now T + 19_999
+        assertFalse(vm.ui.value.unreachable)
+        assertTrue(vm.ui.value.reconnecting)
+        advanceTimeBy(1) // T + 20_000
+        runCurrent()
+        assertTrue(vm.ui.value.unreachable)
+        assertFalse(vm.ui.value.reconnecting)
+        vm.stop()
+    }
+
+    @Test fun firstLoadSpinsUpTo20s() = runTest {
+        val api = FakeApi().apply { stateResult = ApiResult.Unreachable }
+        val vm = patientVm(api)
+        vm.start()
+        advanceTimeBy(19_999)
+        assertTrue(vm.ui.value.loading)
+        assertFalse(vm.ui.value.unreachable)
+        advanceTimeBy(1)
+        runCurrent()
+        assertFalse(vm.ui.value.loading)
+        assertTrue(vm.ui.value.unreachable)
+        vm.stop()
+    }
+
+    @Test fun slowLookupStillErrorsAt20s() = runTest {
+        val vm = patientVm(null, provider = { delay(60_000); null })
+        vm.start()
+        advanceTimeBy(19_999)
+        assertFalse(vm.ui.value.unreachable)
+        advanceTimeBy(1)
+        runCurrent()
+        assertTrue(vm.ui.value.unreachable)
+        assertFalse(vm.ui.value.loading)
+        vm.stop()
+    }
+
+    @Test fun recoversByItself() = runTest {
+        val api = FakeApi().apply { stateResult = ApiResult.Unreachable }
+        val vm = patientVm(api)
+        vm.start()
+        advanceTimeBy(21_000)
+        assertTrue(vm.ui.value.unreachable)
+        api.stateResult = ApiResult.Ok(st())
+        advanceTimeBy(5_000)
+        assertFalse(vm.ui.value.unreachable)
+        assertFalse(vm.ui.value.reconnecting)
+        assertFalse(vm.ui.value.loading)
+        vm.stop()
+    }
+
+    @Test fun stopCancelsPatience() = runTest {
+        val api = FakeApi().apply { stateResult = ApiResult.Unreachable }
+        val vm = patientVm(api)
+        vm.start()
+        advanceTimeBy(10_000)
+        vm.stop()
+        advanceTimeBy(60_000)
+        assertFalse(vm.ui.value.unreachable)
+    }
+
+    @Test fun signalShownAndRemembered() = runTest {
+        val api = FakeApi().apply { stateResult = ApiResult.Ok(st(quality = "weak")) }
+        val saves = mutableListOf<SeenSignal>()
+        val vm = patientVm(api, saves = saves)
+        vm.start()
+        advanceTimeBy(1)
+        assertEquals("weak", vm.ui.value.signal)
+        assertEquals(listOf(SeenSignal("weak", 0)), saves)
+        advanceTimeBy(5_000) // next poll, same band, soon
+        assertEquals(1, saves.size)
+        advanceTimeBy(595_000) // 600_000 ms after the save
+        assertEquals(2, saves.size)
+        assertEquals(SeenSignal("weak", 600_000), saves[1])
+        api.stateResult = ApiResult.Ok(st(quality = "good"))
+        advanceTimeBy(5_000)
+        assertEquals(3, saves.size)
+        assertEquals("good", saves[2].band)
+        vm.stop()
+    }
+
+    @Test fun failedSignalSaveNeverStopsPolling() = runTest {
+        val api = FakeApi().apply { stateResult = ApiResult.Ok(st(quality = "weak")) }
+        var attempts = 0
+        val vm = HomeViewModel(
+            apiProvider = { api },
+            dispatcher = StandardTestDispatcher(testScheduler),
+            clock = { testScheduler.currentTime },
+            saveSignal = { attempts++; throw java.io.IOException("disk full") },
+        )
+        vm.start()
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals("weak", vm.ui.value.signal)
+        assertFalse(vm.ui.value.unreachable)
+        assertFalse(vm.ui.value.reconnecting)
+        assertEquals(1, attempts)
+        api.stateResult = ApiResult.Ok(st(quality = "good", coverId = "c2"))
+        advanceTimeBy(5_000) // the next poll still runs and is picked up
+        runCurrent()
+        assertEquals("good", vm.ui.value.signal)
+        assertEquals("Title c2", vm.ui.value.coverTitle)
+        assertEquals(2, attempts) // retried because the band changed, not on every poll
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(2, attempts) // same band, within 600 s: not retried
+        vm.stop()
+    }
+
+    @Test fun weakNoticeFollowsTheRule() = runTest {
+        val api = FakeApi().apply { stateResult = ApiResult.Ok(st(quality = "weak", lastError = "spotify_unreachable")) }
+        val vm = patientVm(api)
+        vm.refreshNow()
+        assertTrue(vm.ui.value.weakNotice)
+        api.stateResult = ApiResult.Ok(st(quality = "weak", lastError = ""))
+        vm.refreshNow()
+        assertFalse(vm.ui.value.weakNotice)
+    }
+
+    @Test fun errorTextUsesRememberedSignal() = runTest {
+        val api = FakeApi().apply { stateResult = ApiResult.Unreachable }
+        val vm = patientVm(api, loadSignal = { SeenSignal("very_weak", testScheduler.currentTime - 3_600_000) })
+        vm.start()
+        advanceTimeBy(20_000)
+        runCurrent()
+        assertTrue(vm.ui.value.unreachable)
+        assertEquals(SignalMessages.UNREACHABLE_WEAK, vm.ui.value.unreachableText)
+        vm.stop()
+    }
+
+    @Test fun oldFirmwareHasNoSignal() = runTest {
+        val saves = mutableListOf<SeenSignal>()
+        val vm = patientVm(FakeApi(), saves = saves) // wifi == null
+        vm.refreshNow()
+        assertEquals("", vm.ui.value.signal)
+        assertFalse(vm.ui.value.weakNotice)
+        assertTrue(saves.isEmpty())
+    }
+
+    @Test fun failedPowerShowsErrorAtOnce() = runTest {
+        val api = FakeApi().apply { powerResult = ApiResult.Unreachable }
+        val vm = patientVm(api)
+        vm.refreshNow()
+        vm.setOn(false)
+        advanceTimeBy(1)
+        assertTrue(vm.ui.value.unreachable)
+        assertFalse(vm.ui.value.reconnecting)
+    }
+
+    // ---- One 20 s deadline on each action the owner starts, the display look-up included ----
+
+    @Test fun powerWhoseLookupHangsErrorsAtTheDeadlineAndIsNeverSent() = runTest {
+        val api = FakeApi()
+        val vm = patientVm(null, provider = { delay(60_000); api })
+        vm.setOn(true)
+        advanceTimeBy(19_999)
+        assertFalse(vm.ui.value.unreachable)
+        advanceTimeBy(1)
+        runCurrent()
+        assertTrue(vm.ui.value.unreachable)
+        assertFalse(vm.ui.value.reconnecting)
+        advanceTimeBy(120_000)
+        runCurrent()
+        assertTrue(api.powerCalls.isEmpty()) // the look-up was abandoned, so nothing is sent late
+    }
+
+    @Test fun powerWhoseRequestHangsIsAbandonedAtTheDeadline() = runTest {
+        val api = FakeApi().apply { powerDelayMs = 60_000 }
+        val vm = patientVm(api)
+        vm.setOn(false)
+        advanceTimeBy(19_999)
+        assertFalse(vm.ui.value.unreachable)
+        advanceTimeBy(1)
+        runCurrent()
+        assertTrue(vm.ui.value.unreachable)
+        assertEquals(listOf("off"), api.powerCalls)
+        advanceTimeBy(120_000)
+        runCurrent()
+        assertEquals(0, api.powersDone) // cancelled, not left running
+        assertEquals(listOf("off"), api.powerCalls) // and never sent again
+    }
+
+    @Test fun brightnessIsBoundedAsAWhole() = runTest {
+        // Each step alone is well inside 20 s; together (8 + 8 + 8 s) they are not.
+        var lookupMs = 8_000L
+        val api = FakeApi().apply { getDelayMs = 8_000; putDelayMs = 8_000 }
+        val vm = patientVm(null, provider = { delay(lookupMs); api })
+        vm.onBrightnessDrag(30)
+        vm.onBrightnessRelease()
+        advanceTimeBy(19_999)
+        assertFalse(vm.ui.value.unreachable)
+        advanceTimeBy(1)
+        runCurrent()
+        assertTrue(vm.ui.value.unreachable)
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertTrue(api.puts.isEmpty()) // the write was abandoned
+        // The slider is not left locked: the display's own value is adopted again.
+        lookupMs = 0
+        api.stateResult = ApiResult.Ok(st(brightness = 35))
+        vm.refreshNow()
+        assertEquals(35, vm.ui.value.brightness)
+        assertFalse(vm.ui.value.unreachable)
+    }
+
+    @Test fun anActionInsideTheDeadlineIsUnaffected() = runTest {
+        val api = FakeApi().apply { powerDelayMs = 19_000 }
+        val vm = patientVm(api)
+        vm.refreshNow()
+        vm.setOn(false)
+        advanceTimeBy(25_000)
+        runCurrent()
+        assertEquals(1, api.powersDone)
+        assertFalse(vm.ui.value.unreachable)
+        assertFalse(vm.ui.value.reconnecting)
+    }
+
+    @Test fun aSlowBrightnessChangeInsideTheDeadlineIsSent() = runTest {
+        val api = FakeApi().apply { getDelayMs = 9_000; putDelayMs = 9_000 }
+        val vm = patientVm(api)
+        vm.onBrightnessDrag(70)
+        vm.onBrightnessRelease()
+        advanceTimeBy(25_000)
+        runCurrent()
+        assertEquals(listOf(70), api.puts)
+        assertFalse(vm.ui.value.unreachable)
     }
 
     @Test fun homeUiEqualityUsesPixelContent() {

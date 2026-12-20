@@ -1,9 +1,14 @@
 package com.albumdisplay.app.api
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -16,6 +21,7 @@ import okio.BufferedSink
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 
 sealed interface ApiResult<out T> {
     data class Ok<T>(val value: T) : ApiResult<T>
@@ -35,20 +41,42 @@ sealed interface ApiResult<out T> {
 @Serializable private data class SpotifyBody(val clientId: String, val refreshToken: String)
 @Serializable private data class ErrorBody(val error: String = "")
 
+/**
+ * Every request except the firmware upload is cancellable: cancelling the calling coroutine cancels the
+ * request at once, and it surfaces as that cancellation, never as [ApiResult.Unreachable], and is never re-sent.
+ */
 class DisplayApi(
     private val baseUrl: HttpUrl,
     private val deviceKey: String?,
     client: OkHttpClient,
+    /** Whole-call limit of [reachCheck]. */
+    reachCheckMs: Long = REACH_CHECK_MS,
 ) {
     private val http: OkHttpClient = client.newBuilder()
-        .connectTimeout(3, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(20, TimeUnit.SECONDS)
+        .build()
+
+    /** For actions that are sent once more when unreachable: each of the two tries gets 10 s. */
+    private val resendHttp: OkHttpClient = http.newBuilder()
         .callTimeout(10, TimeUnit.SECONDS)
         .build()
 
+    private val reachHttp: OkHttpClient = http.newBuilder()
+        .callTimeout(reachCheckMs, TimeUnit.MILLISECONDS)
+        .build()
+
     suspend fun info(): ApiResult<Info> = getJson("info", auth = false)
+
+    /** GET /info with a short whole-call limit (5 s), for "is it still at the saved address" in the look-up. */
+    suspend fun reachCheck(): ApiResult<Info> = getJson("info", auth = false, client = reachHttp)
+
     suspend fun state(): ApiResult<DisplayState> = getJson("state")
     suspend fun getSettings(): ApiResult<Settings> = getJson("settings")
+
+    /** GET /wifi/history (newer firmware; older answers 404, which comes back as UnexpectedStatus). */
+    suspend fun wifiHistory(): ApiResult<WifiHistory> = getJson("wifi/history")
 
     /** Ok(null) when the display has no cover (404). Otherwise 4096 ARGB pixels (64x64, row-major). */
     suspend fun cover(): ApiResult<IntArray?> = call(build("cover.raw")) { r ->
@@ -64,13 +92,17 @@ class DisplayApi(
     }
 
     suspend fun putSettings(s: Settings): ApiResult<Unit> =
-        send("PUT", "settings", ApiJson.encodeToString(s), 204)
+        send("PUT", "settings", ApiJson.encodeToString(s), 204, resend = true)
 
     /** mode: "on", "off" or "auto". */
     suspend fun power(mode: String): ApiResult<Unit> =
-        send("POST", "power", ApiJson.encodeToString(PowerBody(mode)), 204)
+        send("POST", "power", ApiJson.encodeToString(PowerBody(mode)), 204, resend = true)
 
-    /** The display applies the link after the 204; poll state() to see the result. The token is not retained. */
+    /**
+     * The display applies the link after the 204; poll state() to see the result. The token is not retained.
+     * Sent once only, never re-sent: if the first POST arrived but its reply was lost, the display may already
+     * have swapped the token for a new one, and a re-sent older token could undo a link that worked.
+     */
     suspend fun linkSpotify(clientId: String, refreshToken: String): ApiResult<Unit> =
         send("POST", "spotify", ApiJson.encodeToString(SpotifyBody(clientId, refreshToken)), 204)
 
@@ -84,6 +116,7 @@ class DisplayApi(
      * A 400 with an error body comes back as [ApiResult.Refused] like every other refusal.
      * A reply sent before the whole body was read cannot be read back (OkHttp 4.12 on HTTP/1.1 fails the call
      * when the write fails), so that case is [ApiResult.Unreachable]; the display reads the whole body first.
+     * The one request that is not cancellable: as before, it runs to its end even if the caller goes away.
      */
     suspend fun updateFirmware(file: File, signature: String, onProgress: (Float) -> Unit): ApiResult<Unit> {
         val b = build("update").header("X-Update-Signature", signature)
@@ -94,10 +127,15 @@ class DisplayApi(
             .readTimeout(60, TimeUnit.SECONDS)
             .retryOnConnectionFailure(false)
             .build()
-        return call(b, updateHttp, badRequestIsRefusal = true) { r ->
-            when {
-                r.code == 200 -> ApiResult.Ok(Unit)
-                else -> refusal(r)
+        return withContext(Dispatchers.IO) {
+            try {
+                updateHttp.newCall(b.build()).execute().use { r ->
+                    mapResponse(r, badRequestIsRefusal = true) { if (it.code == 200) ApiResult.Ok(Unit) else refusal(it) }
+                }
+            } catch (e: IOException) {
+                ApiResult.Unreachable
+            } catch (e: Exception) {
+                ApiResult.Malformed
             }
         }
     }
@@ -108,15 +146,17 @@ class DisplayApi(
     }
 
     private fun build(path: String, auth: Boolean = true): Request.Builder {
-        val b = Request.Builder().url(baseUrl.newBuilder().addPathSegment(path).build())
+        val b = Request.Builder().url(baseUrl.newBuilder().addPathSegments(path).build())
         if (auth && deviceKey != null) b.header("X-Device-Key", deviceKey)
         return b
     }
 
     private fun json(body: String): RequestBody = body.toRequestBody(JSON)
 
-    private suspend inline fun <reified T> getJson(path: String, auth: Boolean = true): ApiResult<T> =
-        call(build(path, auth)) { r ->
+    private suspend inline fun <reified T> getJson(
+        path: String, auth: Boolean = true, client: OkHttpClient = http,
+    ): ApiResult<T> =
+        call(build(path, auth), client) { r ->
             if (r.code != 200) null
             else try {
                 ApiResult.Ok(ApiJson.decodeFromString<T>(r.body?.string().orEmpty()))
@@ -125,34 +165,68 @@ class DisplayApi(
             }
         }
 
-    private suspend fun send(method: String, path: String, body: String?, okCode: Int): ApiResult<Unit> {
+    /**
+     * With [resend], the request is sent once more (10 s limit each) if the first try was Unreachable. A cancelled
+     * caller never reaches the second try: the first throws the cancellation, and the check below catches a
+     * cancellation that lands just after the first try came back.
+     */
+    private suspend fun send(
+        method: String, path: String, body: String?, okCode: Int, resend: Boolean = false,
+    ): ApiResult<Unit> {
         val b = build(path)
         b.method(method, body?.let { json(it) })
-        return call(b) { r -> if (r.code == okCode) ApiResult.Ok(Unit) else null }
+        val client = if (resend) resendHttp else http
+        val first = call(b, client) { r -> if (r.code == okCode) ApiResult.Ok(Unit) else null }
+        if (!resend || first !is ApiResult.Unreachable) return first
+        currentCoroutineContext().ensureActive()
+        return call(b, client) { r -> if (r.code == okCode) ApiResult.Ok(Unit) else null }
     }
 
-    /** Runs the request off the main thread. [handle] returns null for "not my status"; common statuses are mapped here. */
+    /**
+     * Runs the request on OkHttp's own threads and suspends until it ends. Cancelling the caller cancels the
+     * request at once; the late "Canceled" failure, or a reply that arrives after the cancel, is dropped (its
+     * body closed), so a cancelled request never comes back as Unreachable.
+     * [handle] returns null for "not my status"; common statuses are mapped here.
+     */
     private suspend fun <T> call(
         b: Request.Builder,
         client: OkHttpClient = http,
-        badRequestIsRefusal: Boolean = false,
         handle: (Response) -> ApiResult<T>?,
-    ): ApiResult<T> =
-        withContext(Dispatchers.IO) {
-            try {
-                client.newCall(b.build()).execute().use { r ->
-                    when {
-                        r.code == 401 -> ApiResult.Unauthorized
-                        r.code == 400 && !badRequestIsRefusal -> ApiResult.BadRequest(badReason(r))
-                        else -> handle(r) ?: ApiResult.UnexpectedStatus(r.code)
-                    }
-                }
-            } catch (e: IOException) {
-                ApiResult.Unreachable
-            } catch (e: Exception) {
-                ApiResult.Malformed
-            }
+    ): ApiResult<T> {
+        currentCoroutineContext().ensureActive()
+        val c = try {
+            client.newCall(b.build())
+        } catch (e: Exception) {
+            return ApiResult.Malformed
         }
+        return suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation { c.cancel() }
+            c.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    cont.resume(ApiResult.Unreachable) // ignored when the caller was cancelled
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    val result = try {
+                        response.use { r -> mapResponse(r, badRequestIsRefusal = false, handle) }
+                    } catch (e: IOException) {
+                        ApiResult.Unreachable
+                    } catch (e: Exception) {
+                        ApiResult.Malformed
+                    }
+                    cont.resume(result) // ignored when the caller was cancelled; the body is closed above
+                }
+            })
+        }
+    }
+
+    private fun <T> mapResponse(
+        r: Response, badRequestIsRefusal: Boolean, handle: (Response) -> ApiResult<T>?,
+    ): ApiResult<T> = when {
+        r.code == 401 -> ApiResult.Unauthorized
+        r.code == 400 && !badRequestIsRefusal -> ApiResult.BadRequest(badReason(r))
+        else -> handle(r) ?: ApiResult.UnexpectedStatus(r.code)
+    }
 
     private fun badReason(r: Response): String = try {
         ApiJson.decodeFromString<ErrorBody>(r.body?.string().orEmpty()).error
@@ -184,6 +258,7 @@ class DisplayApi(
 
     companion object {
         const val COVER_BYTES = 64 * 64 * 2
+        const val REACH_CHECK_MS = 5000L
         private val JSON = "application/json; charset=utf-8".toMediaType()
 
         /** Accepts "host" (port 80) or "host:port". */

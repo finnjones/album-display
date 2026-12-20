@@ -1,4 +1,5 @@
 #pragma once
+#include "config.h"
 #include "shared_state.h"
 
 // The Spotify worker: a FreeRTOS task pinned to core 0 (the main loop runs on core 1). It is the
@@ -18,5 +19,14 @@ namespace spotify_task {
 
 // Call once from setup(), after panel::begin() and with state.mutex created.
 void start(SharedState& state);
+
+// Main loop task, every iteration: whether the setup show owns the panel (setup_show_hw::loop). With
+// HOLD_SPOTIFY_CONNECTION the task closes its held connection while the show runs; otherwise this does
+// nothing.
+#if HOLD_SPOTIFY_CONNECTION
+void setShowRunning(bool running);
+#else
+inline void setShowRunning(bool) {}
+#endif
 
 }  // namespace spotify_task

@@ -1,0 +1,449 @@
+# Wi-Fi resilience — device acceptance
+
+Design: `docs/superpowers/specs/2026-12-20-wifi-resilience-design.md`. Routes and fields as built: `docs/api.md`
+("Wi-Fi and health fields").
+
+Nothing here has run on the real display yet. It is sealed in its enclosure with no cable, so every check below
+waits until you have sent it a build. All results are left empty for you to fill in.
+
+## Building
+
+- After this change the first device build must be the `release` one, which is what `tools/release.sh` does. A
+  development build (`esp32dev`) made first fails while the framework libraries are rebuilt, with
+  `fatal error: hw/dev_log.h: No such file or directory`. After one `release` build, development builds work
+  again. The trap existed before this change; it shows now because one framework setting changed
+  (`CONFIG_LWIP_TCP_RTO_TIME=1000`), which forces that rebuild once.
+- Version numbers are yours, through `tools/release.sh`. Nothing in this branch changes them.
+- The 3c measurement (check 7) needs a build with the kept-open Spotify connection switched on. The default is 0
+  in `firmware/include/config.h`, and with 0 that code is not in the build at all. A build for the display gets it
+  by a real release in which that 0 is changed to 1 (see check 7, step 1). `tools/release.sh` refuses extra build
+  flags such as `PLATFORMIO_BUILD_FLAGS=-DHOLD_SPOTIFY_CONNECTION=1`; that form only works for a compile check on
+  the PC. Every other check uses the normal build.
+
+## Order of work
+
+1. Before sending any update, take the old-firmware baseline for check 3 (the display is still on the current
+   firmware).
+2. Send the update (next section).
+3. Check 0, then the rest. Check 7 comes last because it needs a second release.
+
+## How a build reaches the display
+
+1. Make a release with `tools/release.sh` (the `build` step, then `publish`).
+2. In the app, open Settings and send the firmware from Updates.
+3. The update is about 1.5 MB over the same Wi-Fi link, and the display abandons an upload that stalls for 15 s,
+   so send it while the link is good. For this first update the display is still on the old firmware, which has
+   no signal line on Settings: judge the link by the probe tool instead (the display column should show little
+   or no loss, see "The probe tool"), or at least by the app reaching the display without "Can't reach the
+   display". For later updates, send while the signal on Home reads Good or Fair, not Weak.
+4. After the display restarts (about half a minute), open Settings, scroll to the bottom and switch on
+   **Developer settings**. Every Settings line named in these notes is under that switch. It is off until you turn
+   it on, the phone remembers it, and "Forget this display" or "Reset display" turns it off again. A new `Running for …` line starting
+   from "under a minute" and `last start: restart` shows the new build is running. If it says
+   "Nothing from the display yet" and stays that way while the app can reach the display, the display is still on
+   the old firmware.
+
+## Where each figure is read
+
+| What | Where | Key needed |
+|---|---|---|
+| Wi-Fi signal and band, drops, last 2 hours, running time and last start, memory and Spotify checks | The app's Settings screen with **Developer settings** switched on, one line each (a line is left out when the display has nothing to report for it) | no |
+| Everything in the Settings lines and more: `wifi.rejoins`, `wifi.probeOk`, `wifi.sinceOkS`, `wifi.lastDrop`, `heap`, `poll`, `uptimeS`, `lastReset` | `GET http://<display address>/state` | yes: header `X-Device-Key`, you supply your own |
+| Signal per minute for the last 2 hours | `GET http://<display address>/wifi/history` | yes: header `X-Device-Key`, you supply your own |
+| Signal only (`rssi`, in dBm) | `GET http://<display address>/info` | no |
+| Signal and ping loss together, live, from a PC | `tools\wifi_probe.ps1` (see "The probe tool") | no |
+
+The key is never written into this file. Do not paste it into a result below.
+
+The fields that prove the new behaviour:
+
+| Field | Meaning |
+|---|---|
+| `wifi.rejoins` | Times the display left the network and joined it again by itself. |
+| `wifi.drops`, `wifi.lastDrop` | Losses of the access point link since power-on, and the reason of the latest. A re-join the display started itself is not a drop. |
+| `wifi.probeOk` | `true` once the router has answered one of the display's probes since power-on, and it then stays `true`. Probes are sent only after 30 s with nothing getting through, so it can read `false` on a busy display that has never been quiet. |
+| `wifi.sinceOkS` | Seconds since anything last got through. |
+| `heap.minFree`, `heap.free` | Lowest and current free memory in bytes. |
+| `poll.ok`, `poll.failed`, `poll.opened`, `poll.reused` | Spotify checks since power-on; `opened` used a new connection, `reused` a kept-open one. |
+| `lastReset`, `uptimeS` | Why the display last started, and seconds since. |
+
+Reading `GET /state` or using the app counts as "something got through". While you wait out a recovery in
+check 2, do not open the app or read `/state`; read them afterwards. A closed app sends nothing (it has no
+background service or widget).
+
+## The probe tool
+
+Run from the project folder in Windows PowerShell:
+
+```
+powershell -File tools\wifi_probe.ps1 -Target <display address> -Seconds 60
+```
+
+It pings the display and the router and prints one line every 5 s. The new last column, `signal`, is the display's
+own figure read from its open `/info` page, for example `-71 dBm`, or `-` when the page does not answer or the
+firmware does not report a signal. Until the update, the display is on firmware without `rssi`, so `-` is normal.
+Press 1-9 to label a position (say 1 = facing the router, 2 = turned away) and q to stop; the summary then gives
+the lost percentage, the typical ping time and the typical (median) signal per position.
+
+Bands: Good -65 or better, Fair -66 to -75, Weak -76 to -85, Very weak below -85.
+
+## The checks
+
+Follow "Order of work" above. Write times in the app's or the PC's clock, and the build you were running.
+
+### 0. After the update: the display still answers to its name (new on this branch)
+
+Building this branch fetched the display's name-announcing component (mDNS) again at a newer version (1.15.1 to
+1.16.1) than the one in the firmware now on the display. Check it still works after the update.
+
+Steps:
+
+1. From a Windows PC on the same network: `ping AlbumDisplay-XXXX.local` (XXXX is the end of the display's name,
+   as shown in the app and in `/info`). This is the firm check.
+2. Best effort: see whether the app finds the display by its own name search. The one situation that exercises
+   the search is when the display has a different address from the one the app saved (for example the router
+   handed it a new one after a restart). A router restart may hand back the same address, in which case the
+   search is never used; if so, write "not exercised". First-time setup talks to the display's own setup hotspot
+   and does not use the name search, so it is not a test of this.
+
+Record:
+
+| | Result |
+|---|---|
+| Ping by name answered (yes / no) | |
+| App found the display by its own search (yes / no / not exercised) | |
+| Notes | |
+
+### 1. Readout is honest
+
+Steps:
+
+1. With the display where it normally sits, read the signal on Settings (under Developer settings) and with `tools\wifi_probe.ps1`. Note the
+   figure and band.
+2. Turn the display around, or move it away from the access point, one position at a time, labelling each with
+   keys 1-9 in the probe tool. Keep each position for at least 30 s (the figure is the median of the last five
+   samples, one every 5 s).
+3. Put it back. If your access point lists its clients with signal, note its figure for the display at one
+   position.
+4. Arrange a spell in which the display is off the network: unplug the access point for about 3 minutes (no more
+   than 5, so the setup hotspot does not appear) and plug it back in. The display stays powered, and minutes
+   spent off the network are recorded in the history as gaps. Wait for the display to rejoin, then open Settings
+   and read the `Last 2 hours` line. Do not switch the display's power off for this: the history is kept in RAM
+   and starts empty at every start, so a power-off spell can never show in it.
+
+Record:
+
+| Position | Probe tool signal (dBm) | Settings signal / band | Access point's own figure, if available |
+|---|---|---|---|
+| Normal | | | |
+| Turned / away | | | |
+| Back to normal | | | |
+
+| Question | Result |
+|---|---|
+| Figure fell when turned or moved away (yes / no) | |
+| Agrees roughly with the access point's list (yes / no / not available) | |
+| `Last 2 hours` line showed the access point spell as a gap of about the right length (copy the line) | |
+
+### 2. Recovery, and the first real run of the re-join and router probe
+
+This is the first time the re-join code and the router probe run on real hardware. They have so far been tested
+only as logic on a PC. Expect surprises, and write down everything unexpected.
+
+The setup: the display stays joined to the access point but the router is unreachable, so nothing gets through.
+
+Read this before you start, because what you will see is not what the design predicted. The router is also what
+hands out addresses on your network, and a re-join gives up the display's address. So during this test the display
+re-joins the Wi-Fi once, about 2 minutes in, but then cannot get an address back until the cable is back. From then
+on it counts as off the network, so it makes no further re-joins, and about 5 minutes later the setup hotspot comes
+up, as after any 5 minutes off the network. The old firmware (the one on the display before this update) rides the
+same outage out without a hotspot, because it never leaves the Wi-Fi. This difference is a consequence of the re-join and was not foreseen in
+the design; it is reasoning from the framework's source and has never run on the real radio, so write down what
+really happens. The picture on the panel is not affected either way.
+
+Steps:
+
+1. Play something on Spotify so the display shows a cover and polls. Note the cover.
+2. Read `GET /state` and record the starting values: `wifi.rejoins`, `wifi.drops`, `wifi.probeOk`,
+   `lastReset`, `uptimeS`.
+3. To see `wifi.probeOk` turn `true` in normal running: in the app switch the panel off (that stops Spotify
+   polling), close the app, and send nothing else to the display for about 2 minutes. Then read `/state`. The
+   router should have answered a probe, so `wifi.probeOk` reads `true`. A display that is playing, or merely idle
+   with the panel on, keeps polling Spotify, so it never needs to probe and `wifi.probeOk` can read `false` on it;
+   that says nothing bad. If it still reads `false` after the quiet 2 minutes with the panel off, your router may
+   not answer pings; note it, and expect the re-joins below to come from real traffic alone. Then switch the panel
+   on again from the app.
+4. Start playback so the display is polling. Pull the network cable of the access point (the display stays
+   joined, but nothing reaches the router). Note the time.
+5. Do not open the app or read `/state` during the wait; both count as something getting through. Watch the
+   picture, and keep the phone's Wi-Fi list open: the setup hotspot shows there as a network with the display's
+   name (`AlbumDisplay-XXXX`). Leave the cable out for 8 to 10 minutes, noting the time whenever you see anything
+   change, and the time the hotspot's network appears, if it does.
+6. Plug the cable back in. Note the time. The display then asks the router for its address again (it asks at most
+   about once a minute), the hotspot's network disappears from the Wi-Fi list by itself, and Spotify is polled at
+   once. Change what is playing, and note how many seconds pass from the cable going back to the new cover; expect
+   all of this within about a minute or two.
+   To see the re-join without the hotspot, repeat the test (on another day if you like) with the cable put back
+   about 4 minutes in: one re-join, no hotspot, and the cover again within about a minute or two.
+7. Read `GET /state` and record the values again.
+8. Also confirm the display is on the network again afterwards: `/info` answers, and the app's Home shows the
+   cover and status as before.
+
+What should happen (reasoning from the source, not yet seen on the real radio):
+
+- About 2 minutes into the outage the display leaves the Wi-Fi and joins it again, once. `wifi.rejoins` goes up by
+  one; it is not counted as a drop, so `wifi.drops` stays the same.
+- It joins the access point again but gets no address, because the router that hands addresses out cannot be
+  reached. From then on it counts as off the network, so there are no further re-joins during this outage.
+- About 5 minutes after the re-join (about 7 minutes into the outage) the setup hotspot comes up, as after any 5
+  minutes off the network.
+- The picture on the panel does not change, go dark or flicker at any point, and the display does not restart.
+- When the cable goes back, the display gets its address again, the hotspot closes by itself and Spotify is polled
+  at once: the new cover within about a minute or two of the cable going back.
+- Spotify polled again within about half a minute of the cable going back (the design said about 10 seconds) holds
+  only for an outage that ends before the first re-join (under 2 minutes), where the display keeps its address. It
+  then notices the link is back at its next router probe (every 30 s while quiet) or its own next Spotify attempt
+  (the wait after a failure starts at 30 s).
+- The growing waits between re-joins (2, then 5, then 15 minutes) cannot be seen with this test, because after the
+  first re-join the display has no address. See the optional check 2b.
+
+`wifi.probeOk` is `true` once the router has answered, and then stays `true` until the display restarts; it will not
+turn `false` when the cable is pulled.
+
+Record:
+
+| | Before | After |
+|---|---|---|
+| `wifi.rejoins` | | |
+| `wifi.drops` | | |
+| `wifi.lastDrop` | | |
+| `wifi.probeOk` | | |
+| `wifi.sinceOkS` | | |
+| `lastReset` (must not have changed to anything new) | | |
+| `uptimeS` (must not have restarted) | | |
+
+| Question | Result |
+|---|---|
+| `wifi.probeOk` read `true` after the quiet 2 minutes with the panel off (yes / no) | |
+| Time cable pulled | |
+| Picture changed at any time during the outage (yes / no) | |
+| Number of re-joins during the outage (`wifi.rejoins` increase; expected: one) | |
+| Setup hotspot's network appeared in the phone's Wi-Fi list (yes / no; time, expected about 7 minutes in) | |
+| Time cable plugged back in | |
+| Hotspot's network gone again after the cable went back (yes / no / not applicable) | |
+| Seconds from the cable going back to the new cover (expected within about a minute or two) | |
+| Display reachable again afterwards: `/info` answers (yes / no) | |
+| Display reachable again afterwards: app Home normal (yes / no) | |
+| Repeat with the cable back about 4 minutes in: one re-join, no hotspot (yes / no / not done) | |
+| Anything unexpected | |
+
+### 2b. Optional: the growing waits between re-joins (not needed to accept the build)
+
+Only for an owner who is comfortable adding a temporary firewall rule on the router. The waits between re-joins
+(2, then 5, then 15 minutes) show only when the display keeps getting an address while nothing else gets through,
+which the cable test cannot do.
+
+Steps:
+
+1. Read `GET /state` and note `wifi.rejoins`. Start playback so the display is polling.
+2. On the router, add a rule that blocks all traffic from the display's address (`<display address>`), but leave
+   address hand-out (DHCP) working. Note the time.
+3. Leave it for about 25 minutes. Do not use the app or read `/state` meanwhile: a request the display serves
+   counts as proof of life and would reset its clock.
+4. Remove the rule, then read `GET /state` again.
+
+Expected (reasoning from the source, not yet seen on the real radio): re-joins about 2, 7 and 22 minutes in, so
+`wifi.rejoins` up by three; no setup hotspot, because the display gets its address back after each re-join; the
+picture unchanged throughout.
+
+| | Result |
+|---|---|
+| `wifi.rejoins` before / after | |
+| Times of the re-joins, as far as noticed | |
+| Setup hotspot appeared (yes / no) | |
+| Picture changed (yes / no) | |
+
+### 3. Poor link
+
+Compare the firmware before and after the update. Do this twice, once on the display's old firmware (before you
+send the update, see "Order of work") and once after.
+
+Steps:
+
+1. Put the display where pings lose a third to two thirds of packets. Use the probe tool to find the spot; the
+   display column should read "lost 33%" to "lost 67%".
+2. Play music for 10 minutes. Read `GET /state` at the start and end (new firmware only) for `poll.ok` and
+   `poll.failed`. On the old firmware, count successful updates of the cover by eye over the same time.
+3. Change the album a few times, noting for each how long the new cover takes to appear.
+
+Record:
+
+| | Old firmware | New firmware |
+|---|---|---|
+| Ping loss at that spot (%) | | |
+| Successful polls per minute (`poll.ok` change / minutes) | not available | |
+| Failed polls in the 10 minutes | not available | |
+| Time for a new album's cover to appear (seconds, each try) | | |
+| Signal / band at that spot | not available | |
+
+### 4. Healthy link
+
+Steps:
+
+1. With the display at its normal spot, read `/state` and record `wifi.rejoins`, `poll.ok`, `poll.failed`.
+2. Play music for one hour.
+3. Read `/state` again.
+
+Pass marks: no new errors, polls no slower than before, `wifi.rejoins` still the same (zero new self-initiated
+re-joins).
+
+| | Start | After 1 hour |
+|---|---|---|
+| `wifi.rejoins` | | |
+| `poll.ok` | | |
+| `poll.failed` | | |
+| `wifi.drops` | | |
+| `heap.minFree` | | |
+
+| Question | Result |
+|---|---|
+| New errors seen in the app (yes / no) | |
+| Poll timing worse than before (yes / no) | |
+
+### 5. A day
+
+Steps:
+
+1. Note `/state` at the start: `heap`, `poll`, `wifi`, `uptimeS`.
+2. Leave the display running normally for 24 hours (panel on and off as it normally is).
+3. Read `/state` and `/wifi/history`, and the Settings lines.
+
+An idle display with the panel off sends a small probe to the router every 30 s, and each probe starts and ends a
+short-lived task. `heap.minFree` over the day is the figure that would show any cost of that.
+
+Pass marks: no `out_of_memory` in `lastError`, heap figures within the 3c pass marks (`heap.minFree` at or above
+20 KB, `heap.free` at or above 30 KB), and every self-initiated re-join explained by a real outage (a router
+restart, an access point that was off).
+
+| | Start | After 24 hours |
+|---|---|---|
+| `uptimeS` | | |
+| `heap.free` | | |
+| `heap.minFree` | | |
+| `poll.ok` / `poll.failed` | | |
+| `wifi.drops` / `wifi.lastDrop` | | |
+| `wifi.rejoins` | | |
+| `lastReset` | | |
+
+| Question | Result |
+|---|---|
+| `out_of_memory` seen (yes / no) | |
+| Each re-join explained by a real outage (list them) | |
+| Longest gap on the Settings `Last 2 hours` line | |
+
+### 6. The app
+
+Steps:
+
+1. With the display unplugged, open the app's Home. Note when you open it.
+2. Home should show the last cover and status with a "Reconnecting…" pill, keep trying every 5 s, and show the
+   plain error ("Can't reach the display", or "Can't reach the display. Its Wi-Fi signal was weak when last seen."
+   if the signal was weak in the last 24 hours) only after about 20 s. Time it.
+3. Plug the display back in; Home should recover by itself.
+4. With the display on a poor link (as in check 3), try power, brightness and Spotify actions from the app, and
+   compare against the app you had before. A power, brightness or settings request that fails as unreachable is
+   sent once more before the failure shows; linking Spotify is sent once only. On Home, a power or brightness
+   change that has not gone through after about 20 s (the search for the display included) is given up and the
+   error shows. The app then stops sending it. A request that had already reached the display can still take
+   effect; Home shows the display's real state at its next reading, so a panel that changes just after the error
+   is not a fault.
+
+Record:
+
+| Question | Result |
+|---|---|
+| "Reconnecting…" showed with the last cover (yes / no) | |
+| Seconds until the plain error appeared | |
+| Wording shown (plain / weak-signal) | |
+| Home recovered by itself (yes / no) | |
+| On a poor link the app got through where the old app did not (yes / no, examples) | |
+| A power or brightness change on Home took longer than about 20 s before it went through or failed (yes / no) | |
+
+### 7. The 3c measurement: keeping the Spotify connection open
+
+Needs a build with the kept-open Spotify connection switched on (`HOLD_SPOTIFY_CONNECTION` set to 1). It is switched on
+for good only if every pass mark holds. This is a second update, with rising version numbers, so do it after the
+other checks.
+
+Steps:
+
+1. Get the switched-on build to the display as a real release. In `firmware/include/config.h` change the 0 in
+   `#define HOLD_SPOTIFY_CONNECTION 0` to 1 in a commit on `master`, with your usual version bump (`tools/release.sh`
+   checks that versions rise), then run `tools/release.sh build` and `publish` and send it from the app (see
+   "How a build reaches the display"). `tools/release.sh` refuses extra build flags, so the environment-variable
+   form (`PLATFORMIO_BUILD_FLAGS=-DHOLD_SPOTIFY_CONNECTION=1`) only works for a compile check on the PC. Each of
+   these is a real published release. To switch it off again, change the 1 back to 0 and release again.
+2. Read `GET /state` and record `heap`, `poll`, `wifi.rejoins`.
+3. Play music for at least one hour, with at least ten cover changes.
+4. During that hour, now and then: read `GET /state`, open `GET /cover.raw` (a cover download), change brightness
+   in the app (`PUT /settings`), and note that each works.
+5. Read `GET /state` again, and again after the hour.
+6. Send the next release to the display from Settings (`POST /update`) while this build is running, and note that
+   it succeeds. The display accepts any correctly signed image, so that next release meets the "successful update"
+   pass mark.
+
+What it should show: `poll.reused` rising and `poll.opened` barely moving.
+
+Pass marks (all of them, at every reading): `heap.minFree` at or above 20 KB (20000), `heap.free` at or above
+30 KB (30000), no `out_of_memory`, no failed local request (`/state`, `/cover.raw`, `PUT /settings`,
+`POST /update`), and a successful update.
+
+If it fails, the 3c code is removed, the rest of this plan stays, the numbers go in the table below, and the panel
+settings are not touched to make room.
+
+| Reading (time) | `heap.free` | `heap.minFree` | `poll.opened` | `poll.reused` | `poll.ok` / `poll.failed` |
+|---|---|---|---|---|---|
+| Start | | | | | |
+| | | | | | |
+| | | | | | |
+| After the hour | | | | | |
+
+| Question | Result |
+|---|---|
+| Hours played / cover changes | |
+| `poll.reused` rising, `poll.opened` nearly still (yes / no) | |
+| `GET /state` succeeded throughout (yes / no) | |
+| `GET /cover.raw` succeeded (yes / no) | |
+| `PUT /settings` succeeded (yes / no) | |
+| `POST /update` succeeded (yes / no) | |
+| `out_of_memory` seen (yes / no) | |
+| Lowest `heap.minFree` / `heap.free` read | |
+| **Verdict: pass / fail** | |
+
+## Calls to check
+
+Each was a proposal, not discussed. Fill in "keep / change" after you have seen real figures.
+
+| Call | Value as built | Where to see it | Keep / change |
+|---|---|---|---|
+| The four signal bands and their dBm edges, to be tuned on real figures | Good -65 or better; Fair -66 to -75; Weak -76 to -85; Very weak below -85; each figure is the median of the last 5 samples, one every 5 s | Settings signal line, `wifi.quality`, probe tool `signal` column | |
+| Signal alone on the open `/info` route; access point and channel only behind the key | `/info` gains `rssi` and nothing else; `wifi.bssid`, `wifi.channel` need `X-Device-Key` | `GET /info`; `GET /state` | |
+| The re-join trigger, its waits and the probe | 120 s without anything getting through and at least 2 failed attempts; waits 2 min, 5 min, then 15 min (back to 2 min after 30 min calm); probe after 30 s of quiet, up to 3 echoes 1 s apart, again every 30 s | `wifi.rejoins` in check 2 | |
+| 20 s limits on a weak link, and the app's 8 s / 10 s / 20 s limits | Display: transport limits 10 s, 20 s while Weak or Very weak. App: connect 8 s, read 10 s, whole call 20 s; looking the display up checks the saved address for at most 5 s, then searches by name for 10 s | Checks 3 and 6 | |
+| When the weak-signal notice shows, and the 24-hour memory for the error wording | Notice: "The display's Wi-Fi signal is weak. Covers may be slow to change." when Very weak, or Weak with a recent Spotify or cover failure; the error wording remembers a weak band for 24 h | Home screen; check 6 | |
+| One automatic re-send of power, brightness and settings requests | Sent once more if it fails as unreachable; linking Spotify, reset and the firmware upload are never re-sent (a re-sent Spotify link could undo one that worked, see the design's "Found during the build") | Check 6 | |
+| The 3c pass marks | `heap.free` at or above 30 KB and `heap.minFree` never below 20 KB | Check 7 | |
+| 3c written but switched off, switched on only after a measurement on a build you load | `HOLD_SPOTIFY_CONNECTION` is 0 in `firmware/include/config.h` | Check 7 | |
+| Memory and Spotify-check counts in `/state` and as a Settings line | `heap` and `poll` in `/state`; the "Memory free … KB, lowest … KB" line | Settings; `GET /state` | |
+| A re-join can bring up the setup hotspot after 5 minutes, as any outage does today | The hotspot rule is unchanged. Found during the build: when the router is down, a re-join gives up the display's address and cannot get it back, so in check 2's test the display re-joins once and the hotspot comes up about 7 minutes into the outage; the old firmware rides it out without a hotspot. The picture is not affected. Holding the hotspot off while the display is on the Wi-Fi without an address is a possible follow-up, for you to decide | Check 2 | |
+| Power, brightness and settings requests keep a 10 s limit so two attempts fit in 20 s | 10 s whole-call limit per attempt; linking Spotify has the normal 20 s limit and one attempt. On Home, a power or brightness change also has one 20 s deadline, the search for the display included | Check 6 | |
+| Committing `tools/wifi_probe.ps1` with a signal column | Column added; reads `/info` once per printed line, 2 s limit | The probe tool | |
+| The two-hour history with its new `/wifi/history` route, and the restart reason and running time in `/state` and on the Settings screen. These were added after the owner reported that the display recovered without being moved; they were not in the proposal the owner approved | `/wifi/history`: 120 one-minute entries, kept in RAM, empty at every start; `lastReset` and `uptimeS`; the Settings lines `Last 2 hours` and `Running for … last start: …` | `GET /wifi/history`; Settings; checks 1 and 5 | |
+
+## Owner's run
+
+Not yet filled in.
+
+- Date:
+- Release:
+- What was seen (in your words):

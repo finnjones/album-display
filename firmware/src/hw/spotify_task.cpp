@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <esp_heap_caps.h>
 
+#include <atomic>
 #include <exception>
 #include <string>
 #include <vector>
@@ -21,6 +22,7 @@
 #include "hw/ota.h"
 #include "hw/panel.h"
 #include "hw/setup_show_hw.h"
+#include "hw/wifi_link.h"
 
 namespace spotify_task {
 namespace {
@@ -63,6 +65,13 @@ LinkStatus gPublishedLink = LinkStatus::NotLinked;
 uint32_t gPollEndMs = 0;      // when the last currently-playing request finished (0: none this cycle)
 uint32_t gPollElapsedMs = 0;  // how long that request took, cover download not included
 bool gPollNow = false;  // a new link: poll at once even if a poll is already scheduled
+
+#if HOLD_SPOTIFY_CONNECTION
+std::atomic<bool> gShowRunning{false};  // set by the main loop; read on every pass (each at most 1 s apart)
+bool showRunning() { return gShowRunning.load(); }
+#else
+bool showRunning() { return false; }
+#endif
 
 uint32_t heap8() { return (uint32_t)heap_caps_get_free_size(MALLOC_CAP_8BIT); }
 
@@ -363,9 +372,14 @@ void taskMain(void*) {
   bool otaPaused = false;
   for (;;) {
     try {
+      // The held connection (HOLD_SPOTIFY_CONNECTION; no-ops otherwise) is closed 10 s after the last
+      // poll, and at once while an update is received, the setup show runs or no poll is due.
+      gTransport.closeHeldIfIdle(millis());
+      if (showRunning()) gTransport.closeHeld();
       // An OTA upload needs the heap and CPU that TLS would take: start nothing until it ends (the
       // flag clears only if the upload fails; a successful one reboots).
       if (ota::uploading()) {
+        gTransport.closeHeld();
         if (!otaPaused) {
           otaPaused = true;
           Serial.println("spotify: paused for OTA upload");
@@ -390,6 +404,7 @@ void taskMain(void*) {
       const bool ready = online && linked &&
                          nextPollDelayMs({on, gLastState, 0, 0}) != NO_POLL;
       if (!ready) {
+        gTransport.closeHeld();
         wasReady = false;
         waitMs(IDLE_CHECK_MS);
         continue;
@@ -404,6 +419,9 @@ void taskMain(void*) {
         wasReady = true;
         if (!rateHold || (int32_t)(now - nextPollAt) >= 0) nextPollAt = now;
       }
+      // The link just came back: poll at once. Taken on every pass so a stale wake is never kept;
+      // a Retry-After hold is never cut.
+      if (wifi_link::takeWakePoll() && wakeCutsWait(gErrors, rateHold)) nextPollAt = now;
       const int32_t remaining = (int32_t)(nextPollAt - now);
       if (remaining > 0) {
         waitMs((uint32_t)remaining < IDLE_CHECK_MS ? (uint32_t)remaining : IDLE_CHECK_MS);
@@ -453,5 +471,9 @@ void start(SharedState& state) {
   }
   state.worker = handle;
 }
+
+#if HOLD_SPOTIFY_CONNECTION
+void setShowRunning(bool running) { gShowRunning.store(running); }
+#endif
 
 }  // namespace spotify_task

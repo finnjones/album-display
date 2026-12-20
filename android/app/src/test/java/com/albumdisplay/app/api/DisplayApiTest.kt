@@ -1,5 +1,9 @@
 package com.albumdisplay.app.api
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -7,8 +11,10 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
 import okio.Buffer
 import java.io.File
+import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -242,7 +248,103 @@ class DisplayApiTest {
     }
 
     @Test fun state_timesOutWhenTheServerStalls() = runTest {
-        server.enqueue(MockResponse().setBody(stateJson).setHeadersDelay(8, java.util.concurrent.TimeUnit.SECONDS))
+        server.enqueue(MockResponse().setBody(stateJson).setHeadersDelay(11, java.util.concurrent.TimeUnit.SECONDS))
         assertEquals(ApiResult.Unreachable, api().state())
+    }
+
+    // ---- Wi-Fi history, limits, one re-send ----
+
+    @Test fun wifiHistoryIsKeyedAndParsed() = runTest {
+        server.enqueue(MockResponse().setBody("""{"minutes":120,"rssiMin":[-70,null],"ok":[true,null]}"""))
+        assertEquals(ApiResult.Ok(WifiHistory(120, listOf(-70, null), listOf(true, null))), api().wifiHistory())
+        val req = server.takeRequest()
+        assertEquals("/wifi/history", req.path)
+        assertEquals(key, req.getHeader("X-Device-Key"))
+    }
+
+    @Test fun wifiHistoryMissingIsNotOk() = runTest {
+        server.enqueue(MockResponse().setResponseCode(404))
+        assertEquals(ApiResult.UnexpectedStatus(404), api().wifiHistory())
+    }
+
+    @Test fun slowReplyWithinNewLimitIsOk() = runTest {
+        server.enqueue(MockResponse().setBody(stateJson).setHeadersDelay(6, java.util.concurrent.TimeUnit.SECONDS))
+        assertTrue(api().state() is ApiResult.Ok)
+    }
+
+    private fun drop() = MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+    private val someSettings = Settings(60, "UTC0", Schedule(true, SchedulePair("22:30", "07:00"), null))
+
+    @Test fun powerIsSentOnceMoreWhenUnreachable() = runTest {
+        server.enqueue(drop()); server.enqueue(MockResponse().setResponseCode(204))
+        assertEquals(ApiResult.Ok(Unit), api().power("on"))
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun settingsAreSentOnceMore() = runTest {
+        server.enqueue(drop()); server.enqueue(MockResponse().setResponseCode(204))
+        assertEquals(ApiResult.Ok(Unit), api().putSettings(someSettings))
+        assertEquals(2, server.requestCount)
+    }
+
+    // The display may have taken the first POST and already swapped the token; a re-sent older token could undo it.
+    @Test fun spotifyLinkIsSentOnlyOnce() = runTest {
+        server.enqueue(drop()); server.enqueue(MockResponse().setResponseCode(204))
+        assertEquals(ApiResult.Unreachable, api().linkSpotify("cid", "rt"))
+        assertEquals(1, server.requestCount)
+    }
+
+    // ---- cancellation and the reachability check ----
+
+    @Test fun cancelledRequestEndsAtOnceAndIsNeverResent() = runBlocking {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        server.enqueue(MockResponse().setResponseCode(204))
+        val a = api()
+        val job = async(Dispatchers.Default) { a.power("on") }
+        assertNotNull(server.takeRequest(5, TimeUnit.SECONDS)) // the first try is on the wire
+        val t0 = System.nanoTime()
+        job.cancel()
+        val outcome = runCatching { job.await() }
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        assertTrue("came back as ${outcome.getOrNull()}", outcome.exceptionOrNull() is CancellationException)
+        assertTrue("took $ms ms", ms < 1000)
+        assertNull(server.takeRequest(1, TimeUnit.SECONDS)) // no second try after the cancel
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test fun reachCheckGivesUpAfter5s() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"name":"AlbumDisplay-3F2A","firmware":"0.1.0","api":1,"setUp":true}""").setHeadersDelay(7, TimeUnit.SECONDS))
+        val t0 = System.nanoTime()
+        assertEquals(ApiResult.Unreachable, api().reachCheck())
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        assertTrue("took $ms ms", ms in 4_500..6_500)
+        assertNull(server.takeRequest().getHeader("X-Device-Key"))
+    }
+
+    @Test fun reachCheckReadsInfo() = runTest {
+        server.enqueue(MockResponse().setBody("""{"name":"AlbumDisplay-3F2A","firmware":"0.1.0","api":1,"setUp":true}"""))
+        assertEquals(ApiResult.Ok(Info("AlbumDisplay-3F2A", "0.1.0", 1, true)), api().reachCheck())
+        assertEquals("/info", server.takeRequest().path)
+    }
+
+    @Test fun secondFailureIsUnreachable() = runTest {
+        server.enqueue(drop()); server.enqueue(drop())
+        assertEquals(ApiResult.Unreachable, api().power("on"))
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun resetAndUnlinkAreNeverResent() = runTest {
+        server.enqueue(drop())
+        assertEquals(ApiResult.Unreachable, api().reset())
+        assertEquals(1, server.requestCount)
+        server.enqueue(drop())
+        assertEquals(ApiResult.Unreachable, api().unlinkSpotify())
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun refusalIsNotResent() = runTest {
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"unauthorized"}"""))
+        assertEquals(ApiResult.Unauthorized, api().power("on"))
+        assertEquals(1, server.requestCount)
     }
 }
