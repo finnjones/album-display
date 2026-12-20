@@ -53,7 +53,8 @@ function Format-Stats($s) {
 
 function Get-Signal($ip) {
     # The display's Wi-Fi signal in dBm from the open /info page, or $null when the read fails or the
-    # reply has no signal. Never takes longer than $InfoTimeoutMs.
+    # reply has no signal. The connect and the reply are each limited to $InfoTimeoutMs, so a display that
+    # does not answer costs about that; one that trickles bytes can hold the read a little longer.
     try {
         $req = [System.Net.HttpWebRequest]::Create("http://$ip/info")
         $req.Timeout = $InfoTimeoutMs
