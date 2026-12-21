@@ -105,11 +105,61 @@ void test_saved_cover_needs_an_id() {
   TEST_ASSERT_FALSE(unpackSavedCover(blob, id, back.data()));
 }
 
+static std::vector<uint8_t> jpegHead(uint8_t sof, uint16_t h, uint16_t w) {
+  std::vector<uint8_t> b = {0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10};
+  for (int i = 0; i < 14; i++) b.push_back(0);  // APP0 payload (length 16 includes its own 2 bytes)
+  const uint8_t sofSeg[] = {0xFF, sof, 0x00, 0x11, 0x08, (uint8_t)(h >> 8), (uint8_t)h,
+                            (uint8_t)(w >> 8), (uint8_t)w, 0x03};
+  b.insert(b.end(), sofSeg, sofSeg + sizeof(sofSeg));
+  for (int i = 0; i < 9; i++) b.push_back(0x11);  // 3 components x 3 bytes: SOF length 17 in full
+  return b;
+}
+
+void test_baseline_size_read() {
+  std::vector<uint8_t> b = jpegHead(0xC0, 300, 300);
+  uint16_t w = 0, h = 0;
+  TEST_ASSERT_TRUE(jpegBaselineSize(b.data(), b.size(), w, h));
+  TEST_ASSERT_EQUAL_UINT16(300, w);
+  TEST_ASSERT_EQUAL_UINT16(300, h);
+
+  b = jpegHead(0xC0, 200, 4096);  // non-square, upper limit
+  TEST_ASSERT_TRUE(jpegBaselineSize(b.data(), b.size(), w, h));
+  TEST_ASSERT_EQUAL_UINT16(4096, w);
+  TEST_ASSERT_EQUAL_UINT16(200, h);
+}
+
+void test_progressive_and_truncated_are_rejected() {
+  uint16_t w = 0, h = 0;
+  std::vector<uint8_t> b = jpegHead(0xC2, 300, 300);  // progressive
+  TEST_ASSERT_FALSE(jpegBaselineSize(b.data(), b.size(), w, h));
+
+  b = jpegHead(0xC0, 300, 300);
+  TEST_ASSERT_FALSE(jpegBaselineSize(b.data(), b.size() - 4, w, h));  // cut inside SOF0
+  TEST_ASSERT_FALSE(jpegBaselineSize(b.data(), 1, w, h));
+  TEST_ASSERT_FALSE(jpegBaselineSize(b.data(), 0, w, h));
+
+  b = jpegHead(0xC0, 300, 300);
+  b[0] = 0x00;  // no SOI
+  TEST_ASSERT_FALSE(jpegBaselineSize(b.data(), b.size(), w, h));
+
+  b = jpegHead(0xC0, 300, 0);  // width 0
+  TEST_ASSERT_FALSE(jpegBaselineSize(b.data(), b.size(), w, h));
+  b = jpegHead(0xC0, 0, 300);  // height 0
+  TEST_ASSERT_FALSE(jpegBaselineSize(b.data(), b.size(), w, h));
+  b = jpegHead(0xC0, 300, 4097);  // too wide
+  TEST_ASSERT_FALSE(jpegBaselineSize(b.data(), b.size(), w, h));
+
+  const uint8_t sosFirst[] = {0xFF, 0xD8, 0xFF, 0xDA, 0x00, 0x02};  // SOS before any SOF
+  TEST_ASSERT_FALSE(jpegBaselineSize(sosFirst, sizeof(sosFirst), w, h));
+}
+
 int main(int argc, char** argv) {
   (void)argc;
   (void)argv;
   UNITY_BEGIN();
   RUN_TEST(test_scale_choice);
+  RUN_TEST(test_baseline_size_read);
+  RUN_TEST(test_progressive_and_truncated_are_rejected);
   RUN_TEST(test_resample_identity);
   RUN_TEST(test_resample_average);
   RUN_TEST(test_resample_crops_to_square);
