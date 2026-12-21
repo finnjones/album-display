@@ -22,6 +22,8 @@ std::string idOfKey(std::string_view key) {
   snprintf(buf, sizeof buf, "phone:%08x", static_cast<unsigned>(h));
   return buf;
 }
+
+std::string_view nameOfKey(std::string_view key) { return key.substr(0, key.find('\n')); }
 }  // namespace
 
 bool parsePhoneMessage(std::string_view json, PhoneMessage& out) {
@@ -73,14 +75,15 @@ bool PhoneLink::onMessage(int64_t nowMs, const PhoneMessage& m) {
   }
   std::string key = albumKey(m.album, m.artist);
   const bool same = live(nowMs) && key == key_;
+  if (key != key_) left_ = nameOfKey(key_);
   linked_ = true;
   liveAtMs_ = nowMs;
   state_ = m.state;
   key_ = std::move(key);
   if (!same) {
-    // Spotify's original may be up already (play after a long pause): no picture then, only the check, since two
-    // albums can share a name.
-    const bool up = !onPanel_.empty() && key_.compare(0, key_.find('\n'), onPanel_) == 0;
+    // Spotify's original may be up already (play after a long pause): no picture then, only the check.
+    const bool up = key_ == onPanel_;
+    albumAtMs_ = nowMs;
     cover_ = up ? Cover::Settled : Cover::Open;
     check_ = Check::Due;
     checkAtMs_ = nowMs + (up ? CONFIRM_MS : NO_PICTURE_MS);
@@ -121,7 +124,7 @@ void PhoneLink::pictureNotWanted() {
 }
 
 bool PhoneLink::albumIs(std::string_view album) const {
-  return linked_ && key_.compare(0, key_.find('\n'), normalizeText(album)) == 0;
+  return linked_ && nameOfKey(key_) == normalizeText(album);
 }
 
 int64_t PhoneLink::checkDueAtMs(int64_t nowMs) const {
@@ -140,13 +143,17 @@ bool PhoneLink::checkDone() {
 }
 
 bool PhoneLink::lateAnswer(int64_t nowMs, std::string_view album) const {
-  return live(nowMs) && check_ != Check::None && !albumIs(album);
+  if (!live(nowMs) || albumIs(album)) return false;
+  if (check_ != Check::None) return true;
+  return !left_.empty() && nowMs - albumAtMs_ < BACKUP_PLAYING_MS && normalizeText(album) == left_;
 }
 
 void PhoneLink::spotifyAnswered(std::string_view album, bool shown) {
   const bool current = albumIs(album);
-  // An answer from before the phone's change is not remembered: the new album's picture may be waiting to be shown.
-  onPanel_ = shown && (!linked_ || current) ? normalizeText(album) : std::string();
+  // Spotify's artist is not known here, so only the phone's album is remembered, and kept while the display's own checks
+  // go on showing it. An answer from before the phone's change is not: the new album's picture may be waiting.
+  if (shown && current) onPanel_ = key_;
+  else if (!shown || linked_ || nameOfKey(onPanel_) != normalizeText(album)) onPanel_.clear();
   if (!shown || !current) return;
   cover_ = Cover::Settled;
   if (check_ == Check::Due) check_ = Check::None;

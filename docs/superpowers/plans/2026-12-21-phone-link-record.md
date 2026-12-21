@@ -80,13 +80,15 @@ Ruling (changed after the review): one Spotify check 20 s after the last skip. S
 Ruling (review): changes within 1.5 s of a song change are parts of it, so a title and an album arriving apart are not a skip.
 Ruling: for 15 s after a change whose cover comes from the phone, a Spotify answer for another album is not shown (a check that was already under way). Cost if wrong: none lasting, the next check shows it.
 
-## Release 13: the phone first (agreed with the owner)
+## Release 14: the phone first (agreed with the owner)
 
 The owner asked whether "phone for skips, Spotify otherwise" was the best pattern; the answer was to take every new cover from the phone and keep Spotify as check and backup, and the owner said to build it. Display only; the app's behaviour is unchanged.
 This replaces release 12's skip detection (15 s, 1.5 s parts) and the "can Spotify be asked within 5 s" rule: both only chose between the two sources. The web task no longer needs to know when Spotify is free.
 Ruling: one Spotify check per album, 20 s after the phone's picture. Reason: the phone may name the new album while it still has the old art (not seen, not ruled out), and Spotify's original is the better picture. Cost: about one request per album listened to, as before; a wrong picture stays about 20 s.
 Ruling: without a picture Spotify is asked 4 s after the album came, not at once: most pictures arrive within a second or two, and asking at once would cost a request per skip.
-Ruling: the first answer for another album is not shown, the re-check's is. A Spotify that is still behind therefore never replaces a right cover unless it is behind twice; a phone that is wrong is overruled after the re-check, or at the next backup check.
+Ruling: the first answer for another album is not shown, the re-check's is. Review: a re-check that still names the album the phone just left is not shown either (120 s). A phone that is wrong is overruled after the re-check, or at the next backup check.
 Ruling: while requests are kept to one a minute, the confirming check is left to the 2-minute backup if the phone's picture is up.
 Ruling: an album whose Spotify cover is already on the panel is not asked of the phone (play after a long pause would otherwise swap the same cover twice).
 Known: every album now causes two cover swaps and two flash writes (the phone's, then Spotify's) instead of one.
+Review (With fixes), fixed: the point above; an album counts as "already on the panel" only with the same artist.
+Parked: when the names differ and the first picture takes over 7 s, the cover swaps twice more (settling there could keep a wrong cover); a picture taken just before the next skip may show for a moment; two albums of the same name by different artists are still taken for one another in Spotify's answers (its artist is not parsed).

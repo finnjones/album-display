@@ -256,21 +256,46 @@ void test_spotifys_cover_settles_the_phones_album_only() {
   TEST_ASSERT_FALSE(l.onMessage(T0 + 1000, playing("The Album")));
 }
 
+void test_a_recheck_that_still_finds_the_album_just_left_is_not_shown() {
+  PhoneLink l;
+  l.onMessage(T0, playing("A"));
+  l.onMessage(T0 + 200000, playing("B"));
+  l.pictureTaken(T0 + 201000);
+  l.checkStarted(T0 + 221000);
+  l.checkDone();
+  TEST_ASSERT_TRUE(l.lateAnswer(T0 + 224000, "a"));    // Spotify is far behind: B's picture stays
+  TEST_ASSERT_FALSE(l.lateAnswer(T0 + 224000, "B (Deluxe)"));  // the names simply differ
+  TEST_ASSERT_TRUE(l.lateAnswer(T0 + 319999, "A"));
+  TEST_ASSERT_FALSE(l.lateAnswer(T0 + 320000, "A"));  // a backup check: the phone may be wrong after all
+}
+
 void test_an_album_whose_original_is_on_the_panel_needs_no_picture() {
   PhoneLink l;
-  l.spotifyAnswered("A", true);  // before the link: the display's own checks
-  TEST_ASSERT_FALSE(l.onMessage(T0, playing("a")));
-  TEST_ASSERT_EQUAL_INT64(T0 + 20000, l.checkDueAtMs(T0));  // two albums may share a name: still confirmed
-  // Paused for long, then play again.
-  TEST_ASSERT_FALSE(l.onMessage(T0 + 700000, playing("A")));
+  l.onMessage(T0, playing("A"));
+  l.spotifyAnswered("A", true);
+  // Paused for long, or the link gone for a while, then play again.
+  TEST_ASSERT_FALSE(l.onMessage(T0 + 700000, playing("a")));
+  TEST_ASSERT_EQUAL_INT64(T0 + 720000, l.checkDueAtMs(T0 + 700000));  // still confirmed
+  l.onMessage(T0 + 701000, msg(PhoneState::Gone, "A"));
+  l.spotifyAnswered("a", true);  // the display's own checks
+  TEST_ASSERT_FALSE(l.onMessage(T0 + 800000, playing("A")));
+  // Another artist's album of the same name is another album.
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 801000, playing("A", "Someone else")));
   // Another album's picture replaces it: from then on A is asked for again.
-  l.onMessage(T0 + 800000, playing("B"));
-  l.pictureTaken(T0 + 800500);
+  l.onMessage(T0 + 802000, playing("B"));
+  l.pictureTaken(T0 + 802500);
   TEST_ASSERT_TRUE(l.onMessage(T0 + 900000, playing("A")));
+}
+
+void test_a_cover_whose_artist_is_not_known_does_not_count() {
+  PhoneLink l;
+  l.spotifyAnswered("A", true);  // before the first message: Spotify's answer brings only the album's name here
+  TEST_ASSERT_TRUE(l.onMessage(T0, playing("A")));
 }
 
 void test_an_answer_not_on_the_panel_is_not_remembered_as_shown() {
   PhoneLink l;
+  l.onMessage(T0 - 700000, playing("A"));
   l.spotifyAnswered("A", true);
   l.spotifyAnswered("", false);  // nothing playing: the listening history may have changed the panel
   TEST_ASSERT_TRUE(l.onMessage(T0, playing("A")));
@@ -353,6 +378,8 @@ int main(int, char**) {
   RUN_TEST(test_the_first_answer_for_another_album_is_not_shown_the_second_is);
   RUN_TEST(test_spotifys_cover_settles_the_phones_album_only);
   RUN_TEST(test_an_album_whose_original_is_on_the_panel_needs_no_picture);
+  RUN_TEST(test_a_recheck_that_still_finds_the_album_just_left_is_not_shown);
+  RUN_TEST(test_a_cover_whose_artist_is_not_known_does_not_count);
   RUN_TEST(test_an_answer_not_on_the_panel_is_not_remembered_as_shown);
   RUN_TEST(test_readout);
   RUN_TEST(test_recheck_when_the_phones_check_finds_another_album);

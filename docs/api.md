@@ -172,7 +172,7 @@ stays at the old number.
 ## Phone link
 
 The Android app follows Spotify's media session on the phone and tells the display when the song changes, so the
-cover of a new album comes from the phone first; Spotify confirms it and is the backup (release 13; before that the
+cover of a new album comes from the phone first; Spotify confirms it and is the backup (release 14; before that the
 display asked Spotify first). Both routes need `X-Device-Key`. The design is
 `docs/superpowers/specs/2026-12-21-phone-link-design.md`. Spotify's package only, home Wi-Fi only, and off in the app
 until switched on.
@@ -211,7 +211,8 @@ fields may be left out. Reply `200 {"cover":"send"}` when the display wants the 
 - Until that check has been answered, an answer for another album than the phone's (by name, compared as above) is not
   shown: Spotify's Web API is often behind the phone. If the check itself finds another album, the display makes one
   re-check 3,000 ms after that check's request went out (never during a hold, never sooner than the floor), and shows
-  its answer whatever its name. If the phone has moved on meanwhile there is no re-check: the new album has its own.
+  its answer, unless that is the album the phone just left: then Spotify is still behind, and it is not shown for
+  120,000 ms after the change. If the phone has moved on meanwhile there is no re-check: the new album has its own.
 - Messages and pictures never cause a Spotify request by themselves; skipping through a playlist, during a hold or not,
   only moves the one check.
 - With the panel off the message is still recorded (the album and the live window stay right) but nothing is

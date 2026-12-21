@@ -15,7 +15,8 @@
 //   original up, and corrects a phone that sent the previous album's art), or NO_PICTURE_MS after the album came when
 //   there is no picture yet. A new album replaces the check of the one before, so a burst of skips gets one.
 // - Until that check has answered, an answer for another album than the phone's is not shown: Spotify's Web API is often
-//   behind the phone. The re-check's answer (PhoneRecheck) is shown whatever its name, as is every backup check after.
+//   behind the phone. The re-check's answer (PhoneRecheck) is shown, as is every backup check's after it, except that
+//   the album the phone just left is not shown for BACKUP_PLAYING_MS: Spotify is still behind then.
 // - Besides that, while live, Spotify is checked every BACKUP_PLAYING_MS playing, BACKUP_PAUSED_MS paused.
 enum class PhoneState : uint8_t { Playing, Paused, Stopped, Gone };
 
@@ -78,7 +79,9 @@ class PhoneLink {
   enum class Check : uint8_t { None, Due, UnderWay };  // the album's Spotify check
   Check check_ = Check::None;
   int64_t checkAtMs_ = 0;  // when it is due
-  std::string onPanel_;    // name of the album whose Spotify cover is on the panel; empty: none, or not known
+  int64_t albumAtMs_ = 0;  // when key_ came
+  std::string left_;       // name of the phone's album before key_; empty: none
+  std::string onPanel_;    // key of the album whose Spotify cover is on the panel; empty: none, or not known
   uint32_t messages_ = 0, pictures_ = 0;
 };
 
