@@ -162,6 +162,9 @@ class ClockViewModelTest {
         val deadline = System.currentTimeMillis() + 5000
         while (putsInFlight.get() == 0 && System.currentTimeMillis() < deadline) Thread.sleep(5)
         val job = onVm { v.setHour24(true) }
+        // give a (wrongly) unserialised second save the chance to reach the display while the first is held
+        val overlap = System.currentTimeMillis() + 500
+        while (putsInFlight.get() < 2 && System.currentTimeMillis() < overlap) Thread.sleep(5)
         gate.countDown()
         runBlocking { withTimeout(5000) { job.join() } }
         v.await { it != null && it.hour24 && it.brightness == 70 }
