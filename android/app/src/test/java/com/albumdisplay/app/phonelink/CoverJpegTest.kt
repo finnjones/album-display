@@ -9,30 +9,30 @@ class CoverJpegTest {
     private fun bytes(n: Int) = ByteArray(n)
 
     @Test
-    fun firstTryIs300At92() {
+    fun firstTryIs128At92() {
         val calls = mutableListOf<Pair<Int, Int>>()
         pickCoverJpeg(640) { s, q -> calls += s to q; bytes(100) }
-        assertEquals(listOf(300 to 92), calls)
+        assertEquals(listOf(128 to 92), calls)
     }
 
     @Test
     fun stepsQualityDownUntilItFits() {
-        val r = pickCoverJpeg(640) { _, q -> bytes(if (q == 92) 25_000 else if (q == 86) 19_000 else 1) }
-        assertEquals(19_000, r!!.size)
+        val r = pickCoverJpeg(640) { _, q -> bytes(if (q == 92) 9_000 else if (q == 86) 7_000 else 1) }
+        assertEquals(7_000, r!!.size)
     }
 
     @Test
     fun exactLimitFits() {
-        assertEquals(20_480, pickCoverJpeg(640) { _, _ -> bytes(20_480) }!!.size)
+        assertEquals(8_192, pickCoverJpeg(640) { _, _ -> bytes(8_192) }!!.size)
     }
 
     @Test
-    fun fallsBackTo200WhenNothingFitsAt300() {
+    fun fallsBackTo64WhenNothingFitsAt128() {
         val calls = mutableListOf<Pair<Int, Int>>()
-        val r = pickCoverJpeg(640) { s, q -> calls += s to q; bytes(if (s == 200 && q == 74) 100 else 30_000) }
+        val r = pickCoverJpeg(640) { s, q -> calls += s to q; bytes(if (s == 64 && q == 74) 100 else 30_000) }
         assertEquals(100, r!!.size)
         assertEquals(
-            listOf(300 to 92, 300 to 86, 300 to 80, 300 to 74, 200 to 92, 200 to 86, 200 to 80, 200 to 74), calls
+            listOf(128 to 92, 128 to 86, 128 to 80, 128 to 74, 64 to 92, 64 to 86, 64 to 80, 64 to 74), calls
         )
     }
 
@@ -42,7 +42,7 @@ class CoverJpegTest {
         val calls = mutableListOf<Pair<Int, Int>>()
         val r = pickCoverJpeg(640) { s, q -> calls += s to q; bytes(if (q == 92) 0 else 500) }
         assertEquals(500, r!!.size)
-        assertEquals(listOf(300 to 92, 300 to 86), calls)
+        assertEquals(listOf(128 to 92, 128 to 86), calls)
     }
 
     @Test
@@ -58,22 +58,32 @@ class CoverJpegTest {
     @Test
     fun smallSourceIsNeverUpscaled() {
         val sides = mutableListOf<Int>()
-        pickCoverJpeg(120) { s, _ -> sides += s; bytes(100) }
-        assertEquals(listOf(120), sides)
+        pickCoverJpeg(60) { s, _ -> sides += s; bytes(100) }
+        assertEquals(listOf(60), sides)
     }
 
     @Test
     fun smallSourceNeverRetriesAtTheSameSide() {
         val sides = mutableListOf<Int>()
-        assertNull(pickCoverJpeg(120) { s, _ -> sides += s; bytes(30_000) })
-        assertTrue(sides.all { it == 120 } && sides.size == 4)
+        assertNull(pickCoverJpeg(60) { s, _ -> sides += s; bytes(30_000) })
+        assertTrue(sides.all { it == 60 } && sides.size == 4)
     }
 
     @Test
-    fun source250TriesOnly200Second() {
+    fun source100TriesOnly64Second() {
         val sides = mutableListOf<Int>()
-        pickCoverJpeg(250) { s, _ -> sides += s; bytes(30_000) }
-        assertEquals(listOf(250, 250, 250, 250, 200, 200, 200, 200), sides)
+        pickCoverJpeg(100) { s, _ -> sides += s; bytes(30_000) }
+        assertEquals(listOf(100, 100, 100, 100, 64, 64, 64, 64), sides)
+    }
+
+    @Test
+    fun scalesDownInHalvesThenTheRest() {
+        assertEquals(listOf(320, 160, 128), downscaleSides(640, 128))
+        assertEquals(listOf(150, 128), downscaleSides(300, 128))
+        assertEquals(listOf(128), downscaleSides(256, 128))
+        assertEquals(listOf(128), downscaleSides(200, 128))
+        assertEquals(emptyList<Int>(), downscaleSides(128, 128))
+        assertEquals(emptyList<Int>(), downscaleSides(60, 64))
     }
 
     @Test

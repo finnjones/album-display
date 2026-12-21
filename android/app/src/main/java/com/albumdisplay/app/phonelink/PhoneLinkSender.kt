@@ -7,13 +7,14 @@ import com.albumdisplay.app.data.DeviceStore
 import com.albumdisplay.app.data.DisplayFinder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.onTimeout
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.concurrent.atomic.AtomicLong
 
 /** The display's limit on a message is 2,048 bytes; album and artist are sent as they are, the title is cut to this. */
 const val TITLE_MAX_CHARS = 200
@@ -38,49 +39,69 @@ fun DisplayApi.asPhoneLinkApi(): PhoneLinkApi = object : PhoneLinkApi {
 /**
  * Posts phone messages to the saved display, one at a time, over the phone's Wi-Fi ([wifi]; null: no Wi-Fi, nothing
  * is sent). No queue: the newest item that has not started yet replaces an older one. Sends nothing while the phone
- * link is off, except the one "gone" of [switchedOff]. A failed send is dropped (the next change sends again).
- * A message's cover runs only when the display asks for the picture.
+ * link is off, except the one "gone" of [switchedOff]. A message's cover runs only when the display asks for the
+ * picture.
+ *
+ * The newest message is followed up by sending it again, so a cover that got lost is asked for again without waiting
+ * for the next song. Anything newer replaces the follow-up at once.
+ * - It failed (no Wi-Fi, no answer, the picture refused or not there yet): after [FAILED_MS]. A picture the display
+ *   still lacks while the song plays goes on at the last step; everything else ends there.
+ * - It went through for a new album: after [CONFIRM_MS]. The display may have answered "no" because it was about to ask
+ *   Spotify, and Spotify may then have told it to wait. Songs of an album that went through need no follow-up.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class PhoneLinkSender(
     private val store: DeviceStore,
     private val finder: DisplayFinder,
     private val wifi: () -> WifiLink?,
     private val clock: () -> Long,
-    private val pause: suspend (Long) -> Unit = { delay(it) },
     scope: CoroutineScope,
 ) {
-    private sealed interface Item { val seq: Long }
-    private class Message(override val seq: Long, val message: PhoneMessage, val cover: () -> ByteArray?) : Item
-    private class CoverOnly(
-        override val seq: Long, val album: String, val artist: String, val cover: () -> ByteArray?,
-    ) : Item
-    private class Gone(override val seq: Long, val message: PhoneMessage) : Item
+    private sealed interface Item
+    private class Message(
+        val message: PhoneMessage, val cover: () -> ByteArray?, val failures: Int = 0, val confirms: Int = 0,
+    ) : Item {
+        val key = message.album + "\n" + message.artist
+    }
+    private class CoverOnly(val album: String, val artist: String, val cover: () -> ByteArray?) : Item
+    private class Gone(val message: PhoneMessage) : Item
+
+    /** Send [item] again [afterMs] from now, unless something newer comes first. */
+    private class FollowUp(val afterMs: Long, val item: Message)
+
+    private enum class Outcome { Dropped, MessageFailed, PictureFailed, Through }
 
     private val pending = Channel<Item>(Channel.CONFLATED)
-    private val queued = AtomicLong()  // seq of the newest item handed in
+    private var throughKey: String? = null  // the album whose message went through and was confirmed
     private var lastLookupMs: Long? = null
     @Volatile private var sentSinceOn = false  // the display took a message since the switch went on
 
     init {
         scope.launch {
-            for (p in pending) {
-                try {
-                    process(p)
+            var next: FollowUp? = null
+            while (true) {
+                val waiting = next
+                val item = if (waiting == null) pending.receive() else select<Item> {
+                    pending.onReceive { it }
+                    onTimeout(waiting.afterMs) { waiting.item }
+                }
+                next = try {
+                    process(item, waiting)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    // Dropped; the next change sends again.
+                    null  // Dropped; the next change sends again.
                 } catch (e: OutOfMemoryError) {
-                    // Same: the phone link never takes the app down.
+                    null  // Same: the phone link never takes the app down.
                 }
             }
         }
     }
 
-    fun send(m: PhoneMessage, cover: () -> ByteArray?) = enqueue { Message(it, m, cover) }
+    fun send(m: PhoneMessage, cover: () -> ByteArray?) = enqueue(Message(m, cover))
 
     /** The picture for [album] / [artist] alone, for a display that asked before the phone had it ([LateCover]). */
-    fun sendCover(album: String, artist: String, cover: () -> ByteArray?) = enqueue { CoverOnly(it, album, artist, cover) }
+    fun sendCover(album: String, artist: String, cover: () -> ByteArray?) = enqueue(CoverOnly(album, artist, cover))
 
     /** The switch went on: from now on, switching off says "gone" only if a message has been taken since. */
     fun switchedOn() {
@@ -91,61 +112,93 @@ class PhoneLinkSender(
      * The switch went off: one "gone" with [last]'s fields, so the display returns to its own schedule at once,
      * but only if the display took a message since the switch went on. Sent although the switch is off.
      */
-    fun switchedOff(last: PhoneMessage) = enqueue { Gone(it, last.copy(state = "gone")) }
+    fun switchedOff(last: PhoneMessage) = enqueue(Gone(last.copy(state = "gone")))
 
-    private fun enqueue(make: (Long) -> Item) {
-        pending.trySend(make(queued.incrementAndGet()))
+    private fun enqueue(item: Item) {
+        pending.trySend(item)
     }
 
-    private suspend fun process(p: Item) {
-        when (p) {
-            is Message -> if (store.phoneLinkOn.first()) message(p.seq, p.message, p.cover)
-            is Gone -> {
-                val sent = sentSinceOn
-                sentSinceOn = false
-                if (sent) message(p.seq, p.message, null)
-            }
-            is CoverOnly -> {
-                if (!store.phoneLinkOn.first()) return
-                val link = wifi() ?: return
-                val saved = store.saved.first() ?: return
-                postCover(link.api(DisplayApi.baseUrl(saved.host), saved.deviceKey), p.seq, p.album, p.artist, p.cover)
+    /** Sends [p]; returns what to send again and when. [waiting]: the follow-up that was due when [p] came. */
+    private suspend fun process(p: Item, waiting: FollowUp?): FollowUp? = when (p) {
+        is Message ->
+            if (store.phoneLinkOn.first()) followUp(p, message(p.message, p.cover)) else null
+        is Gone -> {
+            val sent = sentSinceOn
+            sentSinceOn = false
+            throughKey = null
+            if (sent) message(p.message, null)
+            null
+        }
+        is CoverOnly -> {
+            val link = wifi()
+            val saved = store.saved.first()
+            if (!store.phoneLinkOn.first() || link == null || saved == null) {
+                waiting
+            } else {
+                val api = link.api(DisplayApi.baseUrl(saved.host), saved.deviceKey)
+                val outcome = postCover(api, p.album, p.artist, p.cover)
+                val m = waiting?.item
+                if (m != null && m.message.album == p.album && m.message.artist == p.artist) followUp(m, outcome)
+                else waiting
             }
         }
     }
 
-    private suspend fun message(seq: Long, m: PhoneMessage, cover: (() -> ByteArray?)?) {
-        val link = wifi() ?: return
-        val saved = store.saved.first() ?: return
+    private fun followUp(m: Message, outcome: Outcome): FollowUp? {
+        val playing = m.message.state == "playing"
+        return when (outcome) {
+            Outcome.Dropped -> null
+            Outcome.MessageFailed, Outcome.PictureFailed -> {
+                throughKey = null
+                val goesOn = outcome == Outcome.PictureFailed && playing
+                if (m.failures >= FAILED_MS.size && !goesOn) null
+                else FollowUp(
+                    FAILED_MS[minOf(m.failures, FAILED_MS.size - 1)],
+                    Message(m.message, m.cover, m.failures + 1, m.confirms),
+                )
+            }
+            Outcome.Through -> when {
+                !playing && m.message.state != "paused" -> {
+                    throughKey = null
+                    null
+                }
+                m.key == throughKey -> null
+                m.confirms >= CONFIRM_MS.size -> {
+                    throughKey = m.key
+                    null
+                }
+                else -> FollowUp(CONFIRM_MS[m.confirms], Message(m.message, m.cover, m.failures, m.confirms + 1))
+            }
+        }
+    }
+
+    private suspend fun message(m: PhoneMessage, cover: (() -> ByteArray?)?): Outcome {
+        val saved = store.saved.first() ?: return Outcome.Dropped
+        val link = wifi() ?: return Outcome.MessageFailed
         val msg = m.copy(title = clipTitle(m.title))
         var api = link.api(DisplayApi.baseUrl(saved.host), saved.deviceKey)
         var reply = api.nowPlaying(msg)
         if (reply is ApiResult.Unreachable) {
-            val host = lookUp(saved.name) ?: return
+            val host = lookUp(saved.name) ?: return Outcome.MessageFailed
             if (host != saved.host) store.save(saved.copy(host = host))
             api = link.api(DisplayApi.baseUrl(host), saved.deviceKey)
             reply = api.nowPlaying(msg)
         }
-        if (reply !is ApiResult.Ok) return
+        if (reply is ApiResult.Unauthorized || reply is ApiResult.BadRequest) return Outcome.Dropped
+        if (reply !is ApiResult.Ok) return Outcome.MessageFailed
         store.savePhoneLinkSent(clock())
-        if (cover == null) return  // the "gone" of switching off
+        if (cover == null) return Outcome.Through  // the "gone" of switching off
         sentSinceOn = true
-        if (reply.value) postCover(api, seq, msg.album, msg.artist, cover)
+        return if (reply.value) postCover(api, msg.album, msg.artist, cover) else Outcome.Through
     }
 
-    /** A 503 is tried once more after [RETRY_MS], only if the switch is still on, Wi-Fi is still there and nothing newer waits. */
-    private suspend fun postCover(api: PhoneLinkApi, seq: Long, album: String, artist: String, cover: () -> ByteArray?) {
+    private suspend fun postCover(api: PhoneLinkApi, album: String, artist: String, cover: () -> ByteArray?): Outcome {
         val jpeg = try {
             cover()
         } catch (e: OutOfMemoryError) {
             null
-        } ?: return
-        val posted = api.phoneCover(jpeg, album, artist)
-        if (posted is ApiResult.Refused && posted.code == 503) {
-            pause(RETRY_MS)
-            if (!store.phoneLinkOn.first() || wifi() == null || queued.get() != seq) return
-            api.phoneCover(jpeg, album, artist)
-        }
+        } ?: return Outcome.PictureFailed
+        return if (api.phoneCover(jpeg, album, artist) is ApiResult.Ok) Outcome.Through else Outcome.PictureFailed
     }
 
     /** The display's new host by its saved name, or null; at most once per [LOOKUP_GAP_MS], like a failed look-up. */
@@ -160,7 +213,8 @@ class PhoneLinkSender(
     }
 
     private companion object {
-        const val RETRY_MS = 5000L
+        val FAILED_MS = longArrayOf(5_000, 15_000, 30_000, 60_000, 120_000)
+        val CONFIRM_MS = longArrayOf(15_000, 45_000)  // the first after the display's CHECK_MS (14 s)
         const val LOOKUP_GAP_MS = 600_000L
         const val DISCOVERY_MS = 10_000L
     }
