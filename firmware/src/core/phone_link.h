@@ -8,8 +8,9 @@
 // Arduino. Times: nowMs is monotonic ms from the device's own clock.
 //
 // - The link is live for LIVE_MS after the last playing/paused message; stopped and gone end it at once.
-// - A message whose album and artist (case ignored, spaces collapsed) match the phone's previous message is
-//   nothing. A new album asks for a Spotify check if one may go out within SOON_MS, else for the phone's picture.
+// - A new album (album and artist, case ignored, spaces collapsed) asks for a Spotify check if one may go out within
+//   SOON_MS, else for the phone's picture. Later messages for the same album ask again until its cover is settled:
+//   Spotify's answer was for it, or the phone's picture was taken. A check under way gets CHECK_MS to answer.
 // - While live the display checks Spotify only as a backup: every BACKUP_PLAYING_MS playing, BACKUP_PAUSED_MS paused.
 enum class PhoneState : uint8_t { Playing, Paused, Stopped, Gone };
 
@@ -37,6 +38,7 @@ class PhoneLink {
   static constexpr int64_t LIVE_MS = 600000;
   static constexpr uint32_t BACKUP_PLAYING_MS = 120000, BACKUP_PAUSED_MS = 300000;
   static constexpr int64_t SOON_MS = 5000;
+  static constexpr int64_t CHECK_MS = 14000;  // SOON_MS, the check, its re-check; below the app's first follow-up (15 s)
 
   // spotifyFreeAtMs: earliest moment a Spotify check may go out (INT64_MAX: not at all).
   PhoneAction onMessage(int64_t nowMs, const PhoneMessage& m, int64_t spotifyFreeAtMs);
@@ -44,8 +46,18 @@ class PhoneLink {
   uint32_t backupMs(int64_t nowMs) const;  // 0 when not live
   // A picture is acceptable only for the album last answered with SendPicture and still the phone's latest.
   bool pictureWanted(std::string_view album, std::string_view artist) const;
-  void pictureTaken();  // counts it; no more wanted until the next SendPicture
-  void pictureNotWanted();  // the answer was forced to "no" (panel off): no picture is wanted until the next SendPicture
+  void pictureTaken();  // counts it; the album is settled
+  void pictureFailed(std::string_view id);  // the picture taken with this phoneCoverId could not be shown: ask again
+  void pictureNotWanted();  // the answer was forced to "no" (panel off): nothing is wanted until the next message
+  // Which ask is the latest; read before a check and handed to checkAnswered, so an answer never settles an album the
+  // phone reported after that check began.
+  uint32_t ask() const { return ask_; }
+  // Spotify answered the check and its re-check for another album: ask once more at the next message; the second time
+  // the names simply differ and the album is settled. An album waiting for the phone's picture goes on waiting.
+  void checkAnswered(uint32_t ask);
+  bool albumIs(std::string_view album) const;  // the phone's latest album, by name, while linked
+  void albumShown(std::string_view album);     // Spotify's answer for this album is on the panel: settled if the phone's
+  void spotifyCoverFailed(std::string_view album);  // it is not (download, decode): the phone's picture from now on
   PhoneLinkReadout readout(int64_t nowMs) const;
 
  private:
@@ -55,12 +67,19 @@ class PhoneLink {
   int64_t liveAtMs_ = 0;
   PhoneState state_ = PhoneState::Gone;
   std::string key_;  // the phone's latest album+artist key while linked
-  bool wanted_ = false;
+  // The phone's album: its cover is up (or nothing more can be done), a check is under way, the phone's picture is
+  // awaited, or nothing is under way and the cover is still missing.
+  enum class Cover : uint8_t { Settled, Checking, Picture, Open };
+  Cover cover_ = Cover::Settled;
+  int64_t checkAtMs_ = 0;  // when Checking began
+  uint32_t ask_ = 0;
+  uint8_t otherAnswers_ = 0;    // checkAnswered calls for this album
+  bool spotifyFailed_ = false;  // Spotify's cover for this album could not be shown
   uint32_t messages_ = 0, pictures_ = 0;
 };
 
 // A check the phone asked for may still find the old song: the phone saw the album change before Spotify's Web API
-// did. If that check's answer leaves the shown cover unchanged, one re-check goes out RECHECK_MS after that check's
+// did, or answered with an album skipped past. If that check's answer is not for the phone's album, one re-check goes out RECHECK_MS after that check's
 // request went out, never during a hold and never sooner than the limit keeper's floor. At most one re-check per
 // check the phone asked for; the re-check itself is an ordinary check.
 class PhoneRecheck {
@@ -70,9 +89,9 @@ class PhoneRecheck {
   void asked() { asked_ = true; }  // the next check is the phone's
   bool pending() const { return asked_; }
   // After every check cycle. checkStartMs: when its currently-playing request went out. answered: it got a
-  // currently-playing answer. coverChanged: the shown cover id changed during the cycle. heldMs: the limit keeper's
+  // currently-playing answer. current: that answer was for the phone's latest album. heldMs: the limit keeper's
   // hold left now. lastRequestMs, floorMs: as for notBeforeFloor. Returns when the re-check may go out, or -1 for none.
-  int64_t afterCheck(int64_t checkStartMs, bool answered, bool coverChanged, uint32_t heldMs, int64_t lastRequestMs,
+  int64_t afterCheck(int64_t checkStartMs, bool answered, bool current, uint32_t heldMs, int64_t lastRequestMs,
                      uint32_t floorMs);
 
  private:

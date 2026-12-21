@@ -60,3 +60,14 @@ Ruling: final fix wave includes F1 one re-check after a phone-asked check finds 
 Fix wave: done (commits 89db2de..caa03b8: b644ed4, e31846c, caa03b8). F9/F10 supersede R7. Re-review dispatched (opus).
 Re-review: Clean (all F1–F12 fixed; F8 partly — channel eviction edge).
 Ruling: parked residual minors from the re-review (cover-only item and a message evict each other in the conflated channel; "one re-check" log line printed when not adopted; re-check mark survives a cycle exception; re-check not gated on extrasAllowed; VPN over Wi-Fi may be picked as the Wi-Fi route; LateCover re-arm stretches the 10-min window; spec line 73 still says unmetered) — no second fix wave per process; all rare and self-healing — cost if wrong: a lost "stopped" keeps 2-min backups up to 10 min; a misleading log line during check 11.
+
+## Release 12: covers that got stuck (reported by the owner after release 11)
+
+During a hold the cover stayed on an old album however often the owner skipped. Not seen directly in a log; from the code and the memory figures the owner had sent (largest block 17 to 24 KB):
+- A 300 px picture (15 to 20 KB) plus the 8 KB spare needs a 23 to 28 KB block: often refused with 503. Now 128 px and at most 8 KB. Simulated on two pictures, 128 px is also closer to an ideal 64 px cover than 300 px.
+- A new album was marked as handled when it was asked for, not when its cover came. A refused picture, or a check answered with a 429, was never asked for again on the same album. Now it stays open until settled.
+- A check that found an album skipped past counted as "the new cover" and got no re-check. Now Spotify's album name is compared with the phone's.
+Ruling: Spotify's album name is compared after all (the design avoids it, as spellings can differ), but only to choose the re-check and to settle early; a lasting mismatch costs up to three extra checks per album change, then the album is settled.
+Ruling: the app's follow-ups replace its single 503 retry; they never cause a Spotify request by themselves beyond what the display's limit keeper allows.
+Review (one commit, With fixes), fixed: a re-check no longer settles an album waiting for the phone's picture; going back to an album confirms it again; a Spotify cover that cannot be shown asks for the phone's picture; a late cover no longer replaces an unsent message; two stale answers in a row get one more check.
+Parked: `albumIs` compares album names only (Spotify's artist is not parsed), so two albums with the same name can be confused until the next backup check.

@@ -77,7 +77,9 @@ SpotifyLimit gLimit;     // Spotify's holds, the ramp after them, and the hourly
 uint32_t gApiCounted = 0;  // SpotifyService::apiRequests() already passed to gLimit
 bool gChecked = false;     // the last cycle got a currently-playing answer
 int64_t gCheckStartMs = -1;  // when the last cycle's currently-playing request went out
-PhoneRecheck gPhoneRecheck;  // one re-check when the phone's check still finds the old cover
+PhoneRecheck gPhoneRecheck;  // one re-check when the phone's check finds another album than the phone's
+std::string gAnswerAlbum;    // album of the last currently-playing answer; only read when gChecked
+bool gAnswerShown = false;   // that answer's cover is on the panel, or it has none
 
 #if HOLD_SPOTIFY_CONNECTION
 std::atomic<bool> gShowRunning{false};  // set by the main loop; read on every pass (each at most 1 s apart)
@@ -291,7 +293,7 @@ void fetchCover(const NowPlaying& np, bool fromHistory) {
 
 // A picture from the phone, taken by the web task while the display could not ask Spotify. Shown through the same
 // path as Spotify's covers; its id ("phone:...") differs from any Spotify id, so the next Spotify answer replaces it.
-// Failures keep the old cover and are only logged: the owner sees no error for the phone's picture, and the Spotify
+// Failures keep the old cover, are logged, and the phone is asked again at its next message: the owner sees no error for the phone's picture, and the Spotify
 // cover bookkeeping (undecodable / failed download ids, their errors) is left alone.
 void applyPhonePicture() {
   std::vector<uint8_t> jpeg;
@@ -313,6 +315,8 @@ void applyPhonePicture() {
       if (!jpegBaselineSize(jpeg.data(), jpeg.size(), w, h) || !showJpeg(jpeg, w, id, album, 0)) {
         Serial.printf("phone: picture %s (%u B) did not decode; keeping the old cover\n", id.c_str(),
                       (unsigned)bytes);
+        StateLock lock(*gS);
+        gS->phone.pictureFailed(id);
         return;
       }
     }
@@ -321,6 +325,8 @@ void applyPhonePicture() {
   } catch (const std::exception& e) {
     Serial.printf("phone: picture %s (%u B) failed (%s); keeping the old cover | heap8 %u\n", id.c_str(),
                   (unsigned)bytes, e.what(), (unsigned)heap8());
+    StateLock lock(*gS);
+    if (id != gShownId) gS->phone.pictureFailed(id);
   }
 }
 
@@ -414,6 +420,8 @@ void cycle() {
   gRecent.onNowPlaying(r);
   if (!handle(r, true)) return;
   gSchedule.onReply(start, end, r.np);
+  gAnswerAlbum = r.np.title;
+  gAnswerShown = !r.np.hasCover || r.np.coverId == gShownId;
   gChecked = true;
   if (gRecent.due()) callRecent();
 }
@@ -648,16 +656,24 @@ void taskMain(void*) {
       // While the cycle runs, the phone is answered as if its request had already gone out (the floor counts from
       // it); the next pass publishes the real value.
       publishFreeAt(notBeforeFloor(now, now, gLimit.floorMs(now)));
-      const std::string shownBefore = gShownId;
+      uint32_t ask;
+      {
+        StateLock lock(*gS);
+        ask = gS->phone.ask();
+      }
       cycle();
       publishLink();
       // A show or an upload that began during this poll: do not keep the session through the wait below.
       if (showRunning() || ota::uploading()) gTransport.closeHeld();
       const int64_t after = nowMs64();
       uint32_t backupMs;
+      bool current;  // Spotify's answer was for the phone's latest album
       {
         StateLock lock(*gS);
         backupMs = gS->phone.backupMs(after);
+        current = gChecked && gS->phone.albumIs(gAnswerAlbum);
+        if (current && gAnswerShown) gS->phone.albumShown(gAnswerAlbum);
+        if (current && !gAnswerShown) gS->phone.spotifyCoverFailed(gAnswerAlbum);
       }
       const char* why;
       inBackoff = false;
@@ -686,9 +702,9 @@ void taskMain(void*) {
         nextPollAt = after + PollSchedule::PLAYING_MS;  // no answer and no error: an update began, or a hold
         why = "none";
       }
-      // The phone's check still found the old cover (Spotify had not caught up): one re-check 3 s after it went out.
+      // The phone's check found another album (Spotify had not caught up): one re-check 3 s after it went out.
       const bool phoneAsked = gPhoneRecheck.pending();
-      const int64_t recheckAt = gPhoneRecheck.afterCheck(gCheckStartMs, gChecked, gShownId != shownBefore,
+      const int64_t recheckAt = gPhoneRecheck.afterCheck(gCheckStartMs, gChecked, current,
                                                          gLimit.holdRemainingMs(after), gLastRequestMs,
                                                          gLimit.floorMs(after));
       if (recheckAt >= 0 && recheckAt < nextPollAt) {
@@ -697,14 +713,19 @@ void taskMain(void*) {
       }
       if (recheckDue && gChecked) {
         Serial.printf("spotify: the phone's re-check found %s %s\n",
-                      gShownId != shownBefore ? "the new cover" : "the old cover again", gShownId.c_str());
+                      current ? "the new cover" : "another album again", gShownId.c_str());
+        // At most one more check for this album: the names may simply differ. The backup checks go on.
+        if (!phoneAsked) {
+          StateLock lock(*gS);
+          gS->phone.checkAnswered(ask);
+        }
       }
       recheckDue = false;
       if (phoneAsked && gChecked) {
-        if (gShownId != shownBefore) {
+        if (current) {
           Serial.printf("spotify: the phone's check found the new cover %s\n", gShownId.c_str());
         } else {
-          Serial.printf("spotify: the phone's check found the old cover %s; %s\n", gShownId.c_str(),
+          Serial.printf("spotify: the phone's check found another album, cover %s; %s\n", gShownId.c_str(),
                         recheckAt >= 0 ? "one re-check" : "no re-check during a hold");
         }
       }

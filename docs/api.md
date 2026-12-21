@@ -195,14 +195,21 @@ fields may be left out. Reply `200 {"cover":"send"}` when the display wants the 
   minutes end it; then release 10's checking schedule is back at once.
 - An album change is judged against the phone's previous message only (not Spotify's text), comparing album and
   artist with case ignored and leading, trailing and repeated spaces collapsed. While the link is live, the same
-  album again, including a skip within it or the same metadata sent twice, is nothing: no check, `{"cover":"no"}`.
+  album again, including a skip within it or the same metadata sent twice, is nothing once its cover is settled: no
+  check, `{"cover":"no"}`. Settled means Spotify's answer was for that album and its cover is up, the checks the
+  phone asked for were answered with another album's name four times (two checks, each with its re-check: the names
+  simply differ), or the phone's picture was taken. Until then every message for the
+  album is decided afresh by the two rules below (release 12), so a refused or lost picture, or a check that ended in
+  a 429, is asked for again. A check under way gets 14,000 ms to answer first. A taken picture that could not be shown
+  opens the album again. When Spotify's own cover for the album does not download or decode, the display asks for the
+  phone's picture even if Spotify could be asked.
   Once the link has ended (10 quiet minutes, `stopped` or `gone`), the next `playing` or `paused` message counts as
   a new album, even for the same album.
 - A different album, and a Spotify check can go out within 5 s (the earliest allowed moment, counting a hold, an
   error backoff and the limit keeper's floor, is at most 5 s away): the display checks Spotify as soon as that is
   allowed, and answers `{"cover":"no"}`. The cover comes from Spotify as usual. Such a check is counted by the limit
   keeper like any other. The phone often sees the change before Spotify's Web API does: if that check's answer
-  leaves the cover unchanged, the display makes one re-check 3,000 ms after that check's request went out (never
+  is for another album than the phone's (by name, compared as above), the display makes one re-check 3,000 ms after that check's request went out (never
   during a hold, never sooner than the limit keeper's floor allows; at most one per check the phone asked for).
   While a check is under way the display answers as if that request had already gone out, so the floor counts
   from it.
@@ -218,8 +225,10 @@ fields may be left out. Reply `200 {"cover":"send"}` when the display wants the 
 
 The picture for the album last answered with `{"cover":"send"}`. Headers: `X-Device-Key`, `Content-Length` (exact;
 needed), `X-Album` and `X-Artist` (the album and artist from the message, URL-encoded UTF-8). Body: a baseline JPEG
-(`application/octet-stream`). The phone sends the media session's album art, longer side at most 300 px (never
-scaled up), quality 92 stepping down by 6 to no lower than 74 until it fits 20,480 bytes, then 200 px at 92 to 74;
+(`application/octet-stream`). The phone sends the media session's album art, longer side at most 128 px (never
+scaled up; twice the panel, so the display halves it exactly), quality 92 stepping down by 6 to no lower than 74 until
+it fits 8,192 bytes, then 64 px at 92 to 74 (release 11's app sent up to 300 px and 20,480 bytes, which often did not
+fit in the display's largest free block);
 if it still does not fit, nothing is sent. Reply `204` (no body) when taken. The display decodes it and shows it
 through the same path as Spotify's covers (one clean swap, saved to flash). Its cover id is `phone:` plus 8
 lower-case hex digits (FNV-1a 32 of the album, a newline and the artist, each normalised as above). The next
@@ -237,15 +246,21 @@ message for another album, when the phone link is switched off, or after 10 minu
 | `400` | `invalid body` | `Content-Length` missing, not a number or 0 |
 | `401` | `unauthorized` | Wrong or missing `X-Device-Key` |
 | `408` | `too slow` | The whole upload took longer than 5,000 ms |
-| `409` | `not wanted` | The link is not live, or the display did not ask for this album (it is not the one last answered with `send`, the phone has moved on, or its picture was already taken). A second upload for the same album gets this |
+| `409` | `not wanted` | The link is not live, or the display did not ask for this album (it is not the one last answered with `send`, the phone has moved on, its picture was already taken, or Spotify's cover came first). A second upload for the same album gets this |
 | `413` | `too large` | `Content-Length` over 20,480 bytes |
 | `415` | `not a baseline jpeg` | Not a baseline JPEG: the width is read from the file's own header (SOF0 only; progressive and anything else is refused), or the body is not the declared length |
 | `503` | `busy` | The largest free 8-bit block is smaller than the body plus 8,192 bytes, or the buffer could not be reserved |
 
 A refused upload is still read to its declared length before the answer goes out, and a refusal changes nothing on
-the display. If the phone stops sending for 5 s or goes away, there is no answer to read. After a `503` the app
-tries once more 5 s later, only if the phone link is still on, the phone still has Wi-Fi and no newer message is
-waiting to be sent; otherwise the picture is dropped.
+the display. If the phone stops sending for 5 s or goes away, there is no answer to read.
+
+The app follows up its newest message by sending it again (and the picture, if the answer is `send`), until something
+newer replaces it or the phone link is switched off:
+
+- The message got no answer or a refusal other than `400` or `401`, or the picture was refused or not there yet: after
+  5, 15, 30, 60 and 120 s. A picture the display still wants while the song plays goes on every 120 s.
+- The message of a new album went through: 15 s later and 45 s after that, because a `no` can mean "about to ask
+  Spotify" and that check can fail. Later songs of that album are not followed up.
 
 ### Checking schedule while the link is live
 

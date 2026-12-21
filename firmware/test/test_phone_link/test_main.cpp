@@ -134,22 +134,22 @@ void test_picture_not_wanted_after_a_forced_no() {
   TEST_ASSERT_TRUE(l.pictureWanted("B", "Artist"));
 }
 
-void test_recheck_when_the_phones_check_finds_the_old_cover() {
+void test_recheck_when_the_phones_check_finds_another_album() {
   PhoneRecheck r;
   r.asked();
   TEST_ASSERT_TRUE(r.pending());
-  // The check went out at T0 and the cover did not change: one re-check 3 s after that request.
+  // The check went out at T0 and found another album: one re-check 3 s after that request.
   TEST_ASSERT_EQUAL_INT64(T0 + 3000, r.afterCheck(T0, true, false, 0, T0, 0));
   TEST_ASSERT_FALSE(r.pending());
-  // The re-check itself finds the old cover again: no second re-check.
+  // The re-check itself finds another album again: no second re-check.
   TEST_ASSERT_EQUAL_INT64(-1, r.afterCheck(T0 + 3000, true, false, 0, T0 + 3000, 0));
 }
 
-void test_no_recheck_when_the_cover_changed_or_not_asked() {
+void test_no_recheck_when_the_answer_is_the_phones_album_or_not_asked() {
   PhoneRecheck r;
   TEST_ASSERT_EQUAL_INT64(-1, r.afterCheck(T0, true, false, 0, T0, 0));  // not the phone's check
   r.asked();
-  TEST_ASSERT_EQUAL_INT64(-1, r.afterCheck(T0, true, true, 0, T0, 0));  // the new cover came
+  TEST_ASSERT_EQUAL_INT64(-1, r.afterCheck(T0, true, true, 0, T0, 0));  // the phone's album
   TEST_ASSERT_EQUAL_INT64(-1, r.afterCheck(T0, true, false, 0, T0, 0));  // used up
   r.asked();
   TEST_ASSERT_EQUAL_INT64(-1, r.afterCheck(T0, false, false, 0, T0, 0));  // no answer (error, hold, upload)
@@ -166,6 +166,117 @@ void test_recheck_respects_hold_and_floor() {
   r.asked();
   // A recently-played request after the check counts for the floor.
   TEST_ASSERT_EQUAL_INT64(T0 + 500 + 30000, r.afterCheck(T0, true, false, 0, T0 + 500, 30000));
+}
+
+// ---- the album stays open until its cover is on the panel ----
+
+void test_a_picture_that_never_arrived_is_asked_for_again_on_the_same_album() {
+  PhoneLink l;
+  TEST_ASSERT_TRUE(l.onMessage(T0, playing("A"), NEVER) == PhoneAction::SendPicture);
+  // Refused (memory) or lost: the next song of the same album asks again, until a picture is taken.
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 5000, playing("A", "Artist", "Song 2"), NEVER) == PhoneAction::SendPicture);
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 9000, playing("A", "Artist", "Song 3"), NEVER) == PhoneAction::SendPicture);
+  TEST_ASSERT_TRUE(l.pictureWanted("A", "Artist"));
+  l.pictureTaken();
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 12000, playing("A", "Artist", "Song 4"), NEVER) == PhoneAction::Nothing);
+}
+
+void test_a_picture_still_missing_when_spotify_is_free_again_becomes_a_check() {
+  PhoneLink l;
+  l.onMessage(T0, playing("A"), NEVER);
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 5000, playing("A"), T0 + 5000) == PhoneAction::CheckNow);
+  TEST_ASSERT_FALSE(l.pictureWanted("A", "Artist"));
+}
+
+void test_a_check_that_got_no_answer_is_replaced_by_a_picture() {
+  PhoneLink l;
+  TEST_ASSERT_TRUE(l.onMessage(T0, playing("A"), T0) == PhoneAction::CheckNow);
+  // Still under way: no second check for the same album.
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 13999, playing("A"), T0 + 13999) == PhoneAction::Nothing);
+  // Spotify answered it with a wait (429): 14 s after the ask the album counts as open again.
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 14000, playing("A"), NEVER) == PhoneAction::SendPicture);
+}
+
+void test_an_answered_check_settles_only_the_album_it_was_for() {
+  PhoneLink l;
+  l.onMessage(T0, playing("A"), T0);
+  const uint32_t askA = l.ask();
+  l.onMessage(T0 + 1000, playing("B"), T0 + 1000);
+  l.checkAnswered(askA);  // the answer to A's check comes after the phone moved on
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 20000, playing("B"), NEVER) == PhoneAction::SendPicture);
+}
+
+void test_an_answer_never_settles_an_album_waiting_for_its_picture() {
+  PhoneLink l;
+  l.onMessage(T0, playing("A"), T0);
+  // The re-check waits for the floor; meanwhile the phone moves on and the display asks for B's picture.
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 4000, playing("B"), NEVER) == PhoneAction::SendPicture);
+  l.checkAnswered(l.ask());  // the re-check starts after that message, so it reads the latest ask
+  TEST_ASSERT_TRUE(l.pictureWanted("B", "Artist"));
+}
+
+void test_answers_for_another_album_settle_it_only_the_second_time() {
+  PhoneLink l;
+  l.onMessage(T0, playing("A"), T0);
+  l.checkAnswered(l.ask());  // Spotify was still behind, twice: ask once more
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 15000, playing("A"), T0 + 15000) == PhoneAction::CheckNow);
+  l.checkAnswered(l.ask());  // the names simply differ
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 60000, playing("A"), T0 + 60000) == PhoneAction::Nothing);
+  // Counted per album.
+  l.onMessage(T0 + 61000, playing("B"), T0 + 61000);
+  l.checkAnswered(l.ask());
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 76000, playing("B"), T0 + 76000) == PhoneAction::CheckNow);
+}
+
+void test_a_cover_spotify_cannot_give_comes_from_the_phone() {
+  PhoneLink l;
+  TEST_ASSERT_TRUE(l.onMessage(T0, playing("A"), T0) == PhoneAction::CheckNow);
+  l.spotifyCoverFailed("B");  // another album's: nothing changes
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 1000, playing("A"), T0 + 1000) == PhoneAction::Nothing);
+  l.spotifyCoverFailed("a");  // did not download or decode
+  // The phone's picture, although Spotify could be asked: asking again would not help.
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 2000, playing("A"), T0 + 2000) == PhoneAction::SendPicture);
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 3000, playing("A"), T0 + 3000) == PhoneAction::SendPicture);
+  l.pictureTaken();
+  l.spotifyCoverFailed("A");  // the next backup check fails the same way: the phone's picture is up, leave it
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 4000, playing("A"), T0 + 4000) == PhoneAction::Nothing);
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 5000, playing("B"), T0 + 5000) == PhoneAction::CheckNow);
+}
+
+void test_album_shown_settles_the_phones_album_only() {
+  PhoneLink l;
+  TEST_ASSERT_FALSE(l.albumIs("A"));  // no link
+  l.onMessage(T0, playing("The  Album"), NEVER);
+  TEST_ASSERT_TRUE(l.albumIs("the album"));
+  TEST_ASSERT_FALSE(l.albumIs("the"));
+  TEST_ASSERT_FALSE(l.albumIs("the album 2"));
+  l.albumShown("Other");
+  TEST_ASSERT_TRUE(l.pictureWanted("The Album", "Artist"));
+  l.albumShown("the album");  // Spotify's own cover for it is up: the phone's picture is no longer needed
+  TEST_ASSERT_FALSE(l.pictureWanted("The Album", "Artist"));
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 1000, playing("The Album"), NEVER) == PhoneAction::Nothing);
+  l.onMessage(T0 + 2000, msg(PhoneState::Gone, "The Album"), NEVER);
+  TEST_ASSERT_FALSE(l.albumIs("the album"));
+}
+
+void test_a_picture_that_could_not_be_shown_is_asked_for_again() {
+  PhoneLink l;
+  l.onMessage(T0, playing("A"), NEVER);
+  l.pictureTaken();
+  l.pictureFailed(phoneCoverId("B", "Artist"));  // another album's: nothing changes
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 1000, playing("A"), NEVER) == PhoneAction::Nothing);
+  l.pictureFailed(phoneCoverId("A", "Artist"));
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 2000, playing("A"), NEVER) == PhoneAction::SendPicture);
+}
+
+void test_an_album_first_seen_with_the_panel_off_is_asked_for_later() {
+  PhoneLink l;
+  l.onMessage(T0, playing("A"), T0);
+  l.pictureNotWanted();
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 1000, playing("A"), NEVER) == PhoneAction::SendPicture);
+  l.pictureTaken();
+  l.pictureNotWanted();  // a settled album stays settled
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 2000, playing("A"), NEVER) == PhoneAction::Nothing);
 }
 
 void test_readout() {
@@ -197,9 +308,19 @@ int main(int, char**) {
   RUN_TEST(test_stopped_and_gone_end_the_link);
   RUN_TEST(test_picture_for_an_old_album_is_refused);
   RUN_TEST(test_picture_not_wanted_after_a_forced_no);
-  RUN_TEST(test_recheck_when_the_phones_check_finds_the_old_cover);
-  RUN_TEST(test_no_recheck_when_the_cover_changed_or_not_asked);
+  RUN_TEST(test_recheck_when_the_phones_check_finds_another_album);
+  RUN_TEST(test_no_recheck_when_the_answer_is_the_phones_album_or_not_asked);
   RUN_TEST(test_recheck_respects_hold_and_floor);
+  RUN_TEST(test_a_picture_that_never_arrived_is_asked_for_again_on_the_same_album);
+  RUN_TEST(test_a_picture_still_missing_when_spotify_is_free_again_becomes_a_check);
+  RUN_TEST(test_a_check_that_got_no_answer_is_replaced_by_a_picture);
+  RUN_TEST(test_an_answered_check_settles_only_the_album_it_was_for);
+  RUN_TEST(test_album_shown_settles_the_phones_album_only);
+  RUN_TEST(test_a_picture_that_could_not_be_shown_is_asked_for_again);
+  RUN_TEST(test_an_album_first_seen_with_the_panel_off_is_asked_for_later);
+  RUN_TEST(test_an_answer_never_settles_an_album_waiting_for_its_picture);
+  RUN_TEST(test_answers_for_another_album_settle_it_only_the_second_time);
+  RUN_TEST(test_a_cover_spotify_cannot_give_comes_from_the_phone);
   RUN_TEST(test_readout);
   return UNITY_END();
 }

@@ -9,6 +9,17 @@ namespace {
 std::string albumKey(std::string_view album, std::string_view artist) {
   return normalizeText(album) + "\n" + normalizeText(artist);
 }
+
+std::string idOfKey(std::string_view key) {
+  uint32_t h = 2166136261u;
+  for (unsigned char c : key) {
+    h ^= c;
+    h *= 16777619u;
+  }
+  char buf[16];
+  snprintf(buf, sizeof buf, "phone:%08x", static_cast<unsigned>(h));
+  return buf;
+}
 }  // namespace
 
 bool parsePhoneMessage(std::string_view json, PhoneMessage& out) {
@@ -44,14 +55,7 @@ std::string normalizeText(std::string_view s) {
 }
 
 std::string phoneCoverId(std::string_view album, std::string_view artist) {
-  uint32_t h = 2166136261u;
-  for (unsigned char c : albumKey(album, artist)) {
-    h ^= c;
-    h *= 16777619u;
-  }
-  char buf[16];
-  snprintf(buf, sizeof buf, "phone:%08x", static_cast<unsigned>(h));
-  return buf;
+  return idOfKey(albumKey(album, artist));
 }
 
 PhoneAction PhoneLink::onMessage(int64_t nowMs, const PhoneMessage& m, int64_t spotifyFreeAtMs) {
@@ -60,7 +64,7 @@ PhoneAction PhoneLink::onMessage(int64_t nowMs, const PhoneMessage& m, int64_t s
   lastMsgMs_ = nowMs;
   if (m.state == PhoneState::Stopped || m.state == PhoneState::Gone) {
     linked_ = false;
-    wanted_ = false;
+    cover_ = Cover::Settled;
     key_.clear();
     return PhoneAction::Nothing;
   }
@@ -71,12 +75,19 @@ PhoneAction PhoneLink::onMessage(int64_t nowMs, const PhoneMessage& m, int64_t s
   liveAtMs_ = nowMs;
   state_ = m.state;
   key_ = key;
-  if (same) return PhoneAction::Nothing;
-  if (spotifyFreeAtMs - nowMs <= SOON_MS) {
-    wanted_ = false;
+  if (same && cover_ == Cover::Settled) return PhoneAction::Nothing;
+  if (same && cover_ == Cover::Checking && nowMs - checkAtMs_ < CHECK_MS) return PhoneAction::Nothing;
+  if (!same) {
+    otherAnswers_ = 0;
+    spotifyFailed_ = false;
+  }
+  ask_++;
+  if (!spotifyFailed_ && spotifyFreeAtMs - nowMs <= SOON_MS) {
+    cover_ = Cover::Checking;
+    checkAtMs_ = nowMs;
     return PhoneAction::CheckNow;
   }
-  wanted_ = true;
+  cover_ = Cover::Picture;
   return PhoneAction::SendPicture;
 }
 
@@ -88,16 +99,41 @@ uint32_t PhoneLink::backupMs(int64_t nowMs) const {
 }
 
 bool PhoneLink::pictureWanted(std::string_view album, std::string_view artist) const {
-  return wanted_ && linked_ && albumKey(album, artist) == key_;
+  return cover_ == Cover::Picture && linked_ && albumKey(album, artist) == key_;
 }
 
 void PhoneLink::pictureTaken() {
-  if (!wanted_) return;
-  wanted_ = false;
+  if (cover_ != Cover::Picture) return;
+  cover_ = Cover::Settled;
   pictures_++;
 }
 
-void PhoneLink::pictureNotWanted() { wanted_ = false; }
+void PhoneLink::pictureFailed(std::string_view id) {
+  if (linked_ && cover_ == Cover::Settled && idOfKey(key_) == id) cover_ = Cover::Open;
+}
+
+void PhoneLink::pictureNotWanted() {
+  if (cover_ != Cover::Settled) cover_ = Cover::Open;
+}
+
+void PhoneLink::checkAnswered(uint32_t ask) {
+  if (ask != ask_ || cover_ != Cover::Checking) return;
+  cover_ = ++otherAnswers_ >= 2 ? Cover::Settled : Cover::Open;
+}
+
+bool PhoneLink::albumIs(std::string_view album) const {
+  return linked_ && key_.compare(0, key_.find('\n'), normalizeText(album)) == 0;
+}
+
+void PhoneLink::albumShown(std::string_view album) {
+  if (albumIs(album)) cover_ = Cover::Settled;
+}
+
+void PhoneLink::spotifyCoverFailed(std::string_view album) {
+  if (!albumIs(album) || cover_ == Cover::Settled) return;
+  cover_ = Cover::Picture;
+  spotifyFailed_ = true;
+}
 
 PhoneLinkReadout PhoneLink::readout(int64_t nowMs) const {
   PhoneLinkReadout r;
@@ -109,10 +145,10 @@ PhoneLinkReadout PhoneLink::readout(int64_t nowMs) const {
   return r;
 }
 
-int64_t PhoneRecheck::afterCheck(int64_t checkStartMs, bool answered, bool coverChanged, uint32_t heldMs,
+int64_t PhoneRecheck::afterCheck(int64_t checkStartMs, bool answered, bool current, uint32_t heldMs,
                                  int64_t lastRequestMs, uint32_t floorMs) {
   const bool asked = asked_;
   asked_ = false;
-  if (!asked || !answered || coverChanged || heldMs > 0) return -1;
+  if (!asked || !answered || current || heldMs > 0) return -1;
   return notBeforeFloor(checkStartMs + RECHECK_MS, lastRequestMs, floorMs);
 }
