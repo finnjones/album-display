@@ -2,6 +2,7 @@ package com.albumdisplay.app.schedule
 
 import com.albumdisplay.app.api.ApiJson
 import com.albumdisplay.app.api.DisplayApi
+import com.albumdisplay.app.api.ClockSettings
 import com.albumdisplay.app.api.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -32,6 +33,7 @@ class ScheduleViewModelTest {
     @Volatile private var brightness = 33
     @Volatile private var settingsStatus = 200
     @Volatile private var putStatus = 204
+    @Volatile private var clockMember = ""
     @Volatile private var weekendJson = """{"off":"23:30","on":"08:00"}"""
 
     @Before fun setUp() {
@@ -43,7 +45,7 @@ class ScheduleViewModelTest {
                     "GET /settings" ->
                         if (settingsStatus != 200) MockResponse().setResponseCode(settingsStatus)
                         else MockResponse().setBody(
-                            """{"brightness":$brightness,"tz":"UTC0","schedule":{"enabled":false,"everyday":{"off":"22:00","on":"07:00"},"weekend":$weekendJson}}""",
+                            """{"brightness":$brightness,"tz":"UTC0","schedule":{"enabled":false,"everyday":{"off":"22:00","on":"07:00"},"weekend":$weekendJson}$clockMember}""",
                         )
                     "PUT /settings" -> MockResponse().setResponseCode(putStatus)
                     else -> MockResponse().setResponseCode(404)
@@ -153,6 +155,16 @@ class ScheduleViewModelTest {
         v.save()
         v.await { it.saved }
         assertEquals(77, ApiJson.decodeFromString<Settings>(puts().single().body.readUtf8()).brightness)
+    }
+
+    @Test fun saveKeepsClock() {
+        clockMember = ""","clock":{"enabled":true,"brightness":8,"face":"tape","hour24":false}"""
+        val v = vm()
+        v.loaded()
+        v.save()
+        v.await { it.saved }
+        val sent = ApiJson.decodeFromString<Settings>(puts().single().body.readUtf8())
+        assertEquals(ClockSettings(true, 8, "tape", false), sent.clock)
     }
 
     @Test fun put_failure_shows_error_and_is_not_saved() {

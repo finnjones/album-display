@@ -317,7 +317,7 @@ class HomeViewModel(
                 loading = false,
                 unreachable = false,
                 reconnecting = false,
-                status = statusText(s.power, now),
+                status = statusText(s.power, now, s.clockShowing),
                 on = s.power.on,
                 brightness = if (brightnessBusy()) it.brightness else s.brightness,
                 coverPixels = pixels,

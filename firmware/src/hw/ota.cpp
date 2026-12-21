@@ -11,6 +11,7 @@
 #include "config.h"
 #include "core/ota_policy.h"
 #include "hw/dev_log.h"
+#include "hw/off_clock_hw.h"
 #include "hw/provisioning.h"
 #include "hw/setup_show_hw.h"
 #include "hw/web_api.h"
@@ -63,6 +64,7 @@ void begin() {
   ArduinoOTA.onStart([]() {
     gUploading.store(true);
     setup_show_hw::onUpdateStarted();  // ArduinoOTA.handle() runs in the main loop, no lock held
+    off_clock_hw::onUpdateStarted();   // the clock leaves, blanked, dark while the display is off
     Serial.println("ota: upload started, Spotify polling paused");
   });
 #ifdef DEV_LOG_KEY

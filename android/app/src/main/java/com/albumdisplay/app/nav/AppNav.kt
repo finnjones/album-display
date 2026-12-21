@@ -44,6 +44,7 @@ import com.albumdisplay.app.home.HomeViewModel
 import com.albumdisplay.app.schedule.ScheduleScreen
 import com.albumdisplay.app.schedule.ScheduleViewModel
 import com.albumdisplay.app.settings.SettingsScreen
+import com.albumdisplay.app.settings.ClockViewModel
 import com.albumdisplay.app.settings.SettingsViewModel
 import com.albumdisplay.app.settings.UpdatesViewModel
 import com.albumdisplay.app.setup.SetupMode
@@ -97,6 +98,7 @@ fun AppNav(graph: AppGraph, onExit: () -> Unit) {
             arguments = listOf(navArgument("relink") { type = NavType.BoolType; defaultValue = false }),
         ) { entry ->
             val vm = viewModel { SettingsViewModel(graph.repository, graph.store, graph.signIn) }
+            val clockVm = viewModel { ClockViewModel(graph.repository) }
             // Owned by the activity, not this back-stack entry: leaving Settings must not cancel a running update.
             val updates = viewModel(viewModelStoreOwner = LocalActivity.current as ComponentActivity) {
                 UpdatesViewModel(
@@ -112,6 +114,7 @@ fun AppNav(graph: AppGraph, onExit: () -> Unit) {
                     onBack = { nav.popBackStack() },
                     onOpenSetup = { nav.navigate(Routes.setup(it)) },
                     onDisplayGone = { nav.restartSetup() },
+                    clockVm = clockVm,
                 )
             }
         }

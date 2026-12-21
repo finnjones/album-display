@@ -53,7 +53,29 @@ class ApiModelsTest {
 
     @Test fun settingsEncodesFullShapeWithNullWeekend() {
         val json = ApiJson.encodeToString(Settings(60, "UTC0", Schedule(true, SchedulePair("22:30", "07:00"), null)))
-        assertEquals("""{"brightness":60,"tz":"UTC0","schedule":{"enabled":true,"everyday":{"off":"22:30","on":"07:00"},"weekend":null}}""", json)
+        assertEquals("""{"brightness":60,"tz":"UTC0","schedule":{"enabled":true,"everyday":{"off":"22:30","on":"07:00"},"weekend":null},"clock":null}""", json)
+    }
+
+    private val clockSettingsJson =
+        """{"brightness":60,"tz":"UTC0","schedule":{"enabled":true,"everyday":{"off":"22:30","on":"07:00"},"weekend":null},"clock":{"enabled":true,"brightness":8,"face":"tape","hour24":false}}"""
+
+    @Test fun settingsWithClockRoundTrip() {
+        val s = ApiJson.decodeFromString<Settings>(clockSettingsJson)
+        assertEquals(ClockSettings(true, 8, "tape", false), s.clock)
+        assertEquals(clockSettingsJson, ApiJson.encodeToString(s))
+    }
+
+    @Test fun settingsWithoutClockDecodes() {
+        val old = """{"brightness":60,"tz":"UTC0","schedule":{"enabled":true,"everyday":{"off":"22:30","on":"07:00"},"weekend":null}}"""
+        val s = ApiJson.decodeFromString<Settings>(old)
+        assertNull(s.clock)
+        assertTrue(ApiJson.encodeToString(s).endsWith(""","clock":null}"""))
+    }
+
+    @Test fun stateClockShowingDefaultsFalse() {
+        val head = """{"power":{"on":false,"reason":"schedule","manualOnRemainingS":0,"nextChange":"07:00"},"brightness":60,"cover":null,"spotify":"linked","clockSynced":true,"lastError":"""""
+        assertEquals(false, ApiJson.decodeFromString<DisplayState>(head + "}").clockShowing)
+        assertEquals(true, ApiJson.decodeFromString<DisplayState>(head + ""","clockShowing":true}""").clockShowing)
     }
 
     private val wifiJson = """{"rssi":-71,"quality":"fair","bssid":"aa:bb:cc:dd:ee:ff","channel":6,"drops":2,"rejoins":1,"lastDrop":"beacon_timeout","sinceOkS":3,"probeOk":true}"""

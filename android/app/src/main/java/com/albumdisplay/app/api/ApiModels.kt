@@ -41,6 +41,8 @@ data class DisplayState(
     val poll: PollStats? = null,
     val spotifyLimit: SpotifyLimit? = null,
     val phoneLink: PhoneLinkStats? = null,
+    /** Newer firmware only: the off-mode clock is on the panel now. */
+    val clockShowing: Boolean = false,
 )
 
 /**
@@ -115,4 +117,11 @@ data class SchedulePair(val off: String, val on: String)
 data class Schedule(val enabled: Boolean, val everyday: SchedulePair, val weekend: SchedulePair?)
 
 @Serializable
-data class Settings(val brightness: Int, val tz: String, val schedule: Schedule)
+data class Settings(val brightness: Int, val tz: String, val schedule: Schedule, val clock: ClockSettings? = null)
+
+/**
+ * Newer firmware only: the clock shown while the display is off. face: flip, record, tape, hifi or sunset (kept as
+ * a String so unknown values parse). A null clock in a PUT keeps the display's stored values.
+ */
+@Serializable
+data class ClockSettings(val enabled: Boolean, val brightness: Int, val face: String, val hour24: Boolean)

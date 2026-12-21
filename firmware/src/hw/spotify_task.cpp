@@ -24,6 +24,7 @@
 #include "hw/https_transport.h"
 #include "hw/jpeg.h"
 #include "hw/nvs_store.h"
+#include "hw/off_clock_hw.h"
 #include "hw/ota.h"
 #include "hw/panel.h"
 #include "hw/setup_show_hw.h"
@@ -151,11 +152,15 @@ void publishLink() {
   }
 }
 
-// Draws px and publishes it as the current cover, as one step against the main loop's drawing.
+// Draws px and publishes it as the current cover, as one step against the main loop's drawing. While the
+// clock when off shows because the display is off, the cover is only published: the panel is repainted from
+// flash when the clock leaves. A cover during a preview ends the preview and is drawn at the cover brightness.
 void showCover(const uint16_t* px, const std::string& id, const std::string& title) {
   if (setup_show_hw::presentCover(px, id, title)) return;  // the setup show slid it in and published it
   panel::Lock pl;
-  panel::draw565(px);
+  const CoverGate gate = off_clock_hw::beforeCover();
+  if (gate != CoverGate::Hidden) panel::draw565(px);
+  if (gate == CoverGate::EndsPreview) off_clock_hw::coverDrawn();
   StateLock lock(*gS);
   gS->hasCover = true;
   gS->coverId = id;

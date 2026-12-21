@@ -25,6 +25,21 @@ ClockState now() {
   return {true, (uint8_t)lt.tm_wday, (uint16_t)(lt.tm_hour * 60 + lt.tm_min)};
 }
 
+LocalTime localNow() {
+  struct timeval tv;
+  if (gettimeofday(&tv, nullptr) != 0 || tv.tv_sec < kSyncedAfter) return {false, 0, 0, 0, 0, 0, 0};
+  const time_t t = tv.tv_sec;
+  struct tm lt;
+  localtime_r(&t, &lt);
+  return {true,
+          (uint8_t)lt.tm_hour,
+          (uint8_t)lt.tm_min,
+          (uint8_t)(lt.tm_sec > 59 ? 59 : lt.tm_sec),  // a leap second is drawn as :59
+          (uint16_t)(tv.tv_usec / 1000),
+          (uint8_t)lt.tm_wday,
+          (uint8_t)lt.tm_mday};
+}
+
 int64_t epochMs() {
   struct timeval tv;
   if (gettimeofday(&tv, nullptr) != 0 || tv.tv_sec < kSyncedAfter) return 0;
