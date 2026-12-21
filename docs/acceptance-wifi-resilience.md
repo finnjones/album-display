@@ -388,7 +388,8 @@ Steps:
    it succeeds. The display accepts any correctly signed image, so that next release meets the "successful update"
    pass mark.
 
-What it should show: `poll.reused` rising and `poll.opened` barely moving.
+What it should show: `poll.reused` rising and `poll.opened` barely moving. A check that found the kept connection
+already closed by Spotify, and so went out on a new one, counts as `opened`, not `reused`.
 
 Pass marks (all of them, at every reading): `heap.minFree` at or above 20 KB (20000), `heap.free` at or above
 30 KB (30000), no `out_of_memory`, no failed local request (`/state`, `/cover.raw`, `PUT /settings`,
@@ -500,7 +501,7 @@ Each was a proposal, not discussed. Fill in "keep / change" after you have seen 
 | One automatic re-send of power, brightness and settings requests | Sent once more if it fails as unreachable; linking Spotify, reset and the firmware upload are never re-sent (a re-sent Spotify link could undo one that worked, see the design's "Found during the build") | Check 6 | |
 | The 3c pass marks | `heap.free` at or above 30 KB and `heap.minFree` never below 20 KB | Check 7 | |
 | 3c switched on for the measurement (release 9), kept only if check 7 passes | `HOLD_SPOTIFY_CONNECTION` is 1 in `firmware/include/config.h`; back to 0, and released again, if check 7 fails | Check 7 | |
-| 20 MHz channels for the display's Wi-Fi (added after release 8) | Set once at start, before the first join. Changes nothing if your router uses 20 MHz on 2.4 GHz anyway. A development build's log (`GET /log`) prints the width in use and whether the router offers 40 MHz each time the display comes online; a release build prints it only on the USB serial line | Development log, line `prov: channel …` | |
+| 20 MHz channels for the display's Wi-Fi (added after release 8) | Set at start, before the first join, and again when the setup hotspot closes. Changes nothing if your router uses 20 MHz on 2.4 GHz anyway. A development build's log (`GET /log`) prints the width in use and whether the router offers 40 MHz each time the display comes online; a release build prints it only on the USB serial line | Development log, line `prov: channel …` | |
 | Memory and Spotify-check counts in `/state` and as a Settings line | `heap` and `poll` in `/state`; the "Memory free … KB, largest block … KB, lowest … KB" line | Settings; `GET /state` | |
 | When Spotify's listening history may replace the cover (added after release 6) | Only with something played more than 10 seconds after the cover on the panel was last seen playing. A cover with no known time (the first restart after the update) is kept. The time is stored with the saved cover at most every 10 minutes | Check 9 | |
 | When the setup hotspot opens by itself (changed after release 5) | 5 minutes after the display is switched on, if it cannot get onto the saved Wi-Fi; on a display that has been on the network since then, only after a day off it. To get it sooner, switch the display off and on | Checks 2 and 8 | |

@@ -379,6 +379,7 @@ void applyRequests() {
     publishLink();
   }
   if (doReload) {
+    gTransport.closeHeld();  // restoreSavedCover() needs its ~16 KB with no TLS session open
     bool ok = restoreSavedCover();
     Serial.printf("cover: redraw from flash %s\n", ok ? gShownId.c_str() : "- none saved");
   }
@@ -462,6 +463,8 @@ void taskMain(void*) {
 
       cycle();
       publishLink();
+      // A show or an upload that began during this poll: do not keep the session through the wait below.
+      if (showRunning() || ota::uploading()) gTransport.closeHeld();
       // Steady polls are 1 s / 2 s apart start to start: count from when the currently-playing
       // request ended, so a cover download after it does not push the next poll out (floor only).
       const uint32_t delayMs = nextPollDelayAfterMs({true, gLastState, gErrors, gRetryAfterS}, gPollElapsedMs);

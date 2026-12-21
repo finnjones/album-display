@@ -118,8 +118,8 @@ void noModemSleep() { WiFi.setSleep(false); }
 
 // 20 MHz channels only. The display needs a few KB/s, and a 20 MHz channel takes in half the noise of a 40 MHz one
 // (about 3 dB), which counts on a weak link. Changes nothing when the access point uses 20 MHz anyway. Set once at
-// start, before the first join. esp_wifi_restore() (factory reset, which then restarts) clears it; logChannel()
-// prints the width in use each time the display comes online, so anything else that cleared it would show there.
+// start, before the first join, and again when the setup hotspot closes (resumeStation). esp_wifi_restore() (factory
+// reset, which then restarts) clears it; logChannel() prints the width in use each time the display comes online.
 void narrowChannel() {
   const esp_err_t err = esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);
   if (err != ESP_OK) Serial.printf("prov: 20 MHz refused (%s)\n", esp_err_to_name(err));
@@ -193,6 +193,7 @@ void quietStation() {
 void resumeStation() {
   if (WiFi.getMode() != WIFI_STA) WiFi.mode(WIFI_STA);
   noModemSleep();
+  narrowChannel();  // again, in case the hotspot's mode changes reset it
   WiFi.setAutoReconnect(true);
   if (!staHasIp() && hasSavedCredentials()) WiFi.begin();
 }
