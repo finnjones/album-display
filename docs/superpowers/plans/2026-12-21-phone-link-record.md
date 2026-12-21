@@ -80,7 +80,7 @@ Ruling (changed after the review): one Spotify check 20 s after the last skip. S
 Ruling (review): changes within 1.5 s of a song change are parts of it, so a title and an album arriving apart are not a skip.
 Ruling: for 15 s after a change whose cover comes from the phone, a Spotify answer for another album is not shown (a check that was already under way). Cost if wrong: none lasting, the next check shows it.
 
-## Release 14: the phone first (agreed with the owner)
+## Release 13: the phone first (agreed with the owner)
 
 The owner asked whether "phone for skips, Spotify otherwise" was the best pattern; the answer was to take every new cover from the phone and keep Spotify as check and backup, and the owner said to build it. Display only; the app's behaviour is unchanged.
 This replaces release 12's skip detection (15 s, 1.5 s parts) and the "can Spotify be asked within 5 s" rule: both only chose between the two sources. The web task no longer needs to know when Spotify is free.

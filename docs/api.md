@@ -173,7 +173,7 @@ stays at the old number.
 ## Phone link
 
 The Android app follows Spotify's media session on the phone and tells the display when the song changes, so the
-cover of a new album comes from the phone first; Spotify confirms it and is the backup (release 14; before that the
+cover of a new album comes from the phone first; Spotify confirms it and is the backup (release 13; before that the
 display asked Spotify first). Both routes need `X-Device-Key`. The design is
 `docs/superpowers/specs/2026-12-21-phone-link-design.md`. Spotify's package only, home Wi-Fi only, and off in the app
 until switched on.
