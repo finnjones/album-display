@@ -374,12 +374,11 @@ other checks.
 
 Steps:
 
-1. Get the switched-on build to the display as a real release. In `firmware/include/config.h` change the 0 in
-   `#define HOLD_SPOTIFY_CONNECTION 0` to 1 in a commit on `master`, with your usual version bump (`tools/release.sh`
-   checks that versions rise), then run `tools/release.sh build` and `publish` and send it from the app (see
-   "How a build reaches the display"). `tools/release.sh` refuses extra build flags, so the environment-variable
-   form (`PLATFORMIO_BUILD_FLAGS=-DHOLD_SPOTIFY_CONNECTION=1`) only works for a compile check on the PC. Each of
-   these is a real published release. To switch it off again, change the 1 back to 0 and release again.
+1. Get the switched-on build to the display as a real release. Done from release 9: `HOLD_SPOTIFY_CONNECTION` is 1
+   in `firmware/include/config.h`. Send that release to the display from the app (see "How a build reaches the
+   display"). `tools/release.sh` refuses extra build flags, so the environment-variable form
+   (`PLATFORMIO_BUILD_FLAGS=-DHOLD_SPOTIFY_CONNECTION=1`) only works for a compile check on the PC. To switch it
+   off again, change the 1 back to 0 and release again (`tools/release.sh` checks that versions rise).
 2. Read `GET /state` and record `heap`, `poll`, `wifi.rejoins`.
 3. Play music for at least one hour, with at least ten cover changes.
 4. During that hour, now and then: read `GET /state`, open `GET /cover.raw` (a cover download), change brightness
@@ -500,7 +499,8 @@ Each was a proposal, not discussed. Fill in "keep / change" after you have seen 
 | When the weak-signal notice shows, and the 24-hour memory for the error wording | Notice: "The display's Wi-Fi signal is weak. Covers may be slow to change." when Very weak, or Weak with a recent Spotify or cover failure; the error wording remembers a weak band for 24 h | Home screen; check 6 | |
 | One automatic re-send of power, brightness and settings requests | Sent once more if it fails as unreachable; linking Spotify, reset and the firmware upload are never re-sent (a re-sent Spotify link could undo one that worked, see the design's "Found during the build") | Check 6 | |
 | The 3c pass marks | `heap.free` at or above 30 KB and `heap.minFree` never below 20 KB | Check 7 | |
-| 3c written but switched off, switched on only after a measurement on a build you load | `HOLD_SPOTIFY_CONNECTION` is 0 in `firmware/include/config.h` | Check 7 | |
+| 3c switched on for the measurement (release 9), kept only if check 7 passes | `HOLD_SPOTIFY_CONNECTION` is 1 in `firmware/include/config.h`; back to 0, and released again, if check 7 fails | Check 7 | |
+| 20 MHz channels for the display's Wi-Fi (added after release 8) | Set once at start, before the first join. Changes nothing if your router uses 20 MHz on 2.4 GHz anyway. A development build's log (`GET /log`) prints the width in use and whether the router offers 40 MHz each time the display comes online; a release build prints it only on the USB serial line | Development log, line `prov: channel …` | |
 | Memory and Spotify-check counts in `/state` and as a Settings line | `heap` and `poll` in `/state`; the "Memory free … KB, largest block … KB, lowest … KB" line | Settings; `GET /state` | |
 | When Spotify's listening history may replace the cover (added after release 6) | Only with something played more than 10 seconds after the cover on the panel was last seen playing. A cover with no known time (the first restart after the update) is kept. The time is stored with the saved cover at most every 10 minutes | Check 9 | |
 | When the setup hotspot opens by itself (changed after release 5) | 5 minutes after the display is switched on, if it cannot get onto the saved Wi-Fi; on a display that has been on the network since then, only after a day off it. To get it sooner, switch the display off and on | Checks 2 and 8 | |
