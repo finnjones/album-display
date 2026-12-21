@@ -39,6 +39,7 @@ data class DisplayState(
     val lastReset: String? = null,
     val heap: HeapState? = null,
     val poll: PollStats? = null,
+    val spotifyLimit: SpotifyLimit? = null,
 )
 
 /**
@@ -63,6 +64,24 @@ data class HeapState(val free: Long = 0, val largest: Long = 0, val minFree: Lon
 
 @Serializable
 data class PollStats(val ok: Long = 0, val failed: Long = 0, val opened: Long = 0, val reused: Long = 0)
+
+/**
+ * Newer firmware only (release 10 on). mode: normal, held, slow, ramp or capped; lastReason: quota, rate or "" (all
+ * kept as Strings so unknown values parse). holdS: seconds left before the display may ask Spotify again;
+ * lastRetryAfterS: the wait Spotify asked for at its last 429; lastAgoS: since then, null when unknown;
+ * hits: 429s since the display started; lastHour / lastDay: requests to Spotify.
+ */
+@Serializable
+data class SpotifyLimit(
+    val mode: String = "normal",
+    val holdS: Long = 0,
+    val lastReason: String = "",
+    val lastRetryAfterS: Long = 0,
+    val lastAgoS: Long? = null,
+    val hits: Long = 0,
+    val lastHour: Long = 0,
+    val lastDay: Long = 0,
+)
 
 /** GET /wifi/history: one entry per minute, oldest first. null rssiMin = not joined; ok null = nothing tried. */
 @Serializable

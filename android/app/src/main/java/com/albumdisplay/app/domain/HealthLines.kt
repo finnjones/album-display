@@ -16,6 +16,7 @@ fun healthLines(s: DisplayState, h: WifiHistory?): List<HealthLine> = listOfNotN
     historyLine(h),
     runningLine(s),
     memoryLine(s),
+    spotifyLine(s),
 )
 
 private fun signalLine(s: DisplayState): HealthLine? {
@@ -111,5 +112,31 @@ private fun memoryLine(s: DisplayState): HealthLine? {
         "Memory free ${heap.free / 1000} KB, largest block ${heap.largest / 1000} KB, " +
             "lowest ${heap.minFree / 1000} KB${SEP}" +
             "Spotify checks ${poll.ok} ok, ${poll.failed} failed, ${poll.opened} new connections, ${poll.reused} reused",
+    )
+}
+
+/** Requests to Spotify and its limits (firmware release 10 on); flagged while Spotify has the display waiting. */
+private fun spotifyLine(s: DisplayState): HealthLine? {
+    val l = s.spotifyLimit ?: return null
+    val pace = when (l.mode) {
+        "normal" -> "normal pace"
+        "held" -> "waiting for Spotify, ${duration(l.holdS)} left"
+        "ramp" -> "slower for 30 min after a wait"
+        "slow" -> "one check a minute for a day after a repeat limit"
+        "capped" -> "one check a minute, hourly or daily cap reached"
+        else -> l.mode
+    }
+    val last = when (l.lastReason) {
+        "quota" -> "daily limit"
+        "rate" -> "short-term limit"
+        else -> null
+    }?.let { kind ->
+        val wait = if (l.lastRetryAfterS > 0) ", asked to wait ${duration(l.lastRetryAfterS)}" else ""
+        val ago = l.lastAgoS?.let { ", ${duration(it)} ago" } ?: ""
+        "${SEP}last limit: $kind$wait$ago"
+    } ?: ""
+    return HealthLine(
+        "Spotify requests ${l.lastHour} in the last hour, ${l.lastDay} in the last day$SEP$pace$last",
+        l.mode == "held",
     )
 }

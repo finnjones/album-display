@@ -73,6 +73,16 @@ class ApiModelsTest {
     @Test fun oldStateParsesWithNullWifi() {
         val s = ApiJson.decodeFromString<DisplayState>("$stateHead}")
         assertNull(s.wifi); assertNull(s.uptimeS); assertNull(s.lastReset); assertNull(s.heap); assertNull(s.poll)
+        assertNull(s.spotifyLimit)
+    }
+
+    @Test fun parsesSpotifyLimit() {
+        val s = ApiJson.decodeFromString<DisplayState>(
+            """$stateHead,"spotifyLimit":{"mode":"held","holdS":17866,"lastReason":"quota","lastRetryAfterS":17867,"lastAgoS":1,"hits":1,"lastHour":3,"lastDay":980,"later":true}}""")
+        assertEquals(SpotifyLimit("held", 17866, "quota", 17867, 1, 1, 3, 980), s.spotifyLimit)
+        val none = ApiJson.decodeFromString<DisplayState>(
+            """$stateHead,"spotifyLimit":{"mode":"normal","holdS":0,"lastReason":"","lastRetryAfterS":0,"lastAgoS":null,"hits":0,"lastHour":0,"lastDay":0}}""")
+        assertEquals(SpotifyLimit(), none.spotifyLimit)
     }
 
     @Test fun wifiWithNullRssiAndSinceOk() {

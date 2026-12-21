@@ -9,6 +9,7 @@ import com.albumdisplay.app.api.PowerState
 import com.albumdisplay.app.api.Schedule
 import com.albumdisplay.app.api.SchedulePair
 import com.albumdisplay.app.api.Settings
+import com.albumdisplay.app.api.SpotifyLimit
 import com.albumdisplay.app.api.WifiState
 import com.albumdisplay.app.data.SeenSignal
 import com.albumdisplay.app.domain.SignalMessages
@@ -478,6 +479,23 @@ class HomeViewModelTest {
         api.stateResult = ApiResult.Ok(st(quality = "weak", lastError = ""))
         vm.refreshNow()
         assertFalse(vm.ui.value.weakNotice)
+    }
+
+    @Test fun displayErrorTextFollowsTheState() = runTest {
+        val api = FakeApi().apply { stateResult = ApiResult.Ok(st(lastError = "spotify_unreachable")) }
+        val vm = patientVm(api)
+        vm.refreshNow()
+        assertEquals("Display error: spotify_unreachable", vm.ui.value.errorText)
+        api.stateResult = ApiResult.Ok(
+            st(lastError = "spotify_rate_limited").copy(
+                spotifyLimit = SpotifyLimit(mode = "held", holdS = 3600, lastReason = "quota", lastRetryAfterS = 3600),
+            ),
+        )
+        vm.refreshNow()
+        assertTrue(vm.ui.value.errorText.startsWith("Spotify asked the display to wait (its daily limit)."))
+        api.stateResult = ApiResult.Ok(st(lastError = ""))
+        vm.refreshNow()
+        assertEquals("", vm.ui.value.errorText)
     }
 
     @Test fun errorTextUsesRememberedSignal() = runTest {
