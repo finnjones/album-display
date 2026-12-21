@@ -129,6 +129,17 @@ void test_skip_found_by_an_ordinary_check_gets_one_follow_up() {
   TEST_ASSERT_TRUE(s.plannedKind() == PollSchedule::Kind::Ordinary);
 }
 
+void test_a_new_song_after_a_restart_is_not_a_skip() {
+  PollSchedule s;
+  s.restart(T0);
+  check(s, T0, playing("a", 10000, 200000));
+  const int64_t w = T0 + 3600000;  // the panel wakes an hour later
+  s.restart(w);
+  check(s, s.plan(0, true), playing("b", 4000, 200000));
+  TEST_ASSERT_EQUAL_INT64(w + 15000, s.plan(0, true));
+  TEST_ASSERT_TRUE(s.plannedKind() == PollSchedule::Kind::Ordinary);
+}
+
 void test_chained_skips_keep_the_follow_up() {
   PollSchedule s;
   s.restart(T0);
@@ -272,6 +283,7 @@ int main() {
   RUN_TEST(test_next_song_found_at_the_song_end_gets_no_follow_up);
   RUN_TEST(test_skip_found_by_an_ordinary_check_gets_one_follow_up);
   RUN_TEST(test_chained_skips_keep_the_follow_up);
+  RUN_TEST(test_a_new_song_after_a_restart_is_not_a_skip);
   RUN_TEST(test_resume_or_start_gets_no_follow_up);
   RUN_TEST(test_no_extras_when_not_allowed_and_floor_slows_the_rhythm);
   RUN_TEST(test_unknown_or_odd_song_times_give_only_the_rhythm);

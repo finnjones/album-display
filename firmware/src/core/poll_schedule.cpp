@@ -15,6 +15,9 @@ void PollSchedule::restart(int64_t nowMs) {
   stateSinceMs_ = nowMs;
   haveReply_ = false;
   lastStartMs_ = lastEndMs_ = nowMs;
+  // A different song after a wake or a wait is not a skip, and the re-check steps belong to the old song.
+  itemId_.clear();
+  rechecks_ = 0;
   followUp_ = false;
   planned_ = false;
   plannedKind_ = Kind::Ordinary;

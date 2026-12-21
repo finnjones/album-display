@@ -98,10 +98,12 @@ Newer firmware adds these to `GET /state` (all always present there; older firmw
   - `mode`: `normal`; `held` (Spotify answered 429 and nothing may be sent until `holdS` seconds have passed);
     `ramp` (the 30 minutes after a hold: at most one check a minute for 10 minutes, then every 30 s); `slow` (a 429
     came within 2 h after an earlier hold ended: one check a minute for 24 h after that hold); `capped` (450
-    requests in the last hour or 4,000 in the last day: one check a minute until the count falls).
+    requests in the last hour or 4,000 in the last day: one check a minute until the count falls). The one-a-minute
+    pace also holds for the checks made at once when the panel wakes or Wi-Fi comes back.
   - `lastReason`: `quota` (Spotify's body said `QUOTA_EXCEEDED`: the developer account's quota is spent; the wait
     is exactly its `Retry-After`, 1 h if none), `rate` (a short-term rate limit: `Retry-After` + 1 s, 30 s if none),
-    or `""` before any 429. A 429 within 2 h after an earlier hold ended waits at least 1 h.
+    or `""` before any 429. A 429 within 2 h after an earlier hold ended waits at least 1 h. No wait is longer
+    than 48 h.
   - `lastRetryAfterS`: the wait Spotify asked for at the last 429, as sent. `lastAgoS`: seconds since it, `null`
     when not known (before the clock is set after a restart).
   - `hits`: 429s since start. `lastHour`, `lastDay`: requests to the Spotify API (as for `poll`) in the last hour

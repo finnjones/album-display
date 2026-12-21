@@ -68,6 +68,7 @@ uint32_t gFailedFetchAtMs = 0;
 std::string gHeldLoggedId;      // id for which the holding-back line was already printed
 PlayState gLastState = PlayState::Nothing;
 uint8_t gErrors = 0;
+int64_t gLastRequestMs = -1;  // when the last request to api.spotify.com went out (nowMs64); -1: none yet
 LinkStatus gPublishedLink = LinkStatus::NotLinked;
 bool gPollNow = false;  // a new link: poll at once even if a poll is already scheduled
 PollSchedule gSchedule;  // when to check next while all is well
@@ -333,6 +334,7 @@ bool handle(const PollResult& r, bool nowPlaying) {
 
 void callRecent() {
   if (ota::uploading()) return;
+  gLastRequestMs = nowMs64();
   PollResult rr = gSpotify->pollRecentlyPlayed(millis());
   countApi();
   if (ota::uploading()) return;  // the transport refused it: drop the result, change no state
@@ -353,6 +355,7 @@ void cycle() {
     if (gRecent.due()) return;  // still due: it failed (or Spotify asked for a wait); back off first
   }
   const int64_t start = nowMs64();
+  gLastRequestMs = start;
   PollResult r = gSpotify->pollNowPlaying(millis());
   const int64_t end = nowMs64();
   countApi();
@@ -499,14 +502,18 @@ void taskMain(void*) {
         gPollNow = false;
         wasReady = false;
       }
+      // "At once" below still keeps one check a minute while Spotify's limits ask for it (slow, capped, or the
+      // first 10 min after a hold), counted from the last request, so flapping Wi-Fi cannot add checks.
       if (!wasReady) {  // panel woke, Wi-Fi came back, a wait ended or a link was made: poll at once
         wasReady = true;
         gSchedule.restart(now);
-        nextPollAt = now;
+        nextPollAt = notBeforeFloor(now, gLastRequestMs, gLimit.floorMs(now));
       }
       // The link just came back: poll at once if the wait is an error backoff. Taken on every pass so a stale
       // wake is never kept.
-      if (wifi_link::takeWakePoll() && wakeCutsWait(gErrors)) nextPollAt = now;
+      if (wifi_link::takeWakePoll() && wakeCutsWait(gErrors)) {
+        nextPollAt = notBeforeFloor(now, gLastRequestMs, gLimit.floorMs(now));
+      }
       const int64_t remaining = nextPollAt - now;
       if (remaining > 0) {
         waitMs(remaining < (int64_t)IDLE_CHECK_MS ? (uint32_t)remaining : IDLE_CHECK_MS);
@@ -519,10 +526,9 @@ void taskMain(void*) {
       if (showRunning() || ota::uploading()) gTransport.closeHeld();
       const int64_t after = nowMs64();
       const char* why;
-      if (gErrors > 0) {
-        nextPollAt = after + errorBackoffMs(gErrors);
-        why = "backoff";
-      } else if (gChecked) {
+      if (gChecked) {
+        // Currently-playing answered this cycle; a recently-played after it may have failed (gErrors > 0). Keep
+        // the schedule (a song-end check stays); the next cycle tries recently-played first.
         // Start to start, from when the currently-playing request went out: a cover download after it does not
         // push the next check out.
         nextPollAt = gSchedule.plan(gLimit.floorMs(after), gLimit.extrasAllowed(after));
@@ -532,10 +538,14 @@ void taskMain(void*) {
           case PollSchedule::Kind::FollowUp: why = "follow-up"; break;
           default: why = "rhythm"; break;
         }
+      } else if (gErrors > 0) {
+        nextPollAt = after + errorBackoffMs(gErrors);
+        why = "backoff";
       } else {
         nextPollAt = after + PollSchedule::PLAYING_MS;  // no answer and no error: an update began, or a hold
         why = "none";
       }
+      nextPollAt = notBeforeFloor(nextPollAt, gLastRequestMs, gLimit.floorMs(after));
       if (nextPollAt < after + (int64_t)MIN_GAP_MS) nextPollAt = after + MIN_GAP_MS;
       Serial.printf("spotify: %s, errors %u, next check in %u ms (%s) | %s, %u last hour, %u last day | stack free "
                     "%u B | heap8 %u\n",
@@ -547,7 +557,8 @@ void taskMain(void*) {
       Serial.printf("spotify: exception (%s); backing off | heap8 %u\n", e.what(), (unsigned)heap8());
       setError(ERR_NO_MEMORY);
       if (gErrors < 255) gErrors++;
-      nextPollAt = nowMs64() + errorBackoffMs(gErrors);
+      const int64_t t = nowMs64();
+      nextPollAt = notBeforeFloor(t + errorBackoffMs(gErrors), gLastRequestMs, gLimit.floorMs(t));
       waitMs(IDLE_CHECK_MS);
     }
   }

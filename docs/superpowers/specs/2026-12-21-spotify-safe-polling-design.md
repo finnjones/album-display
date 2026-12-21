@@ -41,7 +41,9 @@ Times are from the device's own clock (monotonic ms), never Spotify's `timestamp
 | Network error | unchanged: 30 s doubling to 5 min. |
 
 No check is ever scheduled less than 1 s ahead. When the panel wakes or Wi-Fi comes back the display checks
-at once (as now) and the quiet-time ladder starts again at 30 s.
+at once (as now) and the quiet-time ladder starts again at 30 s. "At once" and error backoffs still keep the
+limits' floor below (one check a minute while slow, capped or in the first 10 min after a hold), counted from the
+last request, so flapping Wi-Fi cannot add checks (found in review).
 
 ## Limits and holds (pure logic: `core/spotify_limit`)
 
@@ -51,9 +53,11 @@ at once (as now) and the quiet-time ladder starts again at 30 s.
 - **Caps.** At 450 in the last hour or 4,000 in the last day the display drops to one check a minute with no
   extra checks until the count falls below the cap.
 - **On a 429** the body's `error.reason` is read:
-  - `QUOTA_EXCEEDED`: hold exactly `Retry-After` (no cap); 1 h if the header is missing.
-  - no reason (short-window rate limit): hold `Retry-After` + 1 s; 30 s if missing. A third one within
-    10 minutes makes the hold at least 15 min.
+  - `QUOTA_EXCEEDED`: hold exactly `Retry-After`; 1 h if the header is missing.
+  - no reason (short-window rate limit): hold `Retry-After` + 1 s; 30 s if missing. (A rule for a third one
+    within 10 minutes was dropped in review: the 2 h rule below already holds the second one for 1 h.)
+  - no hold is longer than 48 h, twice the longest reported, so a garbled header cannot stop the display for
+    months (found in review). A 429 whose body is cut short still counts as a 429, with no reason.
   - any 429 within 2 h after a previous hold ended: hold at least 1 h, then one check a minute (no extras)
     for 24 h.
 - **During a hold** nothing is sent to Spotify: no check, no recently-played, no token refresh. Re-linking does
@@ -84,4 +88,5 @@ at once (as now) and the quiet-time ladder starts again at 30 s.
 
 15 s base rather than 10 s; the quiet-time ladder as in the report (not capped at 30 s); no extra checks while
 ramping, slowed or capped; a 429 of either kind starts the ramp; panel wake restarts the quiet-time ladder;
-hourly/daily counts are lost on restart; nothing drawn on the panel.
+hourly/daily counts are lost on restart; nothing drawn on the panel; any one hold at most 48 h; a saved hold end
+is placed 1 s late after a restart (the clock readings are whole seconds).

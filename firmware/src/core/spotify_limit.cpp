@@ -86,18 +86,25 @@ bool SpotifyLimit::update(int64_t nowMs, int64_t nowEpochS) {
   if (nowEpochS > 0) {
     if (waitingForClock_) {
       // Put the saved spells on this start's timeline. Only those saved with a wall-clock end can be placed;
-      // the others keep their full length from start.
+      // the others keep their full length from start. 1 s late: both clock readings are whole seconds, so the
+      // end could otherwise come up to a second before Spotify's.
       waitingForClock_ = false;
-      if (hold_.lenS > 0 && hold_.untilS > 0) holdEndMs_ = nowMs + (hold_.untilS - nowEpochS) * 1000;
-      if (slow_.lenS > 0 && slow_.untilS > 0) slowUntilMs_ = nowMs + (slow_.untilS - nowEpochS) * 1000;
+      if (hold_.lenS > 0 && hold_.untilS > 0) holdEndMs_ = nowMs + (hold_.untilS - nowEpochS + 1) * 1000;
+      if (slow_.lenS > 0 && slow_.untilS > 0) slowUntilMs_ = nowMs + (slow_.untilS - nowEpochS + 1) * 1000;
       if (lastAtS_ > 0 && lastAtS_ <= nowEpochS) {
         hasLastAt_ = true;
         lastAtMs_ = nowMs - (nowEpochS - lastAtS_) * 1000;
       }
     }
     // Spells saved before the clock was set get their wall-clock end now.
-    if (hold_.lenS > 0 && hold_.untilS == 0 && hasHold_ && nowMs < holdEndMs_) {
-      hold_ = spanFor(holdEndMs_, nowMs, nowEpochS);
+    if (hold_.lenS > 0 && hold_.untilS == 0 && hasHold_) {
+      if (nowMs < holdEndMs_) {
+        hold_ = spanFor(holdEndMs_, nowMs, nowEpochS);
+      } else {
+        // Already over: date its end in the past (rounded later, not earlier), so a restart in the next 2 h does
+        // not hold for its whole length again once the clock is set.
+        hold_.untilS = nowEpochS - (nowMs - holdEndMs_) / 1000;
+      }
       changed = true;
     }
     if (slow_.lenS > 0 && slow_.untilS == 0 && hasSlow_ && nowMs < slowUntilMs_) {
@@ -158,6 +165,7 @@ uint32_t SpotifyLimit::on429(int64_t nowMs, int64_t nowEpochS, bool quota, uint3
   }
   const bool escalate = hasHold_ && nowMs >= holdEndMs_ && nowMs - holdEndMs_ < ESCALATE_WITHIN_MS;
   if (escalate && holdS < ESCALATED_HOLD_S) holdS = ESCALATED_HOLD_S;
+  if (holdS > MAX_HOLD_S) holdS = MAX_HOLD_S;
 
   int64_t endMs = nowMs + holdS * 1000;
   if (held(nowMs) && holdEndMs_ > endMs) endMs = holdEndMs_;  // never shortens a hold already running

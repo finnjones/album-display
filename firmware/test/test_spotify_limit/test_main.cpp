@@ -158,8 +158,9 @@ void test_hold_survives_a_restart_with_the_clock_set() {
   // The clock is set: the hold ends when it was always going to.
   const int64_t nowS = E0 + 2 * 3600;
   after.update(b + 1000, nowS);
-  TEST_ASSERT_EQUAL_UINT32((17867 - 2 * 3600) * 1000, after.holdRemainingMs(b + 1000));
-  const int64_t end = b + 1000 + (17867 - 2 * 3600) * 1000LL;
+  // (1 s late: the clock readings are whole seconds.)
+  TEST_ASSERT_EQUAL_UINT32((17867 - 2 * 3600 + 1) * 1000, after.holdRemainingMs(b + 1000));
+  const int64_t end = b + 1000 + (17867 - 2 * 3600 + 1) * 1000LL;
   TEST_ASSERT_TRUE(after.mode(end) == LimitMode::Ramp);
   LimitReadout r = after.readout(b + 1000);
   TEST_ASSERT_TRUE(r.lastKind == LimitKind::Quota);
@@ -204,7 +205,7 @@ void test_slow_spell_survives_a_restart() {
   after.update(1000, nowS);
   TEST_ASSERT_TRUE(after.mode(1000) == LimitMode::Slow);
   TEST_ASSERT_TRUE(after.mode(1000 + 22 * HOUR - 1000) == LimitMode::Slow);
-  TEST_ASSERT_TRUE(after.mode(1000 + 22 * HOUR + 1000) == LimitMode::Normal);
+  TEST_ASSERT_TRUE(after.mode(1000 + 22 * HOUR + 2000) == LimitMode::Normal);
 }
 
 void test_a_429_before_the_clock_is_set_is_kept_and_dated_later() {
@@ -220,7 +221,28 @@ void test_a_429_before_the_clock_is_set_is_kept_and_dated_later() {
   SpotifyLimit later;
   later.restore(l.storedForm(), 100);
   later.update(200, E0 + 3600);
-  TEST_ASSERT_EQUAL_UINT32(3600 * 1000, later.holdRemainingMs(200));
+  TEST_ASSERT_EQUAL_UINT32(3601 * 1000, later.holdRemainingMs(200));
+}
+
+void test_a_hold_over_before_the_clock_was_set_does_not_block_a_later_restart() {
+  SpotifyLimit l;
+  l.restore("", T0);
+  l.on429(T0, 0, false, 5);  // 6 s, no clock yet
+  TEST_ASSERT_TRUE(l.update(T0 + MIN, E0 + 60));  // the clock arrives after the hold ended
+  SpotifyLimit after;
+  after.restore(l.storedForm(), 1000);  // restarted soon after
+  TEST_ASSERT_TRUE(after.mode(1000) == LimitMode::Held);  // no clock yet: the full saved length
+  after.update(2000, E0 + 120);
+  TEST_ASSERT_EQUAL_UINT32(0, after.holdRemainingMs(2000));
+  TEST_ASSERT_TRUE(after.mode(2000) == LimitMode::Ramp);  // it ended under 2 min ago
+}
+
+void test_a_garbled_retry_after_holds_at_most_48_h() {
+  SpotifyLimit l;
+  l.restore("", T0);
+  TEST_ASSERT_EQUAL_UINT32(48 * 3600, l.on429(T0, E0, true, 4294967295u));
+  TEST_ASSERT_EQUAL_UINT32(4294967295u, l.readout(T0).lastRetryAfterS);  // reported as sent
+  TEST_ASSERT_EQUAL_UINT32(0, l.holdRemainingMs(T0 + 48 * HOUR));
 }
 
 void test_record_is_cleared_once_it_cannot_matter() {
@@ -276,6 +298,8 @@ int main() {
   RUN_TEST(test_escalation_survives_a_restart);
   RUN_TEST(test_slow_spell_survives_a_restart);
   RUN_TEST(test_a_429_before_the_clock_is_set_is_kept_and_dated_later);
+  RUN_TEST(test_a_hold_over_before_the_clock_was_set_does_not_block_a_later_restart);
+  RUN_TEST(test_a_garbled_retry_after_holds_at_most_48_h);
   RUN_TEST(test_record_is_cleared_once_it_cannot_matter);
   RUN_TEST(test_garbage_record_is_nothing);
   RUN_TEST(test_names);

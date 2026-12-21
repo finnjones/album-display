@@ -15,7 +15,8 @@
 // - After every hold: one check a minute at most for 10 min, then every 30 s for 20 min ("ramp").
 // - The hold, the slow spell and the last 429 are kept in a short string (storedForm(), saved in NVS by the
 //   caller) so a restart or power cut cannot send a request early. Before the wall clock is set, a saved hold
-//   or slow spell runs for its full saved length from start.
+//   or slow spell runs for its full saved length from start. Saved ends are placed 1 s late (whole-second
+//   clock). No hold is longer than MAX_HOLD_S.
 enum class LimitKind : uint8_t { None, Rate, Quota };
 enum class LimitMode : uint8_t { Normal, Held, Slow, Ramp, Capped };
 
@@ -47,6 +48,9 @@ class SpotifyLimit {
   static constexpr int64_t SLOW_FOR_MS = 24 * 3600000LL;
   static constexpr uint32_t QUOTA_DEFAULT_S = 3600;
   static constexpr uint32_t RATE_DEFAULT_S = 30;
+  // A sanity ceiling on any one hold, twice the longest reported (about 23 h): a garbled Retry-After must not stop
+  // the display for months. Spotify would answer a check after it with a fresh Retry-After.
+  static constexpr uint32_t MAX_HOLD_S = 48 * 3600;
 
   // At start, with the saved string ("" or garbage: nothing saved).
   void restore(const std::string& stored, int64_t nowMs);

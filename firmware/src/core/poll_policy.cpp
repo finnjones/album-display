@@ -13,3 +13,9 @@ uint32_t errorBackoffMs(uint8_t consecutiveErrors) {
 }
 
 bool wakeCutsWait(uint8_t consecutiveErrors) { return consecutiveErrors > 0; }
+
+int64_t notBeforeFloor(int64_t plannedMs, int64_t lastStartMs, uint32_t floorMs) {
+  if (lastStartMs < 0 || floorMs == 0) return plannedMs;
+  const int64_t earliest = lastStartMs + (int64_t)floorMs;
+  return plannedMs < earliest ? earliest : plannedMs;
+}
