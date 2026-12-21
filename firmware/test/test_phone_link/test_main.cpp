@@ -1,0 +1,155 @@
+#include <unity.h>
+
+#include <stdint.h>
+
+#include <string>
+
+#include "core/phone_link.h"
+
+void setUp() {}
+void tearDown() {}
+
+namespace {
+constexpr int64_t T0 = 5000000;
+constexpr int64_t NEVER = INT64_MAX;
+
+PhoneMessage msg(PhoneState s, const char* album, const char* artist = "Artist", const char* title = "Song") {
+  PhoneMessage m;
+  m.state = s;
+  m.album = album;
+  m.artist = artist;
+  m.title = title;
+  return m;
+}
+PhoneMessage playing(const char* album, const char* artist = "Artist", const char* title = "Song") {
+  return msg(PhoneState::Playing, album, artist, title);
+}
+}  // namespace
+
+void test_parse_message() {
+  PhoneMessage m;
+  TEST_ASSERT_TRUE(parsePhoneMessage(R"({"state":"playing","album":"A","artist":"B","title":"C"})", m));
+  TEST_ASSERT_TRUE(m.state == PhoneState::Playing);
+  TEST_ASSERT_EQUAL_STRING("A", m.album.c_str());
+  TEST_ASSERT_EQUAL_STRING("B", m.artist.c_str());
+  TEST_ASSERT_EQUAL_STRING("C", m.title.c_str());
+  TEST_ASSERT_FALSE(parsePhoneMessage(R"({"state":"loud","album":"A"})", m));
+  TEST_ASSERT_FALSE(parsePhoneMessage("not json", m));
+  PhoneMessage n;
+  TEST_ASSERT_TRUE(parsePhoneMessage(R"({"state":"gone","album":"A","artist":"B"})", n));
+  TEST_ASSERT_TRUE(n.state == PhoneState::Gone);
+  TEST_ASSERT_EQUAL_STRING("", n.title.c_str());
+}
+
+void test_normalize_and_id() {
+  TEST_ASSERT_EQUAL_STRING("the album", normalizeText("  The  Album ").c_str());
+  const std::string id = phoneCoverId("The Album", "X");
+  TEST_ASSERT_TRUE(id == phoneCoverId("the album ", "x"));
+  TEST_ASSERT_TRUE(id != phoneCoverId("The Album", "Y"));
+  TEST_ASSERT_EQUAL_INT(0, id.compare(0, 6, "phone:"));
+  TEST_ASSERT_EQUAL_UINT32(14, id.size());
+}
+
+void test_first_message_checks_now() {
+  PhoneLink l;
+  TEST_ASSERT_TRUE(l.onMessage(T0, playing("A"), T0) == PhoneAction::CheckNow);
+}
+
+void test_same_album_twice_is_nothing() {
+  PhoneLink l;
+  l.onMessage(T0, playing("A"), T0);
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 1000, playing("A", "Artist", "Other song"), T0) == PhoneAction::Nothing);
+  PhoneLink k;
+  k.onMessage(T0, playing("A", "X"), T0);
+  TEST_ASSERT_TRUE(k.onMessage(T0 + 1000, playing("  a ", " x"), T0) == PhoneAction::Nothing);
+}
+
+void test_new_album_checks_now_when_spotify_free_within_5_s() {
+  PhoneLink l;
+  l.onMessage(T0, playing("A"), T0);
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 1000, playing("B"), T0 + 1000 + 5000) == PhoneAction::CheckNow);
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 2000, playing("C"), T0 + 2000 + 5001) == PhoneAction::SendPicture);
+}
+
+void test_no_check_while_spotify_cannot_be_asked() {
+  PhoneLink l;
+  const char* albums[] = {"a", "b", "c", "d", "e", "f", "g", "h", "i", "j"};
+  for (int i = 0; i < 10; i++) {
+    TEST_ASSERT_TRUE(l.onMessage(T0 + i * 100, playing(albums[i]), NEVER) == PhoneAction::SendPicture);
+  }
+}
+
+void test_state_change_alone_is_nothing() {
+  PhoneLink l;
+  l.onMessage(T0, playing("A"), T0);
+  TEST_ASSERT_EQUAL_UINT32(120000, l.backupMs(T0));
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 1000, msg(PhoneState::Paused, "A"), T0) == PhoneAction::Nothing);
+  TEST_ASSERT_EQUAL_UINT32(300000, l.backupMs(T0 + 1000));
+}
+
+void test_live_window_lapses_after_10_min() {
+  PhoneLink l;
+  l.onMessage(T0, playing("A"), T0);
+  TEST_ASSERT_TRUE(l.live(T0 + 599999));
+  TEST_ASSERT_EQUAL_UINT32(120000, l.backupMs(T0 + 599999));
+  TEST_ASSERT_EQUAL_UINT32(0, l.backupMs(T0 + 600000));
+  TEST_ASSERT_FALSE(l.live(T0 + 600000));
+  // The link lapsed: the same album afterwards is new to it.
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 700000, playing("A"), T0 + 700000) == PhoneAction::CheckNow);
+}
+
+void test_stopped_and_gone_end_the_link() {
+  for (PhoneState end : {PhoneState::Stopped, PhoneState::Gone}) {
+    PhoneLink l;
+    l.onMessage(T0, playing("A"), T0);
+    TEST_ASSERT_TRUE(l.onMessage(T0 + 1000, msg(end, "A"), T0) == PhoneAction::Nothing);
+    TEST_ASSERT_FALSE(l.live(T0 + 1000));
+    TEST_ASSERT_EQUAL_UINT32(0, l.backupMs(T0 + 1000));
+    TEST_ASSERT_TRUE(l.onMessage(T0 + 2000, playing("A"), T0) == PhoneAction::CheckNow);
+    TEST_ASSERT_TRUE(l.live(T0 + 2000));
+  }
+}
+
+void test_picture_for_an_old_album_is_refused() {
+  PhoneLink l;
+  TEST_ASSERT_TRUE(l.onMessage(T0, playing("A"), NEVER) == PhoneAction::SendPicture);
+  TEST_ASSERT_TRUE(l.pictureWanted("a ", "ARTIST"));
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 1000, playing("B"), NEVER) == PhoneAction::SendPicture);
+  TEST_ASSERT_FALSE(l.pictureWanted("A", "Artist"));
+  TEST_ASSERT_TRUE(l.pictureWanted("B", "Artist"));
+  l.pictureTaken();
+  TEST_ASSERT_FALSE(l.pictureWanted("B", "Artist"));
+  TEST_ASSERT_EQUAL_UINT32(1, l.readout(T0 + 1000).pictures);
+}
+
+void test_readout() {
+  PhoneLink l;
+  PhoneLinkReadout r = l.readout(T0);
+  TEST_ASSERT_FALSE(r.hasLast);
+  TEST_ASSERT_FALSE(r.live);
+  TEST_ASSERT_EQUAL_UINT32(0, r.messages);
+  l.onMessage(T0, playing("A"), T0);
+  l.onMessage(T0 + 1000, playing("A"), T0);
+  r = l.readout(T0 + 4999);
+  TEST_ASSERT_TRUE(r.hasLast);
+  TEST_ASSERT_TRUE(r.live);
+  TEST_ASSERT_EQUAL_UINT32(2, r.messages);
+  TEST_ASSERT_EQUAL_UINT32(3, r.lastS);
+  TEST_ASSERT_EQUAL_UINT32(0, r.pictures);
+}
+
+int main(int, char**) {
+  UNITY_BEGIN();
+  RUN_TEST(test_parse_message);
+  RUN_TEST(test_normalize_and_id);
+  RUN_TEST(test_first_message_checks_now);
+  RUN_TEST(test_same_album_twice_is_nothing);
+  RUN_TEST(test_new_album_checks_now_when_spotify_free_within_5_s);
+  RUN_TEST(test_no_check_while_spotify_cannot_be_asked);
+  RUN_TEST(test_state_change_alone_is_nothing);
+  RUN_TEST(test_live_window_lapses_after_10_min);
+  RUN_TEST(test_stopped_and_gone_end_the_link);
+  RUN_TEST(test_picture_for_an_old_album_is_refused);
+  RUN_TEST(test_readout);
+  return UNITY_END();
+}
