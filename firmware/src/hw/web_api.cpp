@@ -21,6 +21,7 @@
 #include "hw/cover_store.h"
 #include "hw/dev_log.h"
 #include "hw/nvs_store.h"
+#include "hw/off_clock_hw.h"
 #include "hw/ota.h"
 #include "hw/panel.h"
 #include "hw/provisioning.h"
@@ -154,6 +155,7 @@ void handleState() {
   ds.lastReset = sys_stats::lastResetName();
   ds.heap = sys_stats::heap();
   ds.poll = sys_stats::poll();
+  ds.clockShowing = off_clock_hw::owns();
   sendJson(200, stateToJson(ds));
 }
 
@@ -236,6 +238,17 @@ void handlePower() {
   }
   setup_show_hw::onPowerCommand();  // no StateLock held here
   sendEmpty(204);
+}
+
+// Shows the saved clock settings on the panel for 10 s, whatever the power state. 204 started; 409 busy
+// (setup hotspot, setup show or replay, update) or clock_not_set.
+void handleClockPreview() {
+  if (!authorized()) return;
+  switch (off_clock_hw::startPreview()) {
+    case off_clock_hw::Preview::Started: sendEmpty(204); break;
+    case off_clock_hw::Preview::Busy: sendError(409, "busy"); break;
+    case off_clock_hw::Preview::ClockNotSet: sendError(409, "clock_not_set"); break;
+  }
 }
 
 // Only records the request; the Spotify task applies it (SpotifyService is not thread-safe).
@@ -328,6 +341,7 @@ void startUpdate() {
   gServer.client().setTimeout(update_policy::STALL_MS);
   ota::setUploading(true);
   setup_show_hw::onUpdateStarted();  // ends the show (may blank its frame) before the progress bar is drawn
+  off_clock_hw::onUpdateStarted();   // the clock leaves, blanked, at the brightness tick() keeps during an update
   panel::showUpdateProgress(0);
   Serial.printf("update: receiving %u bytes\n", (unsigned)gUpd.total);
 }
@@ -598,6 +612,7 @@ void begin(SharedState& state) {
   gServer.on("/settings", HTTP_GET, handleGetSettings);
   gServer.on("/settings", HTTP_PUT, handlePutSettings);
   gServer.on("/power", HTTP_POST, handlePower);
+  gServer.on("/clock/preview", HTTP_POST, handleClockPreview);
   gServer.on("/spotify", HTTP_POST, handleLinkSpotify);
   gServer.on("/spotify", HTTP_DELETE, handleUnlinkSpotify);
   gServer.on("/reset", HTTP_POST, handleReset);

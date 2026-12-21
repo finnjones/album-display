@@ -255,6 +255,13 @@ void test_history_json_empty_and_full() {
   TEST_ASSERT_EQUAL(120, (int)d["ok"].size());
 }
 
+void test_state_has_clock_showing() {
+  DisplayState s = base();
+  s.clockShowing = true;
+  TEST_ASSERT_TRUE(stateToJson(s).find("\"clockShowing\":true") != std::string::npos);
+  TEST_ASSERT_TRUE(stateToJson(base()).find("\"clockShowing\":false") != std::string::npos);
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_key_matches);
@@ -273,5 +280,6 @@ int main(int, char**) {
   RUN_TEST(test_info_rssi_is_last_and_optional);
   RUN_TEST(test_history_json);
   RUN_TEST(test_history_json_empty_and_full);
+  RUN_TEST(test_state_has_clock_showing);
   return UNITY_END();
 }

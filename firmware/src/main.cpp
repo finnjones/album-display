@@ -17,6 +17,7 @@
 #include "core/display_policy.h"
 #include "core/settings.h"
 #include "hw/nvs_store.h"
+#include "hw/off_clock_hw.h"
 #include "hw/ota.h"
 #include "hw/panel.h"
 #include "hw/provisioning.h"
@@ -31,6 +32,7 @@
 #include "hw/wifi_link.h"
 
 #ifdef SHOW_BENCH
+#include "core/clock_render.h"
 #include "core/show_render.h"
 #endif
 
@@ -41,6 +43,7 @@ constexpr uint32_t LOOP_IDLE_MS = 5;  // web server latency stays well under 0.5
 
 SharedState gState;
 NvsStore gStore("album");  // web_api saves "settings" in the same namespace
+bool gSetupMode = false;   // the setup code's rule as the last tick() decided it, for off_clock_hw::loop
 
 uint32_t uptimeS() { return millis() / 1000; }  // same source as web_api's power.manualOn()
 
@@ -68,8 +71,10 @@ Settings loadSettings() {
   return s;
 }
 
-// Power decision and what the panel shows. Runs every TICK_MS on core 1.
-void tick(bool showOwns) {
+// Power decision and what the panel shows. Runs every TICK_MS on core 1. panelOwned: the setup show or
+// the clock when off owns the panel; the power decision and the setup code's rule are still worked out
+// (the clock's own inputs depend on them), but nothing is drawn and the brightness is left alone.
+void tick(bool panelOwned) {
   static bool lastOn = false, lastOnline = false, firstTick = true;
   static PowerReason lastReason = PowerReason::ClockNotSynced;
   static bool lastSetup = false;
@@ -107,6 +112,7 @@ void tick(bool showOwns) {
   sc.clockSynced = clock.synced;
   sc.powerOn = pd.on;
   const bool setupMode = showSetupCode(sc);
+  gSetupMode = setupMode;
 
   if (clock.synced && !clockLogged) {
     clockLogged = true;
@@ -125,9 +131,18 @@ void tick(bool showOwns) {
   lastSetup = setupMode;
   firstTick = false;
 
+  const uint32_t now = millis();
+  if (now - lastHeapLogMs >= 600000 || lastHeapLogMs == 0) {  // every 10 min: for the 24 h check, clock nights included
+    lastHeapLogMs = now ? now : 1;
+    Serial.printf("heap: uptime %u s, heap8 free %u largest %u min-ever %u | loop stack free %u B\n",
+                  (unsigned)uptimeS(), (unsigned)heap8Free(), (unsigned)heap8Largest(),
+                  (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT),
+                  (unsigned)uxTaskGetStackHighWaterMark(nullptr));
+  }
+
   PanelTarget t = panelTarget(setupMode, pd.on || setup_show_hw::forcesOn(), hasCover, brightness);
   uint8_t pct = t.brightnessPct;
-  if (showOwns) return;  // the setup show draws and sets brightness itself
+  if (panelOwned) return;  // the setup show or the clock draws and sets brightness itself
   if (update_receiver::active()) {  // an update owns the panel: keep its brightness following power, draw nothing else
     panel::setBrightnessPct(pct);
     return;
@@ -169,15 +184,6 @@ void tick(bool showOwns) {
     lastPct = pct;
   }
   panel::setBrightnessPct(pct);  // no-op when unchanged
-
-  const uint32_t now = millis();
-  if (now - lastHeapLogMs >= 600000 || lastHeapLogMs == 0) {  // every 10 min: for the 24 h check
-    lastHeapLogMs = now ? now : 1;
-    Serial.printf("heap: uptime %u s, heap8 free %u largest %u min-ever %u | loop stack free %u B\n",
-                  (unsigned)uptimeS(), (unsigned)heap8Free(), (unsigned)heap8Largest(),
-                  (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT),
-                  (unsigned)uxTaskGetStackHighWaterMark(nullptr));
-  }
 }
 
 #ifdef SHOW_BENCH
@@ -244,6 +250,36 @@ void runShowBench() {
   Serial.printf("bench: heap8 free %u min-ever %u | loop stack free %u B\n", (unsigned)heap8Free(),
                 (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT), (unsigned)uxTaskGetStackHighWaterMark(nullptr));
 }
+
+// Frame-time benchmark for the clock when off: 60 frames of each face across the first second of a new
+// minute (Flip's flaps dropping), each timed as 64 renderRow calls plus drawFrame's pixel writes and the flip.
+void clockBenchRow(void* ctx, int y, uint8_t* rgb) {
+  clock_render::renderRow(*static_cast<const clock_render::Scene*>(ctx), y, rgb);
+}
+
+void runClockBench() {
+  panel::setBrightnessPct(10);
+  for (int f = 0; f < CLOCK_FACE_COUNT; f++) {
+    clock_render::Scene sc;
+    sc.face = static_cast<ClockFace>(f);
+    sc.hour = 13;
+    sc.minute = 0;
+    sc.weekday = 1;
+    sc.day = 21;
+    uint32_t total = 0, worst = 0;
+    for (int i = 0; i < 60; i++) {
+      sc.second = (uint8_t)(i / 30);
+      sc.ms = (uint16_t)((i % 30) * 33);
+      const uint32_t t0 = micros();
+      panel::drawFrame(clockBenchRow, &sc);
+      const uint32_t dt = micros() - t0;
+      total += dt;
+      if (dt > worst) worst = dt;
+    }
+    Serial.printf("bench: clock %s avg %.1f ms max %.1f ms\n", clockFaceName(sc.face), total / 60.0 / 1000.0,
+                  worst / 1000.0);
+  }
+}
 #endif
 
 }  // namespace
@@ -266,8 +302,10 @@ void setup() {
   setup_qr_hw::build();
   setup_show_hw::begin(gState);
 #endif
+  off_clock_hw::begin(gState);
 #ifdef SHOW_BENCH
   runShowBench();
+  runClockBench();
 #endif
   wallclock::begin(gState.settings.tz);
 #ifndef OTA_TEST_NO_WIFI
@@ -292,13 +330,14 @@ void loop() {
 
   const uint32_t now = millis();
   const bool showOwns = setup_show_hw::loop(now);
+  const bool clockOwns = off_clock_hw::loop(now, showOwns, gSetupMode);
   spotify_task::setShowRunning(showOwns);
 #ifndef OTA_TEST_NO_WIFI
   wifi_link::loop(now, prov::online(), ota::uploading() || prov::hotspotUp() || showOwns, prov::waitingForAddress());
 #endif
   if (now - lastTick >= TICK_MS) {
     lastTick = now;
-    tick(showOwns);
+    tick(showOwns || clockOwns);
   }
-  delay(showOwns ? 1 : LOOP_IDLE_MS);
+  delay(showOwns || clockOwns ? 1 : LOOP_IDLE_MS);
 }

@@ -94,6 +94,7 @@ std::string stateToJson(const DisplayState& st) {
   if (st.phone.hasLast) phone["lastS"] = st.phone.lastS; else phone["lastS"] = nullptr;
   phone["messages"] = st.phone.messages;
   phone["pictures"] = st.phone.pictures;
+  doc["clockShowing"] = st.clockShowing;
   std::string out;
   serializeJson(doc, out);
   return out;

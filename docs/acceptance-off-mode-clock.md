@@ -8,3 +8,8 @@ Release `firmware.bin` at the starting commit (`f1c36fa`, release 11, firmware 0
 
 - OTA slot: 1,966,080 bytes.
 - Budget for the whole feature: at most +49,152 bytes (48 KB) over this baseline.
+
+## Image size: Flip only
+
+Release `firmware.bin` with the clock wired to the panel and only the Flip face drawn (Task 5): **1,571,920 bytes**,
++8,224 bytes over the baseline (budget +49,152).

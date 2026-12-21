@@ -24,6 +24,10 @@ bool loop(uint32_t nowMs);
 // Needle drop to the end of Lit: the display counts as on.
 bool forcesOn();
 
+// Any task, any lock held: takes no lock. True while the show is neither Idle nor Done, or (development
+// builds) a replay is on, its code phase included.
+bool busy();
+
 // Spotify task only. Takes panel::Lock (never call it with the SharedState lock held). Offers the first
 // cover for the sleeve slide and blocks, at most 6000 ms, until the panel holds exactly this cover and
 // it has been published (hasCover, coverId, title), then returns true. Returns false when the show did

@@ -38,6 +38,7 @@ struct DisplayState {
   PollReadout poll;
   LimitReadout limit;
   PhoneLinkReadout phone;
+  bool clockShowing = false;  // the clock when off owns the panel (off_clock_hw::owns())
 };
 
 std::string stateToJson(const DisplayState& state);
