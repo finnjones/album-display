@@ -116,6 +116,26 @@ bool staHasIp() { return WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAd
 // provisioning manager and mode switches can reset the power-save mode.
 void noModemSleep() { WiFi.setSleep(false); }
 
+// 20 MHz channels only. The display needs a few KB/s, and a 20 MHz channel takes in half the noise of a 40 MHz one
+// (about 3 dB), which counts on a weak link. Changes nothing when the access point uses 20 MHz anyway. Set once at
+// start, before the first join, and again when the setup hotspot closes (resumeStation). esp_wifi_restore() (factory
+// reset, which then restarts) clears it; logChannel() prints the width in use each time the display comes online.
+void narrowChannel() {
+  const esp_err_t err = esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);
+  if (err != ESP_OK) Serial.printf("prov: 20 MHz refused (%s)\n", esp_err_to_name(err));
+}
+
+// The width in use, and whether the access point offers 40 MHz at all (if not, narrowChannel() changes nothing).
+void logChannel() {
+  wifi_bandwidth_t bw = WIFI_BW_HT20;
+  wifi_ap_record_t ap = {};
+  const bool haveBw = esp_wifi_get_bandwidth(WIFI_IF_STA, &bw) == ESP_OK;
+  const bool haveAp = esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
+  Serial.printf("prov: channel %u, width %s, access point %s\n", haveAp ? (unsigned)ap.primary : 0u,
+                !haveBw ? "?" : bw == WIFI_BW_HT40 ? "40 MHz" : "20 MHz",
+                !haveAp ? "?" : ap.second == WIFI_SECOND_CHAN_NONE ? "20 MHz" : "20/40 MHz");
+}
+
 // Provisioning events (event-loop task): keep short, only flip flags.
 void onProvEvent(void*, network_prov_cb_event_t event, void*) {
   switch (event) {
@@ -173,6 +193,7 @@ void quietStation() {
 void resumeStation() {
   if (WiFi.getMode() != WIFI_STA) WiFi.mode(WIFI_STA);
   noModemSleep();
+  narrowChannel();  // again, in case the hotspot's mode changes reset it
   WiFi.setAutoReconnect(true);
   if (!staHasIp() && hasSavedCredentials()) WiFi.begin();
 }
@@ -310,6 +331,7 @@ void begin() {
   WiFi.mode(WIFI_STA);
   noModemSleep();
   Serial.println("prov: Wi-Fi modem sleep off");
+  narrowChannel();
   gHotspotRule.restart(millis());
   if (hasSavedCredentials()) {
     Serial.println("prov: saved credentials, connecting");
@@ -326,6 +348,7 @@ void loop(uint32_t now) {
   bool nowOnline = staHasIp();
   if (nowOnline && !gOnline) {
     Serial.printf("prov: online, ip %s\n", WiFi.localIP().toString().c_str());
+    logChannel();
     startMdns();
     noModemSleep();
   }

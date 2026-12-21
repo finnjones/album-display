@@ -90,9 +90,9 @@ constexpr int PIN_CLK = 16;
 // 1: keep the Spotify API connection (TLS session) open between polls, closed after 10 s without a
 // poll, before any other request, after any failure and while the panel is off or the setup show
 // runs. It saves a TLS handshake per poll on a weak link but holds the session's heap (~45 KB of
-// 8-bit heap, see above) for as long as it is open. Off until measured on the display.
-// For a compile check on the PC only: PLATFORMIO_BUILD_FLAGS=-DHOLD_SPOTIFY_CONNECTION=1
-// A build for the display changes the 0 below to 1, because tools/release.sh refuses extra build flags.
+// 8-bit heap, see above) for as long as it is open. On for the measurement on the display (check 7 in
+// docs/acceptance-wifi-resilience.md); it stays on only if every pass mark there holds. To switch it off, change
+// the 1 below to 0 and release again (tools/release.sh refuses extra build flags).
 #ifndef HOLD_SPOTIFY_CONNECTION
-#define HOLD_SPOTIFY_CONNECTION 0
+#define HOLD_SPOTIFY_CONNECTION 1
 #endif
