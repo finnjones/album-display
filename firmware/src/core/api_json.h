@@ -4,6 +4,7 @@
 #include <string_view>
 
 #include "power.h"
+#include "spotify_limit.h"
 #include "spotify_service.h"
 #include "wifi_history.h"
 #include "wifi_monitor.h"
@@ -34,6 +35,7 @@ struct DisplayState {
   std::string lastReset;
   HeapReadout heap;
   PollReadout poll;
+  LimitReadout limit;
 };
 
 std::string stateToJson(const DisplayState& state);

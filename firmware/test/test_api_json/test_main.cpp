@@ -161,8 +161,38 @@ void test_state_restart_heap_poll() {
 void test_state_new_keys_follow_last_error_in_order() {
   const std::string raw = stateToJson(base());
   const size_t a = raw.find("\"lastError\""), b = raw.find("\"wifi\""), c = raw.find("\"uptimeS\""),
-               e = raw.find("\"lastReset\""), f = raw.find("\"heap\""), g = raw.find("\"poll\"");
-  TEST_ASSERT_TRUE(a < b && b < c && c < e && e < f && f < g);
+               e = raw.find("\"lastReset\""), f = raw.find("\"heap\""), g = raw.find("\"poll\""),
+               h = raw.find("\"spotifyLimit\"");
+  TEST_ASSERT_TRUE(a < b && b < c && c < e && e < f && f < g && g < h && h != std::string::npos);
+}
+
+void test_state_spotify_limit() {
+  DisplayState s = base();
+  s.limit.mode = LimitMode::Held;
+  s.limit.holdS = 17866;
+  s.limit.lastKind = LimitKind::Quota;
+  s.limit.lastRetryAfterS = 17867;
+  s.limit.hasLastAgo = true;
+  s.limit.lastAgoS = 1;
+  s.limit.hits = 1;
+  s.limit.lastHour = 120;
+  s.limit.lastDay = 2400;
+  JsonDocument d = parseState(s);
+  JsonObject l = d["spotifyLimit"];
+  TEST_ASSERT_EQUAL_STRING("held", l["mode"].as<const char*>());
+  TEST_ASSERT_EQUAL_UINT32(17866, l["holdS"].as<uint32_t>());
+  TEST_ASSERT_EQUAL_STRING("quota", l["lastReason"].as<const char*>());
+  TEST_ASSERT_EQUAL_UINT32(17867, l["lastRetryAfterS"].as<uint32_t>());
+  TEST_ASSERT_EQUAL_UINT32(1, l["lastAgoS"].as<uint32_t>());
+  TEST_ASSERT_EQUAL_UINT32(1, l["hits"].as<uint32_t>());
+  TEST_ASSERT_EQUAL_UINT32(120, l["lastHour"].as<uint32_t>());
+  TEST_ASSERT_EQUAL_UINT32(2400, l["lastDay"].as<uint32_t>());
+  // Nothing has happened: a normal mode, no reason and no time since.
+  JsonDocument n = parseState(base());
+  TEST_ASSERT_EQUAL_STRING("normal", n["spotifyLimit"]["mode"].as<const char*>());
+  TEST_ASSERT_EQUAL_STRING("", n["spotifyLimit"]["lastReason"].as<const char*>());
+  TEST_ASSERT_TRUE(n["spotifyLimit"]["lastAgoS"].isNull());
+  TEST_ASSERT_TRUE(n["spotifyLimit"].as<JsonObject>().containsKey("lastAgoS"));
 }
 
 void test_info_rssi_is_last_and_optional() {
@@ -222,6 +252,7 @@ int main(int, char**) {
   RUN_TEST(test_state_wifi_unknowns);
   RUN_TEST(test_state_restart_heap_poll);
   RUN_TEST(test_state_new_keys_follow_last_error_in_order);
+  RUN_TEST(test_state_spotify_limit);
   RUN_TEST(test_info_rssi_is_last_and_optional);
   RUN_TEST(test_history_json);
   RUN_TEST(test_history_json_empty_and_full);
