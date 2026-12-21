@@ -398,6 +398,13 @@ Pass marks (all of them, at every reading): `heap.minFree` at or above 20 KB (20
 If it fails, the 3c code is removed, the rest of this plan stays, the numbers go in the table below, and the panel
 settings are not touched to make room.
 
+Result (release 9, 2026-12-21): not passed. After 1 h 13 min the Settings screen showed memory free 47 KB, largest
+block 24 KB, lowest 9 KB (pass mark 20 KB), with 1,073 checks reused and 17 new. Whether the kept connection or a
+cover download made the 9 KB low was not separated. The same day Spotify answered 429: with no handshake per check,
+checks ran at a true one a second. Release 10 switches the kept connection back off (`HOLD_SPOTIFY_CONNECTION` 0;
+the code stays, compiled out): with checks now at least 15 s apart it would close (10 s idle) before every check
+anyway.
+
 | Reading (time) | `heap.free` | `heap.minFree` | `poll.opened` | `poll.reused` | `poll.ok` / `poll.failed` |
 |---|---|---|---|---|---|
 | Start | | | | | |
@@ -487,6 +494,33 @@ Expected: after step 3, B stays. After step 4, C replaces B, because it was play
 | Step 3: B stayed (yes / no; which album appeared) | |
 | Step 4: C appeared (yes / no / not tried) | |
 
+### 10. Staying inside Spotify's limits
+
+Needs firmware 0.4.5 (release 10) or later and the app from the same release. Release 9 checked Spotify about once a
+second and Spotify answered 429 on 2026-12-21. Release 10 checks every 15 s while music plays, plus once just after
+each song should end, and much less when paused or quiet (see `docs/api.md`, "How often it checks"); the design is
+`docs/superpowers/specs/2026-12-21-spotify-safe-polling-design.md`, the reasoning `reports/Spotify API polling rate
+limits.md` in the main checkout.
+
+Steps:
+
+1. Just after the update, read Developer settings (the `Spotify requests …` line) and the Home screen. If release 9's
+   wait from Spotify was still running, the display asks Spotify once at start, learns the wait again, and Home says
+   which limit it is and when the cover updates again. Note the limit and the wait.
+2. Play an album for an hour. Let at least three songs end by themselves and skip at least three.
+3. Pause for 15 minutes, then play again.
+4. Read the Developer settings line after the hour, and again a day later.
+
+| | Result |
+|---|---|
+| Step 1: waiting for Spotify at start (no / yes: limit and wait shown) | |
+| Step 2: a song that ended by itself: cover changed within about 3 s (yes / no) | |
+| Step 2: a skip: cover changed within 15 s (yes / no) | |
+| Step 3: after pressing play, cover back to playing within 60 s (yes / no) | |
+| Step 4: requests in the last hour while playing (expected about 250 to 300) | |
+| Step 4: requests in the last day (expected under 3,000 on a normal day; never over 4,000) | |
+| Any new 429 (`last limit` in the line, or `hits` in `/state`) | |
+
 ## Calls to check
 
 Each was a proposal, not discussed. Fill in "keep / change" after you have seen real figures.
@@ -500,7 +534,7 @@ Each was a proposal, not discussed. Fill in "keep / change" after you have seen 
 | When the weak-signal notice shows, and the 24-hour memory for the error wording | Notice: "The display's Wi-Fi signal is weak. Covers may be slow to change." when Very weak, or Weak with a recent Spotify or cover failure; the error wording remembers a weak band for 24 h | Home screen; check 6 | |
 | One automatic re-send of power, brightness and settings requests | Sent once more if it fails as unreachable; linking Spotify, reset and the firmware upload are never re-sent (a re-sent Spotify link could undo one that worked, see the design's "Found during the build") | Check 6 | |
 | The 3c pass marks | `heap.free` at or above 30 KB and `heap.minFree` never below 20 KB | Check 7 | |
-| 3c switched on for the measurement (release 9), kept only if check 7 passes | `HOLD_SPOTIFY_CONNECTION` is 1 in `firmware/include/config.h`; back to 0, and released again, if check 7 fails | Check 7 | |
+| 3c switched on for the measurement (release 9), kept only if check 7 passes | `HOLD_SPOTIFY_CONNECTION` was 1 in release 9; back to 0 from release 10 (check 7 not passed, and checks are now at least 15 s apart) | Check 7 | |
 | 20 MHz channels for the display's Wi-Fi (added after release 8) | Set at start, before the first join, and again when the setup hotspot closes. Changes nothing if your router uses 20 MHz on 2.4 GHz anyway. A development build's log (`GET /log`) prints the width in use and whether the router offers 40 MHz each time the display comes online; a release build prints it only on the USB serial line | Development log, line `prov: channel …` | |
 | Memory and Spotify-check counts in `/state` and as a Settings line | `heap` and `poll` in `/state`; the "Memory free … KB, largest block … KB, lowest … KB" line | Settings; `GET /state` | |
 | When Spotify's listening history may replace the cover (added after release 6) | Only with something played more than 10 seconds after the cover on the panel was last seen playing. A cover with no known time (the first restart after the update) is kept. The time is stored with the saved cover at most every 10 minutes | Check 9 | |
@@ -509,6 +543,9 @@ Each was a proposal, not discussed. Fill in "keep / change" after you have seen 
 | Trying the saved Wi-Fi while that hotspot is open | Once a minute; not while a phone is joined to the hotspot, for up to 10 minutes. New details from the app get 1 minute to work; after that the saved Wi-Fi is put back | Check 8 | |
 | Power, brightness and settings requests keep a 10 s limit so two attempts fit in 20 s | 10 s whole-call limit per attempt; linking Spotify has the normal 20 s limit and one attempt. On Home, a power or brightness change also has one 20 s deadline, the search for the display included | Check 6 | |
 | Committing `tools/wifi_probe.ps1` with a signal column | Column added; reads `/info` once per printed line, 2 s limit | The probe tool | |
+| How often the display checks Spotify (release 10) | Playing: every 15 s start to start, plus a check 1 s after the song should end (then 3 s and 6 s more if Spotify still has the same song), and one more 5 s after a skip. Paused: 30 s for 10 min, then 60 s. Nothing playing: 30 s for 5 min, 60 s until 30 min, then 120 s; this ladder starts again when the panel wakes or Wi-Fi comes back | Check 10 | |
+| What the display does after a 429 (release 10) | Nothing is sent until the wait is over, across restarts. `QUOTA_EXCEEDED`: exactly `Retry-After` (1 h if missing). Otherwise `Retry-After` + 1 s (30 s if missing). A 429 within 2 h after an earlier wait ended: at least 1 h, then one check a minute for 24 h. After every wait: one check a minute for 10 min, every 30 s for 20 min. Re-linking Spotify does not end a wait | Check 10; `spotifyLimit` in `/state` | |
+| Request caps (release 10) | 450 in the last hour or 4,000 in the last day: one check a minute until the count falls. Counted in 10-minute steps, from start (not kept across restarts) | Check 10 | |
 | The two-hour history with its new `/wifi/history` route, and the restart reason and running time in `/state` and on the Settings screen. These were added after the owner reported that the display recovered without being moved; they were not in the proposal the owner approved | `/wifi/history`: 120 one-minute entries, kept in RAM, empty at every start; `lastReset` and `uptimeS`; the Settings lines `Last 2 hours` and `Running for … last start: …` | `GET /wifi/history`; Settings; checks 1 and 5 | |
 
 ## Owner's run
