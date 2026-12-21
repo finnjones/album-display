@@ -11,6 +11,8 @@ private const val SEP = " · "
 fun healthLines(s: DisplayState, h: WifiHistory?): List<HealthLine> = listOfNotNull(
     signalLine(s),
     dropsLine(s),
+    rejoinsLine(s),
+    gotThroughLine(s),
     historyLine(h),
     runningLine(s),
     memoryLine(s),
@@ -20,14 +22,38 @@ private fun signalLine(s: DisplayState): HealthLine? {
     val w = s.wifi ?: return null
     val rssi = w.rssi ?: return null
     val channel = if (w.channel != 0) "${SEP}channel ${w.channel}" else ""
-    return HealthLine("Wi-Fi signal $rssi dBm (${w.quality.replace('_', ' ')})$channel")
+    val accessPoint = if (w.bssid.isNotEmpty()) "${SEP}access point ${w.bssid}" else ""
+    return HealthLine("Wi-Fi signal $rssi dBm (${w.quality.replace('_', ' ')})$channel$accessPoint")
 }
 
 private fun dropsLine(s: DisplayState): HealthLine? {
-    val n = s.wifi?.drops ?: return null
+    val w = s.wifi ?: return null
+    val n = w.drops
     if (n <= 0) return null
-    return HealthLine("Dropped $n ${if (n == 1) "time" else "times"} since power-on")
+    val reason = if (w.lastDrop.isNotEmpty()) "${SEP}last reason: ${w.lastDrop.replace('_', ' ')}" else ""
+    return HealthLine("Dropped $n ${times(n)} since power-on$reason")
 }
+
+/** Times the display left the network and joined again by itself, because nothing was getting through. */
+private fun rejoinsLine(s: DisplayState): HealthLine? {
+    val n = s.wifi?.rejoins ?: return null
+    if (n <= 0) return null
+    return HealthLine("Re-joined by itself $n ${times(n)} since power-on")
+}
+
+/** The probe is only sent after 30 s with nothing getting through, and some routers never answer it. */
+private fun gotThroughLine(s: DisplayState): HealthLine? {
+    val w = s.wifi ?: return null
+    val since = w.sinceOkS
+    val last = when {
+        since == null -> "Nothing has got through yet"
+        since < 60 -> "Last got through $since s ago"
+        else -> "Last got through ${duration(since)} ago"
+    }
+    return HealthLine("$last${SEP}probe answered by router: ${if (w.probeOk) "yes" else "not so far"}")
+}
+
+private fun times(n: Int) = if (n == 1) "time" else "times"
 
 private fun historyLine(h: WifiHistory?): HealthLine? {
     if (h == null) return null
@@ -82,7 +108,8 @@ private fun memoryLine(s: DisplayState): HealthLine? {
     val heap = s.heap ?: return null
     val poll = s.poll ?: return null
     return HealthLine(
-        "Memory free ${heap.free / 1000} KB, lowest ${heap.minFree / 1000} KB${SEP}" +
-            "Spotify checks ${poll.ok} ok, ${poll.failed} failed, ${poll.reused} reused",
+        "Memory free ${heap.free / 1000} KB, largest block ${heap.largest / 1000} KB, " +
+            "lowest ${heap.minFree / 1000} KB${SEP}" +
+            "Spotify checks ${poll.ok} ok, ${poll.failed} failed, ${poll.opened} new connections, ${poll.reused} reused",
     )
 }

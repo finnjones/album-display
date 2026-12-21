@@ -27,16 +27,57 @@ class HealthLinesTest {
         rssi: List<Int?> = List(ok.size) { -60 },
     ) = WifiHistory(minutes = 120, rssiMin = rssi, ok = ok)
 
-    @Test fun allFiveLinesAsInTheSpec() {
+    private val full = WifiState(
+        rssi = -71, quality = "fair", bssid = "aa:bb:cc:dd:ee:ff", channel = 6,
+        drops = 2, rejoins = 1, lastDrop = "beacon_timeout", sinceOkS = 3, probeOk = true,
+    )
+
+    private fun List<HealthLine>.starting(prefix: String) = first { it.text.startsWith(prefix) }
+
+    @Test fun allSevenLines() {
         val rssi = List<Int?>(120) { if (it == 50) -88 else -60 }
         val ok = List<Boolean?>(120) { it !in 94..99 }
         assertEquals(listOf(
-            HealthLine("Wi-Fi signal -71 dBm (fair) · channel 6"),
-            HealthLine("Dropped 2 times since power-on"),
+            HealthLine("Wi-Fi signal -71 dBm (fair) · channel 6 · access point aa:bb:cc:dd:ee:ff"),
+            HealthLine("Dropped 2 times since power-on · last reason: beacon timeout"),
+            HealthLine("Re-joined by itself 1 time since power-on"),
+            HealthLine("Last got through 3 s ago · probe answered by router: yes"),
             HealthLine("Last 2 hours: weakest -88 dBm · longest gap 6 min, 20 min ago"),
             HealthLine("Running for 3 h 12 min · last start: power on"),
-            HealthLine("Memory free 41 KB, lowest 21 KB · Spotify checks 5123 ok, 17 failed, 0 reused"),
-        ), healthLines(state(), history(ok, rssi)))
+            HealthLine("Memory free 41 KB, largest block 30 KB, lowest 21 KB · " +
+                "Spotify checks 5123 ok, 17 failed, 5140 new connections, 0 reused"),
+        ), healthLines(state(wifi = full), history(ok, rssi)))
+    }
+
+    @Test fun accessPointAndDropReasonLeftOutWhenBlank() {
+        val lines = healthLines(state(wifi = full.copy(bssid = "", lastDrop = "")), null)
+        assertEquals(HealthLine("Wi-Fi signal -71 dBm (fair) · channel 6"), lines[0])
+        assertEquals(HealthLine("Dropped 2 times since power-on"), lines[1])
+    }
+
+    @Test fun noRejoinLineAtZeroAndPlural() {
+        val zero = healthLines(state(wifi = full.copy(rejoins = 0)), null)
+        assertEquals(false, zero.any { it.text.startsWith("Re-joined") })
+        val three = healthLines(state(wifi = full.copy(rejoins = 3)), null)
+        assertEquals(HealthLine("Re-joined by itself 3 times since power-on"), three.starting("Re-joined"))
+    }
+
+    @Test fun rejoinLineShowsWithoutADrop() {
+        val lines = healthLines(state(wifi = full.copy(drops = 0, lastDrop = "")), null)
+        assertEquals(false, lines.any { it.text.startsWith("Dropped") })
+        assertEquals(HealthLine("Re-joined by itself 1 time since power-on"), lines[1])
+    }
+
+    @Test fun lastGotThroughTimes() {
+        fun line(s: Long?, probe: Boolean = true) =
+            healthLines(state(wifi = full.copy(sinceOkS = s, probeOk = probe)), null)
+                .first { it.text.contains("probe answered") }.text
+        assertEquals("Last got through 0 s ago · probe answered by router: yes", line(0))
+        assertEquals("Last got through 59 s ago · probe answered by router: yes", line(59))
+        assertEquals("Last got through 1 min ago · probe answered by router: yes", line(60))
+        assertEquals("Last got through 3 h 12 min ago · probe answered by router: yes", line(11520))
+        assertEquals("Nothing has got through yet · probe answered by router: not so far", line(null, probe = false))
+        assertEquals("Last got through 3 s ago · probe answered by router: not so far", line(3, probe = false))
     }
 
     @Test fun noDropsLineAtZeroAndSingular() {
@@ -53,9 +94,9 @@ class HealthLinesTest {
 
     @Test fun historyWithoutGapOrFigure() {
         val noGap = healthLines(state(), history(List(10) { true }, List(10) { if (it == 3) -88 else -60 }))
-        assertEquals(HealthLine("Last 2 hours: weakest -88 dBm"), noGap[2])
+        assertEquals(HealthLine("Last 2 hours: weakest -88 dBm"), noGap.starting("Last 2 hours"))
         val noFigure = healthLines(state(), history(listOf(true, false, false, false), List(4) { null }))
-        assertEquals(HealthLine("Last 2 hours: longest gap 3 min, just now"), noFigure[2])
+        assertEquals(HealthLine("Last 2 hours: longest gap 3 min, just now"), noFigure.starting("Last 2 hours"))
         val neither = healthLines(state(), history(List(4) { true }, List(4) { null }))
         assertEquals(false, neither.any { it.text.startsWith("Last 2 hours") })
         val none = healthLines(state(), null)
@@ -64,12 +105,12 @@ class HealthLinesTest {
 
     @Test fun nullMinutesBreakAGap() {
         val lines = healthLines(state(), history(listOf(false, false, null, false), List(4) { null }))
-        assertEquals(HealthLine("Last 2 hours: longest gap 2 min, 2 min ago"), lines[2])
+        assertEquals(HealthLine("Last 2 hours: longest gap 2 min, 2 min ago"), lines.starting("Last 2 hours"))
     }
 
     @Test fun laterGapWinsATie() {
         val lines = healthLines(state(), history(listOf(false, false, true, false, false, true), List(6) { null }))
-        assertEquals(HealthLine("Last 2 hours: longest gap 2 min, 1 min ago"), lines[2])
+        assertEquals(HealthLine("Last 2 hours: longest gap 2 min, 1 min ago"), lines.starting("Last 2 hours"))
     }
 
     @Test fun brownoutAndCrashAreErrors() {

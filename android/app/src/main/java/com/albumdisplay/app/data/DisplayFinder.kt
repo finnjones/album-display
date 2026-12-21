@@ -3,6 +3,7 @@ package com.albumdisplay.app.data
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
@@ -11,6 +12,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** [name] is the TXT "name" record (AlbumDisplay-XXXX). [host] is "ip" or "ip:port" (port omitted when 80). */
 data class FoundDisplay(val name: String, val host: String)
@@ -23,19 +25,19 @@ interface DisplayFinder {
 /** mDNS: service _albumdisplay._tcp, TXT name=<AlbumDisplay-XXXX>, api=1. */
 class NsdDisplayFinder(context: Context) : DisplayFinder {
     private val nsd = context.applicationContext.getSystemService(Context.NSD_SERVICE) as NsdManager
+    private val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
 
     @Suppress("DEPRECATION")
     override fun find(timeoutMs: Long): Flow<FoundDisplay> = callbackFlow {
-        // NsdManager (<= Android 13) can resolve only one service at a time: serialise.
-        val resolveLock = Mutex()
-
-        suspend fun resolve(info: NsdServiceInfo): NsdServiceInfo? {
+        // NsdManager (<= Android 13) can resolve only one service at a time: serialise. It does not always answer
+        // a resolve on a poor link, so each gets a time limit.
+        val resolver = SerialResolver<NsdServiceInfo, NsdServiceInfo>(RESOLVE_MS) { info ->
             val out = CompletableDeferred<NsdServiceInfo?>()
             nsd.resolveService(info, object : NsdManager.ResolveListener {
                 override fun onResolveFailed(s: NsdServiceInfo, errorCode: Int) { out.complete(null) }
                 override fun onServiceResolved(s: NsdServiceInfo) { out.complete(s) }
             })
-            return out.await()
+            out.await()
         }
 
         val listener = object : NsdManager.DiscoveryListener {
@@ -46,7 +48,7 @@ class NsdDisplayFinder(context: Context) : DisplayFinder {
             override fun onServiceLost(s: NsdServiceInfo) {}
             override fun onServiceFound(s: NsdServiceInfo) {
                 launch {
-                    val r = resolveLock.withLock { resolve(s) } ?: return@launch
+                    val r = resolver.resolve(s) ?: return@launch
                     val txtName = r.attributes?.get("name")?.toString(Charsets.UTF_8)
                     val name = txtName?.takeIf { it.isNotEmpty() } ?: r.serviceName
                     val addrs = if (android.os.Build.VERSION.SDK_INT >= 34) r.hostAddresses else listOfNotNull(r.host)
@@ -56,9 +58,32 @@ class NsdDisplayFinder(context: Context) : DisplayFinder {
             }
         }
         nsd.discoverServices("_albumdisplay._tcp.", NsdManager.PROTOCOL_DNS_SD, listener)
+        // Some phones' Wi-Fi drops multicast packets, and with them the display's mDNS answers, unless an app
+        // holds this lock. Held only while the search runs; a phone that refuses it searches as before.
+        val multicast = runCatching {
+            wifi?.createMulticastLock("albumdisplay-find")?.apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        }.getOrNull()
         launch { delay(timeoutMs); close() }
-        awaitClose { runCatching { nsd.stopServiceDiscovery(listener) } }
+        awaitClose {
+            runCatching { nsd.stopServiceDiscovery(listener) }
+            runCatching { multicast?.release() }
+        }
     }
+
+    private companion object { const val RESOLVE_MS = 2500L }
+}
+
+/**
+ * Runs one look-up at a time, each for at most [limitMs]: one that never answers gives null and no longer
+ * holds up the ones waiting behind it.
+ */
+internal class SerialResolver<S, R>(private val limitMs: Long, private val resolveOne: suspend (S) -> R?) {
+    private val lock = Mutex()
+
+    suspend fun resolve(s: S): R? = lock.withLock { withTimeoutOrNull(limitMs) { resolveOne(s) } }
 }
 
 /** "ip" or "ip:port" (port omitted when 80), preferring IPv4; IPv6 is bracketed and its zone id dropped. */

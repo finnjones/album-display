@@ -47,7 +47,7 @@ waits until you have sent it a build. All results are left empty for you to fill
 
 | What | Where | Key needed |
 |---|---|---|
-| Wi-Fi signal and band, drops, last 2 hours, running time and last start, memory and Spotify checks | The app's Settings screen with **Developer settings** switched on, one line each (a line is left out when the display has nothing to report for it) | no |
+| Wi-Fi signal, band and access point, drops and the last reason, own re-joins, when anything last got through, last 2 hours, running time and last start, memory and Spotify checks | The app's Settings screen with **Developer settings** switched on, one line each (a line is left out when the display has nothing to report for it) | no |
 | Everything in the Settings lines and more: `wifi.rejoins`, `wifi.probeOk`, `wifi.sinceOkS`, `wifi.lastDrop`, `heap`, `poll`, `uptimeS`, `lastReset` | `GET http://<display address>/state` | yes: header `X-Device-Key`, you supply your own |
 | Signal per minute for the last 2 hours | `GET http://<display address>/wifi/history` | yes: header `X-Device-Key`, you supply your own |
 | Signal only (`rssi`, in dBm) | `GET http://<display address>/info` | no |
@@ -501,7 +501,7 @@ Each was a proposal, not discussed. Fill in "keep / change" after you have seen 
 | One automatic re-send of power, brightness and settings requests | Sent once more if it fails as unreachable; linking Spotify, reset and the firmware upload are never re-sent (a re-sent Spotify link could undo one that worked, see the design's "Found during the build") | Check 6 | |
 | The 3c pass marks | `heap.free` at or above 30 KB and `heap.minFree` never below 20 KB | Check 7 | |
 | 3c written but switched off, switched on only after a measurement on a build you load | `HOLD_SPOTIFY_CONNECTION` is 0 in `firmware/include/config.h` | Check 7 | |
-| Memory and Spotify-check counts in `/state` and as a Settings line | `heap` and `poll` in `/state`; the "Memory free … KB, lowest … KB" line | Settings; `GET /state` | |
+| Memory and Spotify-check counts in `/state` and as a Settings line | `heap` and `poll` in `/state`; the "Memory free … KB, largest block … KB, lowest … KB" line | Settings; `GET /state` | |
 | When Spotify's listening history may replace the cover (added after release 6) | Only with something played more than 10 seconds after the cover on the panel was last seen playing. A cover with no known time (the first restart after the update) is kept. The time is stored with the saved cover at most every 10 minutes | Check 9 | |
 | When the setup hotspot opens by itself (changed after release 5) | 5 minutes after the display is switched on, if it cannot get onto the saved Wi-Fi; on a display that has been on the network since then, only after a day off it. To get it sooner, switch the display off and on | Checks 2 and 8 | |
 | What the panel shows while that hotspot is open (changed after release 5) | The code to scan, dim, in place of the cover, until the display is back on a network. Dark when the schedule, or you, have it off; just after switching on the clock is not set yet, so then it shows even at night | Check 8 | |

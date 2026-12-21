@@ -207,15 +207,19 @@ class SettingsViewModelTest {
     }
 
     private val newStateFields =
-        ""","wifi":{"rssi":-71,"quality":"fair","channel":6,"drops":2},"uptimeS":11520,"lastReset":"power_on",""" +
+        ""","wifi":{"rssi":-71,"quality":"fair","bssid":"aa:bb:cc:dd:ee:ff","channel":6,"drops":2,"rejoins":1,""" +
+            """"lastDrop":"beacon_timeout","sinceOkS":3,"probeOk":true},"uptimeS":11520,"lastReset":"power_on",""" +
             """"heap":{"free":41000,"largest":30000,"minFree":21000},"poll":{"ok":5123,"failed":17,"opened":5140,"reused":0}"""
 
     private val spec = listOf(
-        HealthLine("Wi-Fi signal -71 dBm (fair) · channel 6"),
-        HealthLine("Dropped 2 times since power-on"),
+        HealthLine("Wi-Fi signal -71 dBm (fair) · channel 6 · access point aa:bb:cc:dd:ee:ff"),
+        HealthLine("Dropped 2 times since power-on · last reason: beacon timeout"),
+        HealthLine("Re-joined by itself 1 time since power-on"),
+        HealthLine("Last got through 3 s ago · probe answered by router: yes"),
         HealthLine("Last 2 hours: weakest -88 dBm · longest gap 6 min, 20 min ago"),
         HealthLine("Running for 3 h 12 min · last start: power on"),
-        HealthLine("Memory free 41 KB, lowest 21 KB · Spotify checks 5123 ok, 17 failed, 0 reused"),
+        HealthLine("Memory free 41 KB, largest block 30 KB, lowest 21 KB · " +
+            "Spotify checks 5123 ok, 17 failed, 5140 new connections, 0 reused"),
     )
 
     @Test fun healthLinesFromStateAndHistory() {
@@ -243,7 +247,7 @@ class SettingsViewModelTest {
         val v = vm()
         runBlocking { withTimeout(5000) { v.refresh().join() } }
         val lines = v.health.value
-        assertEquals(spec.filterIndexed { i, _ -> i != 2 }, lines)
+        assertEquals(spec.filterNot { it.text.startsWith("Last 2 hours") }, lines)
         assertTrue(lines.none { it.text.startsWith("Last 2 hours") })
         assertEquals("linked", v.ui.value.spotify)
         assertNull(v.ui.value.error)
