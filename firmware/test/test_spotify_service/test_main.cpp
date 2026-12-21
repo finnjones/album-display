@@ -270,6 +270,36 @@ void test_429_reports_retry_after() {
   TEST_ASSERT_TRUE(r.link == LinkStatus::Linked);
 }
 
+void test_429_reads_quota_reason() {
+  SpotifyService svc(*http, *store);
+  http->script = {ok("token_ok.json"),
+                  {429, R"({"error":{"status":429,"message":"Too many requests","reason":"QUOTA_EXCEEDED"}})", 17867}};
+  PollResult r = svc.pollNowPlaying(1000);
+  TEST_ASSERT_TRUE(r.rateLimited);
+  TEST_ASSERT_TRUE(r.quotaExceeded);
+  TEST_ASSERT_EQUAL_UINT32(17867, r.retryAfterS);
+
+  http->script = {{429, R"({"error":{"status":429,"message":"API rate limit exceeded"}})", 5}};
+  r = svc.pollRecentlyPlayed(2000);
+  TEST_ASSERT_TRUE(r.rateLimited);
+  TEST_ASSERT_FALSE(r.quotaExceeded);
+  TEST_ASSERT_EQUAL_UINT32(5, r.retryAfterS);
+}
+
+void test_counts_web_api_requests_only() {
+  SpotifyService svc(*http, *store);
+  TEST_ASSERT_EQUAL_UINT32(0, svc.apiRequests());
+  http->script = {ok("token_ok.json"), ok("track_playing.json")};
+  svc.pollNowPlaying(1000);
+  TEST_ASSERT_EQUAL_UINT32(1, svc.apiRequests());  // the token refresh is not a Web API request
+  http->script = {status(401), ok("token_ok.json"), ok("track_playing.json")};
+  svc.pollNowPlaying(2000);
+  TEST_ASSERT_EQUAL_UINT32(3, svc.apiRequests());  // the refused request and its retry both count
+  http->script = {{0, "", 0}};
+  svc.pollRecentlyPlayed(3000);
+  TEST_ASSERT_EQUAL_UINT32(4, svc.apiRequests());  // sent, even though no answer came back
+}
+
 void test_unlink_clears_store() {
   SpotifyService svc(*http, *store);
   http->script = {ok("token_ok.json"), ok("track_playing.json")};
@@ -324,6 +354,8 @@ int main() {
   RUN_TEST(test_401_refreshes_once_and_retries);
   RUN_TEST(test_invalid_grant_needs_relink_and_stops);
   RUN_TEST(test_429_reports_retry_after);
+  RUN_TEST(test_429_reads_quota_reason);
+  RUN_TEST(test_counts_web_api_requests_only);
   RUN_TEST(test_unlink_clears_store);
   RUN_TEST(test_link_save_failure_is_not_linked);
   return UNITY_END();

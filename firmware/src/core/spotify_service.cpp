@@ -101,6 +101,7 @@ PollResult SpotifyService::poll(Endpoint endpoint, uint32_t nowMs) {
 
   const char* url = endpoint == Endpoint::NowPlaying ? NOW_PLAYING_URL : RECENTLY_PLAYED_URL;
   HttpResponse resp = http_.get(url, accessToken_);
+  ++apiRequests_;
   if (resp.status == 401) {
     dropAccessToken();
     if (refreshed) {  // a token fresh from this poll was refused: no second refresh
@@ -109,6 +110,7 @@ PollResult SpotifyService::poll(Endpoint endpoint, uint32_t nowMs) {
     }
     if (!refresh(nowMs, r)) return r;
     resp = http_.get(url, accessToken_);
+    ++apiRequests_;
     if (resp.status == 401) {
       dropAccessToken();
       r.networkError = true;
@@ -118,6 +120,7 @@ PollResult SpotifyService::poll(Endpoint endpoint, uint32_t nowMs) {
 
   if (resp.status == 429) {
     r.rateLimited = true;
+    r.quotaExceeded = parseErrorReason(resp.body) == "QUOTA_EXCEEDED";
     r.retryAfterS = resp.retryAfterS;
     return r;
   }
