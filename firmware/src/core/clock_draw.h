@@ -176,5 +176,6 @@ inline float change(const FaceTime& t, int i, float dur, float stagger) {
 void drawFlip(Row& row, const FaceTime& t);
 void drawRecord(Row& row, const FaceTime& t);
 void drawTape(Row& row, const FaceTime& t);
+void drawHifi(Row& row, const FaceTime& t);
 
 }  // namespace clock_draw

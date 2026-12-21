@@ -123,6 +123,11 @@ void test_tape_hour() { expectGolden(ClockFace::Tape, "hour"); }
 void test_tape_noon() { expectGolden(ClockFace::Tape, "noon"); }
 void test_tape_h24() { expectGolden(ClockFace::Tape, "h24"); }
 
+void test_hifi_steady() { expectGolden(ClockFace::Hifi, "steady"); }
+void test_hifi_hour() { expectGolden(ClockFace::Hifi, "hour"); }
+void test_hifi_noon() { expectGolden(ClockFace::Hifi, "noon"); }
+void test_hifi_h24() { expectGolden(ClockFace::Hifi, "h24"); }
+
 void test_fade_scales_every_pixel() {
   static uint8_t full[FRAME_BYTES], half[FRAME_BYTES], none[FRAME_BYTES];
   clock_render::Scene s = goldenScene(ClockFace::Flip, "steady");
@@ -171,6 +176,10 @@ int main() {
   RUN_TEST(test_tape_hour);
   RUN_TEST(test_tape_noon);
   RUN_TEST(test_tape_h24);
+  RUN_TEST(test_hifi_steady);
+  RUN_TEST(test_hifi_hour);
+  RUN_TEST(test_hifi_noon);
+  RUN_TEST(test_hifi_h24);
   RUN_TEST(test_fade_scales_every_pixel);
   RUN_TEST(test_row_out_of_range_is_ignored);
   RUN_TEST(test_unwritten_face_is_black);
