@@ -37,6 +37,20 @@ class CoverJpegTest {
     }
 
     @Test
+    fun anEmptyResultIsSkipped() {
+        // compress() said false: nothing was written, so it does not "fit"; the next quality step is tried.
+        val calls = mutableListOf<Pair<Int, Int>>()
+        val r = pickCoverJpeg(640) { s, q -> calls += s to q; bytes(if (q == 92) 0 else 500) }
+        assertEquals(500, r!!.size)
+        assertEquals(listOf(300 to 92, 300 to 86), calls)
+    }
+
+    @Test
+    fun alwaysEmptyIsNull() {
+        assertNull(pickCoverJpeg(640) { _, _ -> bytes(0) })
+    }
+
+    @Test
     fun allTooBigIsNull() {
         assertNull(pickCoverJpeg(640) { _, _ -> bytes(30_000) })
     }

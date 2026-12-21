@@ -51,6 +51,7 @@ class PhoneLinkSenderTest {
         PhoneLinkApi {
         override suspend fun nowPlaying(m: PhoneMessage): ApiResult<Boolean> {
             log += "$host nowPlaying ${m.title}"
+            script.messages += m
             return script.nowPlaying(host)
         }
         override suspend fun phoneCover(jpeg: ByteArray, album: String, artist: String): ApiResult<Unit> {
@@ -60,6 +61,7 @@ class PhoneLinkSenderTest {
     }
 
     private class Script {
+        val messages = mutableListOf<PhoneMessage>()
         var nowPlaying: (String) -> ApiResult<Boolean> = { ApiResult.Ok(false) }
         val covers = ArrayDeque<ApiResult<Unit>>()
         fun cover(): ApiResult<Unit> = covers.removeFirstOrNull() ?: ApiResult.Ok(Unit)
@@ -72,9 +74,10 @@ class PhoneLinkSenderTest {
         val script = Script()
         var wifi = true
         var nowMs = 1_000_000L
+        val link = WifiLink { url: HttpUrl, _: String? -> FakeApi(url.host, log, script) }
         val sender = PhoneLinkSender(
-            store, finder, { url: HttpUrl, _: String? -> FakeApi(url.host, log, script) },
-            wifiOnly = { wifi }, clock = { nowMs }, pause = { kotlinx.coroutines.delay(it) }, scope = scope,
+            store, finder, { if (wifi) link else null },
+            clock = { nowMs }, pause = { kotlinx.coroutines.delay(it) }, scope = scope,
         )
     }
 
@@ -220,7 +223,7 @@ class PhoneLinkSenderTest {
         assertEquals(listOf("old nowPlaying C"), r.log)
     }
 
-    @Test fun a_message_waiting_behind_a_running_send_is_sent_after_it() = test { r ->
+    @Test fun a_message_waiting_behind_a_503_wait_drops_the_retry_and_is_sent_next() = test { r ->
         r.script.nowPlaying = { ApiResult.Ok(true) }
         r.script.covers += ApiResult.Refused(503, "busy")
         r.sender.send(msg.copy(title = "A")) { jpeg }
@@ -228,13 +231,114 @@ class PhoneLinkSenderTest {
         r.sender.send(msg.copy(title = "B")) { jpeg }
         r.sender.send(msg.copy(title = "C")) { jpeg }
         advanceUntilIdle()
-        assertEquals(
-            listOf(
-                "old nowPlaying A", "old cover 3", "old cover 3",
-                "old nowPlaying C", "old cover 3",
-            ),
-            r.log,
-        )
+        assertEquals(listOf("old nowPlaying A", "old cover 3", "old nowPlaying C", "old cover 3"), r.log)
+    }
+
+    @Test fun the_503_retry_is_dropped_when_the_switch_goes_off_meanwhile() = test { r ->
+        r.script.nowPlaying = { ApiResult.Ok(true) }
+        r.script.covers += ApiResult.Refused(503, "busy")
+        r.sender.send(msg) { jpeg }
+        advanceTimeBy(1_000)
+        r.store.on.value = false
+        advanceUntilIdle()
+        assertEquals(listOf("old nowPlaying Song", "old cover 3"), r.log)
+    }
+
+    @Test fun the_503_retry_is_dropped_when_wifi_goes_meanwhile() = test { r ->
+        r.script.nowPlaying = { ApiResult.Ok(true) }
+        r.script.covers += ApiResult.Refused(503, "busy")
+        r.sender.send(msg) { jpeg }
+        advanceTimeBy(1_000)
+        r.wifi = false
+        advanceUntilIdle()
+        assertEquals(listOf("old nowPlaying Song", "old cover 3"), r.log)
+    }
+
+    @Test fun running_out_of_memory_on_the_cover_drops_it_and_keeps_sending() = test { r ->
+        r.script.nowPlaying = { ApiResult.Ok(true) }
+        r.sender.send(msg.copy(title = "A")) { throw OutOfMemoryError("big") }
+        advanceUntilIdle()
+        r.sender.send(msg.copy(title = "B")) { jpeg }
+        advanceUntilIdle()
+        assertEquals(listOf("old nowPlaying A", "old nowPlaying B", "old cover 3"), r.log)
+    }
+
+    @Test fun a_long_title_is_cut_to_200_characters_album_and_artist_are_not() = test { r ->
+        val long = "x".repeat(150)
+        r.sender.send(PhoneMessage("playing", long + long, long, "t".repeat(199) + "\uD83C\uDFB5" + "tail")) { jpeg }
+        advanceUntilIdle()
+        val sent = r.script.messages.single()
+        assertEquals("t".repeat(199) + "\uD83C\uDFB5", sent.title) // 200 characters; the emoji is not split
+        assertEquals(300, sent.album.length)
+        assertEquals(150, sent.artist.length)
+    }
+
+    @Test fun a_short_title_is_sent_as_it_is() {
+        assertEquals("Song", clipTitle("Song"))
+        assertEquals(200, clipTitle("y".repeat(201)).length)
+        assertEquals("y".repeat(200), clipTitle("y".repeat(200)))
+    }
+
+    @Test fun switching_off_after_a_message_says_gone_once_with_its_fields() = test { r ->
+        r.sender.switchedOn()
+        r.sender.send(msg) { jpeg }
+        advanceUntilIdle()
+        r.store.on.value = false
+        r.sender.switchedOff(msg)
+        advanceUntilIdle()
+        assertEquals(listOf("old nowPlaying Song", "old nowPlaying Song"), r.log)
+        assertEquals(PhoneMessage("gone", "Album", "Artist", "Song"), r.script.messages.last())
+        // A second switch-off with nothing sent since: nothing.
+        r.sender.switchedOff(msg)
+        advanceUntilIdle()
+        assertEquals(2, r.log.size)
+    }
+
+    @Test fun switching_off_with_nothing_sent_since_switching_on_sends_nothing() = test { r ->
+        r.sender.send(msg) { jpeg }
+        advanceUntilIdle()
+        r.sender.switchedOn() // off and on again: the earlier message does not count
+        r.store.on.value = false
+        r.sender.switchedOff(msg)
+        advanceUntilIdle()
+        assertEquals(listOf("old nowPlaying Song"), r.log)
+    }
+
+    @Test fun switching_off_after_a_message_the_display_did_not_take_sends_nothing() = test { r ->
+        r.script.nowPlaying = { ApiResult.Refused(503, "busy") }
+        r.sender.send(msg) { jpeg }
+        advanceUntilIdle()
+        r.store.on.value = false
+        r.sender.switchedOff(msg)
+        advanceUntilIdle()
+        assertEquals(listOf("old nowPlaying Song"), r.log)
+    }
+
+    @Test fun the_gone_of_switching_off_needs_wifi() = test { r ->
+        r.sender.send(msg) { jpeg }
+        advanceUntilIdle()
+        r.store.on.value = false
+        r.wifi = false
+        r.sender.switchedOff(msg)
+        advanceUntilIdle()
+        assertEquals(listOf("old nowPlaying Song"), r.log)
+    }
+
+    @Test fun a_late_cover_is_posted_alone() = test { r ->
+        r.sender.sendCover("Album", "Artist") { jpeg }
+        advanceUntilIdle()
+        assertEquals(listOf("old cover 3"), r.log)
+    }
+
+    @Test fun a_late_cover_is_not_posted_while_off_or_off_wifi() = test { r ->
+        r.store.on.value = false
+        r.sender.sendCover("Album", "Artist") { jpeg }
+        advanceUntilIdle()
+        r.store.on.value = true
+        r.wifi = false
+        r.sender.sendCover("Album", "Artist") { jpeg }
+        advanceUntilIdle()
+        assertTrue(r.log.isEmpty())
     }
 
     @Test fun a_failure_inside_one_send_does_not_stop_the_next() = test { r ->

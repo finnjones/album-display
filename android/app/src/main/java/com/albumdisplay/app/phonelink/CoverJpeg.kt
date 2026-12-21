@@ -8,7 +8,10 @@ const val COVER_FIRST_SIDE = 300
 const val COVER_SECOND_SIDE = 200
 val COVER_QUALITIES = intArrayOf(92, 86, 80, 74)
 
-/** First JPEG that fits [COVER_MAX_BYTES]: 300 px (never upscaled) at 92..74, then 200 px; else null. */
+/**
+ * First JPEG that fits [COVER_MAX_BYTES]: 300 px (never upscaled) at 92..74, then 200 px; else null. An empty result
+ * (the encoder failed) never fits: the next step is tried.
+ */
 fun pickCoverJpeg(srcLongSide: Int, encode: (side: Int, quality: Int) -> ByteArray): ByteArray? {
     if (srcLongSide <= 0) return null
     val first = minOf(COVER_FIRST_SIDE, srcLongSide)
@@ -17,13 +20,16 @@ fun pickCoverJpeg(srcLongSide: Int, encode: (side: Int, quality: Int) -> ByteArr
     for (side in sides) {
         for (q in COVER_QUALITIES) {
             val bytes = encode(side, q)
-            if (bytes.size <= COVER_MAX_BYTES) return bytes
+            if (bytes.isNotEmpty() && bytes.size <= COVER_MAX_BYTES) return bytes
         }
     }
     return null
 }
 
-/** Android's JPEG encoder writes baseline JPEG, which is all the display accepts. */
+/**
+ * Android's JPEG encoder writes baseline JPEG, which is all the display accepts. Null when nothing fits or anything
+ * fails, running out of memory included: the phone link must never take the app down over a picture.
+ */
 fun encodeCover(bitmap: Bitmap): ByteArray? = try {
     val longSide = maxOf(bitmap.width, bitmap.height)
     pickCoverJpeg(longSide) { side, quality ->
@@ -34,12 +40,13 @@ fun encodeCover(bitmap: Bitmap): ByteArray? = try {
         }
         try {
             val out = ByteArrayOutputStream()
-            scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
-            out.toByteArray()
+            if (scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)) out.toByteArray() else ByteArray(0)
         } finally {
             if (scaled !== bitmap) scaled.recycle()
         }
     }
 } catch (e: Exception) {
+    null
+} catch (e: OutOfMemoryError) {
     null
 }
