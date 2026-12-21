@@ -74,8 +74,8 @@ void renderRow(const Scene& s, int y, uint8_t* rgb) {
   switch (s.face) {
     case ClockFace::Flip: clock_draw::drawFlip(row, t); break;
     case ClockFace::Record: clock_draw::drawRecord(row, t); break;
-    case ClockFace::Tape:  // faces not written yet draw nothing (black)
-    case ClockFace::Hifi:
+    case ClockFace::Tape: clock_draw::drawTape(row, t); break;
+    case ClockFace::Hifi:  // faces not written yet draw nothing (black)
     case ClockFace::Sunset: break;
   }
   // Round and clamp as the golden frames do (min(255, max(0, round(v)))), then fade as show_render does.
