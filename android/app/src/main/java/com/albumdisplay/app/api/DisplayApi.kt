@@ -96,6 +96,15 @@ class DisplayApi(
     suspend fun putSettings(s: Settings): ApiResult<Unit> =
         send("PUT", "settings", ApiJson.encodeToString(s), 204, resend = true)
 
+    /**
+     * POST /clock/preview: shows the clock for 10 seconds (204); 409 when it cannot (busy, clock_not_set).
+     * Sent once only, never re-sent: a late duplicate would show the clock again.
+     */
+    suspend fun clockPreview(): ApiResult<Unit> =
+        call(build("clock/preview").post("".toRequestBody())) { r ->
+            if (r.code == 204) ApiResult.Ok(Unit) else refusal(r)
+        }
+
     /** mode: "on", "off" or "auto". */
     suspend fun power(mode: String): ApiResult<Unit> =
         send("POST", "power", ApiJson.encodeToString(PowerBody(mode)), 204, resend = true)

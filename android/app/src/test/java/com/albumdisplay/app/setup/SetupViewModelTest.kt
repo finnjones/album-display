@@ -3,6 +3,7 @@ package com.albumdisplay.app.setup
 import android.content.Intent
 import com.albumdisplay.app.api.ApiJson
 import com.albumdisplay.app.api.DisplayApi
+import com.albumdisplay.app.api.ClockSettings
 import com.albumdisplay.app.api.Settings
 import com.albumdisplay.app.data.DeviceStore
 import com.albumdisplay.app.data.DisplayFinder
@@ -194,6 +195,18 @@ class SetupViewModelTest {
             listOf("scanHotspots", "join:$SSID:hotspotpw", "session:pop123", "readKey", "scan", "send:Home:homepw", "leave"),
             prov.calls,
         )
+    }
+
+    @Test fun scheduleStepKeepsClock() {
+        settingsResponse = MockResponse().setResponseCode(200).setBody(
+            """{"brightness":42,"tz":"UTC0","schedule":{"enabled":false,"everyday":{"off":"23:00","on":"06:00"},"weekend":null},"clock":{"enabled":true,"brightness":8,"face":"tape","hour24":false}}""",
+        )
+        val vm = vm().toSignIn()
+        vm.onSignInResult(null); vm.await { it is SetupStep.ScheduleConfirm }
+        vm.confirmSchedule(); vm.await { it == SetupStep.Done }
+        val body = ApiJson.decodeFromString<Settings>(requests.first { it.method == "PUT" }.body.readUtf8())
+        assertEquals(ClockSettings(true, 8, "tape", false), body.clock)
+        assertEquals(42, body.brightness)
     }
 
     @Test fun brightness_defaults_to_60_when_settings_cannot_be_read() {

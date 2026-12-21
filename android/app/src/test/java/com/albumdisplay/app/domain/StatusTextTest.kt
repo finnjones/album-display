@@ -16,6 +16,12 @@ class StatusTextTest {
     @Test fun manualOnZeroRemainingDropsUntil() = assertEquals("On for now", statusText(PowerState(true, "manual_on", 0, null), t("23:10")))
     @Test fun manualOff() = assertEquals("Off until 07:00", statusText(PowerState(false, "manual_off", 0, "07:00"), t("23:10")))
     @Test fun manualOffNullNextChange() = assertEquals("Off", statusText(PowerState(false, "manual_off", 0, null), t("23:10")))
+    @Test fun offShowingTheClock() =
+        assertEquals("Off until 07:00, showing the clock", statusText(PowerState(false, "schedule", 0, "07:00"), t("23:10"), clockShowing = true))
+    @Test fun clockNotSyncedIgnoresShowing() =
+        assertEquals("Off until the display knows the time", statusText(PowerState(false, "clock_not_synced", 0, null), t("03:00"), clockShowing = false))
+    @Test fun onIgnoresShowing() =
+        assertEquals("On until 22:30", statusText(PowerState(true, "schedule", 0, "22:30"), t("12:00"), clockShowing = true))
     @Test fun noClock() = assertEquals("Off until the display knows the time", statusText(PowerState(false, "clock_not_synced", 0, null), t("03:00")))
     @Test fun scheduleDisabledOn() = assertEquals("On (schedule off)", statusText(PowerState(true, "schedule_disabled", 0, null), t("03:00")))
     @Test fun scheduleDisabledOff() = assertEquals("Off (schedule off)", statusText(PowerState(false, "schedule_disabled", 0, null), t("03:00")))

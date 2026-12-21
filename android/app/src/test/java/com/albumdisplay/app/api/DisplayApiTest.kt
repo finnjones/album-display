@@ -90,7 +90,7 @@ class DisplayApiTest {
         assertEquals("PUT", req.method); assertEquals("/settings", req.path)
         assertEquals(key, req.getHeader("X-Device-Key"))
         assertTrue(req.getHeader("Content-Type")!!.startsWith("application/json"))
-        assertEquals("""{"brightness":60,"tz":"STD-10DST-11,M10.1.0,M4.1.0/3","schedule":{"enabled":true,"everyday":{"off":"22:30","on":"07:00"},"weekend":null}}""", req.body.readUtf8())
+        assertEquals("""{"brightness":60,"tz":"STD-10DST-11,M10.1.0,M4.1.0/3","schedule":{"enabled":true,"everyday":{"off":"22:30","on":"07:00"},"weekend":null},"clock":null}""", req.body.readUtf8())
     }
 
     @Test fun badRequestCarriesReason() = runTest {
@@ -154,6 +154,23 @@ class DisplayApiTest {
         assertEquals(ApiResult.Ok(Unit), api().reset())
         val req = server.takeRequest()
         assertEquals("POST", req.method); assertEquals("/reset", req.path)
+    }
+
+    @Test fun clockPreviewPosts() = runTest {
+        server.enqueue(MockResponse().setResponseCode(204))
+        assertEquals(ApiResult.Ok(Unit), api().clockPreview())
+        val req = server.takeRequest()
+        assertEquals("POST", req.method); assertEquals("/clock/preview", req.path)
+        assertEquals(key, req.getHeader("X-Device-Key"))
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"error":"busy"}"""))
+        val r = api().clockPreview()
+        assertTrue(r !is ApiResult.Ok<*>)
+    }
+
+    @Test fun clockPreviewIsNeverResent() = runTest {
+        server.enqueue(drop())
+        assertEquals(ApiResult.Unreachable, api().clockPreview())
+        assertEquals(1, server.requestCount)
     }
 
     @Test fun deadServerIsUnreachable() = runTest {
