@@ -57,6 +57,22 @@ class ClockViewModel(
     /** Serialises every request sequence; the lock is fair, so changes go out in the order they were made. */
     private val saveLock = Mutex()
 
+    private enum class Field { ENABLED, FACE, HOUR24, BRIGHTNESS }
+
+    /** Changes to each non-slider field that are queued or in flight (the slider has its own pending state). */
+    private val queued = IntArray(Field.entries.size)
+
+    /** True while the owner's newest choice for [f] has not been settled with the display; the control must not be overwritten. */
+    private fun busy(f: Field) = if (f == Field.BRIGHTNESS) brightnessBusy() else queued[f.ordinal] > 0
+
+    /** [this] with the one field [f] taken from [c]. */
+    private fun ClockUi.with(f: Field, c: ClockSettings) = when (f) {
+        Field.ENABLED -> copy(enabled = c.enabled)
+        Field.FACE -> copy(face = c.face)
+        Field.HOUR24 -> copy(hour24 = c.hour24)
+        Field.BRIGHTNESS -> copy(brightness = c.brightness)
+    }
+
     /** The clock settings as last read from the display or saved to it. */
     private var lastSaved: ClockSettings? = null
 
@@ -80,30 +96,29 @@ class ClockViewModel(
                 val c = g.value.clock
                 lastSaved = c
                 _ui.update { old ->
-                    if (c == null) null else ClockUi(
-                        enabled = c.enabled,
-                        face = c.face,
-                        brightness = if (brightnessBusy() && old != null) old.brightness else c.brightness,
-                        hour24 = c.hour24,
-                        error = old?.error,
-                    )
+                    if (c == null) null else {
+                        var u = ClockUi(c.enabled, c.face, c.brightness, c.hour24, old?.error)
+                        // a field with a change queued or in flight keeps the owner's choice
+                        if (old != null) for (f in Field.entries) if (busy(f)) u = u.with(f, ClockSettings(old.enabled, old.brightness, old.face, old.hour24))
+                        u
+                    }
                 }
             }
         }
 
     fun setEnabled(on: Boolean): Job {
         _ui.update { it?.copy(enabled = on) }
-        return save({ it.copy(enabled = on) }) { ui, saved -> ui.copy(enabled = saved.enabled) }
+        return save(Field.ENABLED) { it.copy(enabled = on) }
     }
 
     fun setFace(face: String): Job {
         _ui.update { it?.copy(face = face) }
-        return save({ it.copy(face = face) }) { ui, saved -> ui.copy(face = saved.face) }
+        return save(Field.FACE) { it.copy(face = face) }
     }
 
     fun setHour24(on: Boolean): Job {
         _ui.update { it?.copy(hour24 = on) }
-        return save({ it.copy(hour24 = on) }) { ui, saved -> ui.copy(hour24 = saved.hour24) }
+        return save(Field.HOUR24) { it.copy(hour24 = on) }
     }
 
     fun onBrightnessDrag(v: Int) {
@@ -120,6 +135,7 @@ class ClockViewModel(
         dragging = false
         released = true
         if (pendingBrightness != null) kickSender()
+        else if (!sending) lastSaved?.let { saved -> _ui.update { it?.with(Field.BRIGHTNESS, saved) } } // nothing left to send
     }
 
     override fun onCleared() { scope.cancel() }
@@ -139,34 +155,39 @@ class ClockViewModel(
                 sending = true
                 lastSendAt = clock()
                 try {
-                    save({ it.copy(brightness = v) }) { ui, saved -> ui.copy(brightness = saved.brightness) }.join()
+                    save(Field.BRIGHTNESS) { it.copy(brightness = v) }.join()
                 } finally { sending = false }
             }
         }
     }
 
     /**
-     * Reads the display's settings, changes only [change] of `clock`, writes them back, then asks for a preview. On
-     * failure [revert] puts the control's own field back to the value last known saved. A display with no clock
-     * (older firmware) gets nothing sent: the card goes away.
+     * Reads the display's settings, changes only [field] of `clock`, writes them back, then asks for a preview. While a
+     * newer change to the same field is queued the control is left alone; when the last one finishes the control shows
+     * what the display has (the saved value, or the last known saved value on failure, with the message). A display
+     * with no clock (older firmware) gets nothing sent: the card goes away.
      */
-    private fun save(change: (ClockSettings) -> ClockSettings, revert: (ClockUi, ClockSettings) -> ClockUi): Job =
-        scope.launch {
-            saveLock.withLock {
-                if (_ui.value == null) return@withLock
-                val ok = try { trySave(change) } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
-                if (ok == null) return@withLock
-                if (ok) {
-                    _ui.update { it?.copy(error = null) }
-                } else {
+    private fun save(field: Field, change: (ClockSettings) -> ClockSettings): Job {
+        if (field != Field.BRIGHTNESS) queued[field.ordinal]++
+        return scope.launch {
+            try {
+                saveLock.withLock {
+                    if (_ui.value == null) return@withLock
+                    val ok = try { trySave(change) } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
+                        ?: return@withLock
+                    val newer = if (field == Field.BRIGHTNESS) dragging || pendingBrightness != null else queued[field.ordinal] > 1
+                    val saved = lastSaved
                     _ui.update { ui ->
-                        val saved = lastSaved
                         if (ui == null) null
-                        else (if (saved != null) revert(ui, saved) else ui).copy(error = SettingsMessages.UNREACHABLE)
+                        else (if (!newer && saved != null) ui.with(field, saved) else ui)
+                            .copy(error = if (ok) null else SettingsMessages.UNREACHABLE)
                     }
                 }
+            } finally {
+                if (field != Field.BRIGHTNESS) queued[field.ordinal]--
             }
         }
+    }
 
     /** true: saved (and a preview asked for); false: failed; null: the display has no clock. */
     private suspend fun trySave(change: (ClockSettings) -> ClockSettings): Boolean? {

@@ -35,6 +35,10 @@ class ClockViewModelTest {
     @Volatile private var clockJson: String? = """{"enabled":false,"brightness":8,"face":"flip","hour24":false}"""
     @Volatile private var putStatus = 204
     @Volatile private var previewStatus = 204
+    private val putScript = java.util.concurrent.ConcurrentLinkedQueue<Int>()
+    @Volatile private var getStatus = 200
+    @Volatile private var nextGetGate: CountDownLatch? = null
+    private val putTimes = CopyOnWriteArrayList<Long>()
     @Volatile private var firstPutGate: CountDownLatch? = null
     private val putsSeen = AtomicInteger(0)
     private val putsInFlight = AtomicInteger(0)
@@ -50,18 +54,23 @@ class ClockViewModelTest {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 requests += request
                 return when ("${request.method} ${request.path}") {
-                    "GET /settings" -> MockResponse().setBody(settingsBody())
+                    "GET /settings" -> {
+                        nextGetGate?.let { nextGetGate = null; it.await(5, TimeUnit.SECONDS) }
+                        if (getStatus == 200) MockResponse().setBody(settingsBody()) else MockResponse().setResponseCode(getStatus)
+                    }
                     "PUT /settings" -> {
                         val n = putsSeen.incrementAndGet()
+                        putTimes += System.nanoTime() / 1_000_000
+                        val status = putScript.poll() ?: putStatus
                         val now = putsInFlight.incrementAndGet()
                         maxPutsInFlight = maxOf(maxPutsInFlight, now)
                         try {
                             if (n == 1) firstPutGate?.await(5, TimeUnit.SECONDS)
-                            if (putStatus == 204) {
+                            if (status == 204) {
                                 val body = request.body.clone().readUtf8()
                                 clockJson = Regex(""""clock":(\{[^}]*\})""").find(body)?.groupValues?.get(1) ?: clockJson
                             }
-                            MockResponse().setResponseCode(putStatus)
+                            MockResponse().setResponseCode(status)
                         } finally { putsInFlight.decrementAndGet() }
                     }
                     "POST /clock/preview" -> MockResponse().setResponseCode(previewStatus)
@@ -78,9 +87,9 @@ class ClockViewModelTest {
         executor.shutdownNow()
     }
 
-    private fun vm(): ClockViewModel {
+    private fun vm(throttleMs: Long = 0): ClockViewModel {
         val api = DisplayApi(DisplayApi.baseUrl("${server.hostName}:${server.port}"), "k", OkHttpClient())
-        return ClockViewModel({ api }, dispatcher, throttleMs = 0).also { created += it }
+        return ClockViewModel({ api }, dispatcher, throttleMs = throttleMs).also { created += it }
     }
 
     /** Runs [block] on the view model's own thread: the class is not thread-safe by design. */
@@ -201,5 +210,95 @@ class ClockViewModelTest {
         assertEquals(8, ui!!.brightness)
         assertEquals(SettingsMessages.UNREACHABLE, ui.error)
         assertNotNull(v.ui.value)
+    }
+
+    private fun waitFor(what: String, cond: () -> Boolean) {
+        val end = System.currentTimeMillis() + 5000
+        while (!cond() && System.currentTimeMillis() < end) Thread.sleep(5)
+        assertTrue(what, cond())
+    }
+
+    @Test fun olderFailedSliderSaveDoesNotRollBackOverNewerValue() {
+        val v = vm().refreshed()
+        val gate = CountDownLatch(1)
+        firstPutGate = gate
+        putScript += 500
+        putScript += 204
+        onVm { v.onBrightnessDrag(10) }
+        waitFor("first PUT in flight") { putsInFlight.get() == 1 }
+        onVm { v.onBrightnessDrag(40); v.onBrightnessRelease() }
+        gate.countDown()
+        waitFor("both PUTs") { putsSeen.get() == 2 && putsInFlight.get() == 0 }
+        val ui = v.await { it?.error == null && it?.brightness == 40 }
+        assertEquals(40, ui!!.brightness)
+        Thread.sleep(100)
+        assertEquals(40, v.ui.value!!.brightness)
+        assertNull(v.ui.value!!.error)
+    }
+
+    @Test fun olderFailedFaceSaveDoesNotRollBackOverNewerFace() {
+        val v = vm().refreshed()
+        val gate = CountDownLatch(1)
+        firstPutGate = gate
+        putScript += 500
+        putScript += 204
+        val first = onVm { v.setFace("tape") }
+        waitFor("first PUT in flight") { putsInFlight.get() == 1 }
+        val second = onVm { v.setFace("sunset") }
+        gate.countDown()
+        runBlocking { withTimeout(5000) { first.join(); second.join() } }
+        assertEquals("sunset", v.ui.value!!.face)
+        assertNull(v.ui.value!!.error)
+        assertTrue(clockJson!!.contains("sunset"))
+    }
+
+    @Test fun refreshDoesNotUndoAPendingSwitch() {
+        val v = vm().refreshed()
+        val getGate = CountDownLatch(1)
+        nextGetGate = getGate
+        val refresh = onVm { v.refresh() }
+        waitFor("refresh GET held") { nextGetGate == null }
+        val tap = onVm { v.setHour24(true) }
+        getGate.countDown()
+        runBlocking { withTimeout(5000) { refresh.join() } }
+        assertTrue("refresh undid the tap", v.ui.value!!.hour24)
+        runBlocking { withTimeout(5000) { tap.join() } }
+        assertTrue(v.ui.value!!.hour24)
+        assertNull(v.ui.value!!.error)
+        assertTrue(clockJson!!.contains(""""hour24":true"""))
+    }
+
+    @Test fun failedReadInsideASavePutsTheControlBack() {
+        val v = vm().refreshed()
+        requests.clear()
+        getStatus = 500
+        runBlocking { v.setFace("tape").join() }
+        assertEquals("flip", v.ui.value!!.face)
+        assertEquals(SettingsMessages.UNREACHABLE, v.ui.value!!.error)
+        assertEquals(listOf("GET /settings"), calls())
+    }
+
+    @Test fun dragSendsAreThrottledAndReleaseSendsAtOnce() {
+        val v = vm(throttleMs = 300).refreshed()
+        onVm { v.onBrightnessDrag(10) }
+        waitFor("first PUT") { putTimes.size == 1 }
+        onVm { v.onBrightnessDrag(20) }
+        waitFor("second PUT") { putTimes.size == 2 }
+        assertTrue("sends only ${putTimes[1] - putTimes[0]} ms apart", putTimes[1] - putTimes[0] >= 250)
+        waitFor("second save done") { putsInFlight.get() == 0 && clockJson!!.contains(""""brightness":20""") }
+        Thread.sleep(400) // the sender has gone idle
+        // hold the next PUT, drag on, release: the newest value goes out as soon as the held one returns
+        val gate = CountDownLatch(1)
+        firstPutGate = gate
+        putsSeen.set(0)
+        onVm { v.onBrightnessDrag(30) }
+        waitFor("third PUT in flight") { putsInFlight.get() == 1 }
+        onVm { v.onBrightnessDrag(40); v.onBrightnessRelease() }
+        val released = System.nanoTime() / 1_000_000
+        gate.countDown()
+        waitFor("fourth PUT") { putTimes.size == 4 }
+        assertTrue("release waited ${putTimes[3] - released} ms", putTimes[3] - released < 250)
+        assertTrue(puts().last().body.readUtf8().contains(""""brightness":40"""))
+        assertEquals(4, puts().size)
     }
 }
