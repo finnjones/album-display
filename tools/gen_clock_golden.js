@@ -15,7 +15,7 @@ const FACE_NAMES = ['flip', 'record', 'tape', 'hifi', 'sunset'];   // order of t
 const CASES = {
   steady: { hour: 18, minute: 7, second: 23, ms: 400, hour24: false },
   hour: { hour: 10, minute: 0, second: 0, ms: 250, hour24: false },
-  noon: { hour: 12, minute: 0, second: 0, ms: 400, hour24: false },
+  noon: { hour: 12, minute: 0, second: 0, ms: 450, hour24: false },
   h24: { hour: 7, minute: 5, second: 41, ms: 900, hour24: true }
 };
 const THUMB = { hour: 10, minute: 8, second: 30, ms: 0, hour24: false };

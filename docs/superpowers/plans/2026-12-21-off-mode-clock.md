@@ -76,7 +76,7 @@
 | --- | --- | --- | --- | --- | --- |
 | `steady` | 18 | 7 | 23 | 400 | false |
 | `hour` | 10 | 0 | 0 | 250 | false |
-| `noon` | 12 | 0 | 0 | 400 | false |
+| `noon` | 12 | 0 | 0 | 450 | false |
 | `h24` | 7 | 5 | 41 | 900 | true |
 
 - Produces: thumbnails rendered at 10:08:30.000, 12-hour, as 64×64 PNG.

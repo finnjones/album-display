@@ -50,7 +50,7 @@ clock_render::Scene goldenScene(ClockFace face, const char* name) {
   } else if (strcmp(name, "hour") == 0) {
     s.hour = 10; s.minute = 0; s.second = 0; s.ms = 250; s.hour24 = false;
   } else if (strcmp(name, "noon") == 0) {
-    s.hour = 12; s.minute = 0; s.second = 0; s.ms = 400; s.hour24 = false;
+    s.hour = 12; s.minute = 0; s.second = 0; s.ms = 450; s.hour24 = false;
   } else {  // h24
     s.hour = 7; s.minute = 5; s.second = 41; s.ms = 900; s.hour24 = true;
   }

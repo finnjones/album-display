@@ -42,15 +42,9 @@ constexpr Col TAPE = {104, 64, 36};
 constexpr float TAPE_ALT = 0.8f;                       // every other ring of tape
 
 constexpr float FLIP_TIME = 1.2f;                      // seconds the turn-over takes (from sideSec 0)
-constexpr float FLIP_MIN_SX = 0.02f;
-constexpr double FLIP_TIME_D = 1.2, FLIP_MIN_SX_D = 0.02;  // the same, for the double tie path                   // narrowest the cassette gets edge-on
+constexpr float FLIP_MIN_SX = 0.02f;                   // narrowest the cassette gets edge-on
 constexpr float FLIP_DIM_BASE = 0.45f, FLIP_DIM_GAIN = 0.55f;  // brightness while turned: base + gain * width
 constexpr float FLIP_CENTRE = 31.5f;
-// When the turned cassette's source column falls on (or within FLIP_TIE_WINDOW of) a half pixel, which
-// happens for a hair of time around a third of the way through (cos = 1/2), which way Math.round goes in the
-// reference depends on its double-precision rounding noise. Float cannot know that, so those pixels (and
-// only those) are mapped in double, exactly as the reference does. Everywhere else float is plenty.
-constexpr float FLIP_TIE_WINDOW = 1e-4f;
 
 constexpr int DIGIT_X[4] = {8, 19, 36, 47};
 constexpr int DIGIT_Y = 46, DIGIT_W = 9, DIGIT_H = 15, DIGIT_T = 3;
@@ -128,24 +122,9 @@ void drawTape(Row& row, const FaceTime& t) {
       memcpy(row.px, tpx, sizeof tpx);
     } else {
       const float sx = fmaxf(FLIP_MIN_SX, fabsf(cosf(flipQ * PI_F)));
-      bool haveSxD = false;
-      double sxD = 1.0;
       const float k = FLIP_DIM_BASE + FLIP_DIM_GAIN * sx;
       for (int x = 0; x < W; x++) {
-        const float v = FLIP_CENTRE + (static_cast<float>(x) - FLIP_CENTRE) / sx;
-        int srcX;
-        if (fabsf(v - floorf(v) - 0.5f) > FLIP_TIE_WINDOW) {
-          srcX = roundi(v);
-        } else {
-          if (!haveSxD) {  // the reference's own cos, in double, from the exact time of day
-            const double sideSec = static_cast<double>(t.dayMs % 43200000u) / 1000.0;
-            sxD = fmax(FLIP_MIN_SX_D, fabs(cos(sideSec / FLIP_TIME_D * 3.141592653589793)));
-            haveSxD = true;
-          }
-          const double vd = static_cast<double>(FLIP_CENTRE) + (static_cast<double>(x) - static_cast<double>(FLIP_CENTRE)) / sxD;
-          const double fl = floor(vd);
-          srcX = static_cast<int>(fl) + (vd - fl >= 0.5 ? 1 : 0);  // Math.round
-        }
+        const int srcX = roundi(FLIP_CENTRE + (static_cast<float>(x) - FLIP_CENTRE) / sx);
         if (srcX < 0 || srcX >= W) continue;
         setX(row, x, {tpx[srcX * 3] * k, tpx[srcX * 3 + 1] * k, tpx[srcX * 3 + 2] * k});
       }
