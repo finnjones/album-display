@@ -65,7 +65,10 @@ std::string timeString(TimeOfDay t) {
 
 Settings defaultSettings() { return Settings{60, "UTC0", defaultSchedule()}; }
 
-bool settingsFromJson(std::string_view json, Settings& out, std::string& error) {
+namespace {
+
+// lenientClock: an invalid clock becomes the defaults instead of failing the whole parse.
+bool parseSettings(std::string_view json, Settings& out, std::string& error, bool lenientClock) {
   JsonDocument doc;
   if (deserializeJson(doc, json.data(), json.size())) {
     error = "invalid JSON";
@@ -119,12 +122,27 @@ bool settingsFromJson(std::string_view json, Settings& out, std::string& error) 
   }
 
   if (!doc["clock"].isNull() && !parseClock(doc["clock"], result.clock)) {
+    if (lenientClock) {
+      result.clock = ClockSettings{};
+      out = result;
+      return true;
+    }
     error = "clock needs enabled, brightness 1-100, a known face and hour24";
     return false;
   }
 
   out = result;
   return true;
+}
+
+}  // namespace
+
+bool settingsFromJson(std::string_view json, Settings& out, std::string& error) {
+  return parseSettings(json, out, error, false);
+}
+
+bool settingsFromStoredJson(std::string_view json, Settings& out, std::string& error) {
+  return parseSettings(json, out, error, true);
 }
 
 std::string settingsToJson(const Settings& settings) {

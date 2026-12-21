@@ -28,4 +28,10 @@ Settings defaultSettings();
 // is left untouched and `error` holds a short reason.
 bool settingsFromJson(std::string_view json, Settings& out, std::string& error);
 
+// The same for settings read back from storage at boot: an invalid `clock` falls back to the clock
+// defaults (off, 8, Flip, 12-hour) and the rest is kept, so a clock this firmware cannot read (a later
+// firmware's brightness floor or face, after a rollback) does not cost the owner every other setting.
+// Anything else invalid fails as in settingsFromJson. The web API keeps using the strict settingsFromJson.
+bool settingsFromStoredJson(std::string_view json, Settings& out, std::string& error);
+
 std::string settingsToJson(const Settings& settings);

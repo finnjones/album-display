@@ -65,7 +65,7 @@ Settings loadSettings() {
   std::string json, error;
   if (!gStore.getString("settings", json)) {
     Serial.println("settings: none saved, using defaults");
-  } else if (!settingsFromJson(json, s, error)) {
+  } else if (!settingsFromStoredJson(json, s, error)) {
     Serial.printf("settings: saved copy invalid (%s), using defaults\n", error.c_str());
   }
   return s;
@@ -277,6 +277,31 @@ void runClockBench() {
       if (dt > worst) worst = dt;
     }
     Serial.printf("bench: clock %s avg %.1f ms max %.1f ms\n", clockFaceName(sc.face), total / 60.0 / 1000.0,
+                  worst / 1000.0);
+  }
+
+  // Mixtape's turn-over (a second float row and a per-pixel resample) runs just after 00:00 and 12:00: time
+  // 12:00:00.0 to 12:00:01.2 (37 frames, 33 ms apart).
+  {
+    clock_render::Scene sc;
+    sc.face = ClockFace::Tape;
+    sc.hour = 12;
+    sc.minute = 0;
+    sc.weekday = 1;
+    sc.day = 21;
+    uint32_t total = 0, worst = 0;
+    const int frames = 37;
+    for (int i = 0; i < frames; i++) {
+      const int t = i * 33;
+      sc.second = (uint8_t)(t / 1000);
+      sc.ms = (uint16_t)(t % 1000);
+      const uint32_t t0 = micros();
+      panel::drawFrame(clockBenchRow, &sc);
+      const uint32_t dt = micros() - t0;
+      total += dt;
+      if (dt > worst) worst = dt;
+    }
+    Serial.printf("bench: clock tape-turnover avg %.1f ms max %.1f ms\n", total / (float)frames / 1000.0,
                   worst / 1000.0);
   }
 }

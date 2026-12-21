@@ -191,6 +191,10 @@ void test_clock_rejects_bad_values() {
       "{\"enabled\":true,\"brightness\":8,\"face\":\"neon\",\"hour24\":false}",
       "{\"enabled\":true,\"brightness\":8,\"face\":\"flip\"}",
       "5",
+      "{\"enabled\":\"true\",\"brightness\":8,\"face\":\"flip\",\"hour24\":false}",
+      "{\"enabled\":true,\"brightness\":8.5,\"face\":\"flip\",\"hour24\":false}",
+      "{\"enabled\":true,\"brightness\":8,\"face\":3,\"hour24\":false}",
+      "{}",
   };
   for (const char* c : bad) {
     Settings out = clockSentinel();
@@ -200,6 +204,67 @@ void test_clock_rejects_bad_values() {
     assertUntouched(out);
     assertClockSentinel(out);
   }
+}
+
+// Boot path: an invalid stored clock falls back to the clock defaults and the rest is kept.
+static const char* BAD_STORED_CLOCKS[] = {
+    "{\"enabled\":true,\"brightness\":0,\"face\":\"flip\",\"hour24\":false}",
+    "{\"enabled\":true,\"brightness\":8,\"face\":\"neon\",\"hour24\":false}",
+    "\"nonsense\"",
+};
+
+static void assertStoredKeptClockDefault(const Settings& s) {
+  TEST_ASSERT_EQUAL_UINT8(60, s.brightness);
+  TEST_ASSERT_EQUAL_STRING("UTC0", s.tz.c_str());
+  TEST_ASSERT_TRUE(s.schedule.enabled);
+  TEST_ASSERT_EQUAL_UINT8(22, s.schedule.everyday.off.h);
+  TEST_ASSERT_EQUAL_UINT8(30, s.schedule.everyday.off.m);
+  TEST_ASSERT_EQUAL_UINT8(7, s.schedule.everyday.on.h);
+  TEST_ASSERT_FALSE(s.schedule.weekend.set);
+  TEST_ASSERT_FALSE(s.clock.enabled);
+  TEST_ASSERT_EQUAL_UINT8(8, s.clock.brightness);
+  TEST_ASSERT_EQUAL(static_cast<int>(ClockFace::Flip), static_cast<int>(s.clock.face));
+  TEST_ASSERT_FALSE(s.clock.hour24);
+}
+
+void test_stored_bad_clock_falls_back_to_defaults() {
+  for (const char* c : BAD_STORED_CLOCKS) {
+    Settings out = clockSentinel();
+    std::string err;
+    TEST_ASSERT_TRUE_MESSAGE(settingsFromStoredJson(std::string(RELEASE_11) + ",\"clock\":" + c + "}", out, err), c);
+    assertStoredKeptClockDefault(out);
+  }
+}
+
+void test_stored_bad_clock_still_rejected_on_the_strict_path() {
+  for (const char* c : BAD_STORED_CLOCKS) {
+    Settings out = clockSentinel();
+    std::string err;
+    TEST_ASSERT_FALSE_MESSAGE(settingsFromJson(std::string(RELEASE_11) + ",\"clock\":" + c + "}", out, err), c);
+    TEST_ASSERT_EQUAL_STRING(CLOCK_ERROR, err.c_str());
+    assertUntouched(out);
+    assertClockSentinel(out);
+  }
+}
+
+void test_stored_valid_clock_is_kept() {
+  Settings out = sentinel();
+  std::string err;
+  TEST_ASSERT_TRUE(settingsFromStoredJson(
+      std::string(RELEASE_11) + ",\"clock\":{\"enabled\":true,\"brightness\":30,\"face\":\"sunset\",\"hour24\":true}}", out, err));
+  TEST_ASSERT_EQUAL_UINT8(60, out.brightness);
+  TEST_ASSERT_TRUE(out.clock.enabled);
+  TEST_ASSERT_EQUAL_UINT8(30, out.clock.brightness);
+  TEST_ASSERT_EQUAL(static_cast<int>(ClockFace::Sunset), static_cast<int>(out.clock.face));
+  TEST_ASSERT_TRUE(out.clock.hour24);
+}
+
+void test_stored_other_invalid_still_rejected() {
+  Settings out = clockSentinel();
+  std::string err;
+  TEST_ASSERT_FALSE(settingsFromStoredJson("{\"brightness\":101,\"tz\":\"UTC0\"}", out, err));
+  assertUntouched(out);
+  assertClockSentinel(out);
 }
 
 int main() {
@@ -216,5 +281,9 @@ int main() {
   RUN_TEST(test_clock_round_trip_values);
   RUN_TEST(test_clock_absent_keeps_current);
   RUN_TEST(test_clock_rejects_bad_values);
+  RUN_TEST(test_stored_bad_clock_falls_back_to_defaults);
+  RUN_TEST(test_stored_bad_clock_still_rejected_on_the_strict_path);
+  RUN_TEST(test_stored_valid_clock_is_kept);
+  RUN_TEST(test_stored_other_invalid_still_rejected);
   return UNITY_END();
 }
