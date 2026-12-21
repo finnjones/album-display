@@ -128,6 +128,11 @@ void test_hifi_hour() { expectGolden(ClockFace::Hifi, "hour"); }
 void test_hifi_noon() { expectGolden(ClockFace::Hifi, "noon"); }
 void test_hifi_h24() { expectGolden(ClockFace::Hifi, "h24"); }
 
+void test_sunset_steady() { expectGolden(ClockFace::Sunset, "steady"); }
+void test_sunset_hour() { expectGolden(ClockFace::Sunset, "hour"); }
+void test_sunset_noon() { expectGolden(ClockFace::Sunset, "noon"); }
+void test_sunset_h24() { expectGolden(ClockFace::Sunset, "h24"); }
+
 void test_fade_scales_every_pixel() {
   static uint8_t full[FRAME_BYTES], half[FRAME_BYTES], none[FRAME_BYTES];
   clock_render::Scene s = goldenScene(ClockFace::Flip, "steady");
@@ -154,12 +159,6 @@ void test_row_out_of_range_is_ignored() {
   for (int i = 0; i < 192; i++) TEST_ASSERT_EQUAL_UINT8(0xA5, buf[i]);
 }
 
-void test_unwritten_face_is_black() {
-  static uint8_t f[FRAME_BYTES];
-  frame(goldenScene(ClockFace::Sunset, "steady"), f);
-  for (int i = 0; i < FRAME_BYTES; i++) TEST_ASSERT_EQUAL_UINT8(0, f[i]);
-}
-
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_time_digits);
@@ -180,8 +179,11 @@ int main() {
   RUN_TEST(test_hifi_hour);
   RUN_TEST(test_hifi_noon);
   RUN_TEST(test_hifi_h24);
+  RUN_TEST(test_sunset_steady);
+  RUN_TEST(test_sunset_hour);
+  RUN_TEST(test_sunset_noon);
+  RUN_TEST(test_sunset_h24);
   RUN_TEST(test_fade_scales_every_pixel);
   RUN_TEST(test_row_out_of_range_is_ignored);
-  RUN_TEST(test_unwritten_face_is_black);
   return UNITY_END();
 }

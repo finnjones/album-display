@@ -76,7 +76,7 @@ void renderRow(const Scene& s, int y, uint8_t* rgb) {
     case ClockFace::Record: clock_draw::drawRecord(row, t); break;
     case ClockFace::Tape: clock_draw::drawTape(row, t); break;
     case ClockFace::Hifi: clock_draw::drawHifi(row, t); break;
-    case ClockFace::Sunset: break;  // not written yet: black
+    case ClockFace::Sunset: clock_draw::drawSunset(row, t); break;
   }
   // Round and clamp as the golden frames do (min(255, max(0, round(v)))), then fade as show_render does.
   const int mult = s.fade + 1;

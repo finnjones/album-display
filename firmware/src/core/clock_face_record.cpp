@@ -48,7 +48,7 @@ constexpr float SHADOW_BACK = 0.5f, SHADOW_FWD = 0.7f, SHADOW_WIDEN = 2.f, SHADO
 constexpr float MARK_SIN[12] = {0.f, 0.5f, 0.8660254f, 1.f, 0.8660254f, 0.5f, 0.f, -0.5f, -0.8660254f, -1.f, -0.8660254f, -0.5f};
 constexpr float MARK_COS[12] = {1.f, 0.8660254f, 0.5f, 0.f, -0.5f, -0.8660254f, -1.f, -0.8660254f, -0.5f, 0.f, 0.5f, 0.8660254f};
 
-inline float sq(float v) { return v * v; }
+inline float sqr(float v) { return v * v; }
 
 // One clock hand: a dark shadow stroke under a coloured one, from r0 to r1 along angle ang.
 void hand(Row& row, float ang, float r0, float r1, float w, Col col) {
@@ -109,7 +109,7 @@ void drawRecord(Row& row, const FaceTime& t) {
       }
       if (lit) setX(row, x, col);
       if (q >= 0.f && r > GROOVE_R0 - 1.f) {
-        const float d2 = sq(r - ringC);
+        const float d2 = sqr(r - ringC);
         if (d2 < 16.f * RIPPLE_SIGMA2) addX(row, x, MUSTARD, (1.f - q) * expf(-d2 / RIPPLE_SIGMA2));
       }
     }
