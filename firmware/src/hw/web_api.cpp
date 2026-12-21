@@ -3,14 +3,19 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <WebServer.h>
+#include <esp_heap_caps.h>
 #include <esp_system.h>
 #include <esp_timer.h>
 
+#include <new>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "config.h"
 #include "core/api_json.h"
 #include "core/image.h"
+#include "core/phone_link.h"
 #include "core/schedule.h"
 #include "core/update_policy.h"
 #include "hw/cover_store.h"
@@ -61,6 +66,25 @@ struct UpdateRequest {
   uint32_t lastByteMs = 0;
 };
 UpdateRequest gUpd;
+
+// One POST /nowplaying/cover, from the raw handler to the completion handler; web_api::loop() clears it afterwards
+// (freeing the buffer of an upload that never reached the completion handler).
+constexpr size_t PHONE_JPEG_MAX_BYTES = 20480;
+constexpr size_t PHONE_JPEG_HEAP_SPARE = 8192;  // the largest free block must exceed the body by this much
+constexpr uint32_t PHONE_UPLOAD_MS = 5000;      // the whole body, so a stalled phone cannot hold up the server
+struct PhoneUpload {
+  bool seen = false;       // the raw handler ran for this request
+  int status = 0;          // 0: taken so far; otherwise the refusal to send
+  const char* reason = "";
+  uint32_t startMs = 0;
+  size_t length = 0;       // announced size
+  std::string album, artist;
+  std::vector<uint8_t> jpeg;  // the body, streamed straight in (never through an Arduino String)
+};
+PhoneUpload gPic;
+
+// Monotonic ms, the Spotify task's clock (millis() wraps after 49.7 days).
+int64_t nowMs64() { return esp_timer_get_time() / 1000; }
 
 void sendError(int code, const char* reason) {
   JsonDocument doc;
@@ -118,6 +142,7 @@ void handleState() {
     ds.clockSynced = clock.synced;
     ds.lastError = gState->lastError;
     ds.limit = gState->limit;
+    ds.phone = gState->phone.readout(nowMs64());
     ds.nextChangeMinute = -1;
     if (clock.synced && gState->settings.schedule.enabled) {
       uint16_t m = nextChangeMinute(gState->settings.schedule, clock.weekday, clock.minuteOfDay);
@@ -364,6 +389,139 @@ void handleUpdate() {
   sendError(v.status, v.reason);
 }
 
+// The phone app reports Spotify's track. The web task only records it; the Spotify task acts on it. The answer says
+// whether the display wants the album picture from the phone (Spotify cannot be asked within 5 s).
+void handleNowPlaying() {
+  if (!authorized()) return;
+  std::string body;
+  if (!readBody(body)) return;
+  PhoneMessage msg;
+  if (!parsePhoneMessage(body, msg)) {
+    sendError(400, "invalid body");
+    return;
+  }
+  PhoneAction action;
+  {
+    StateLock lock(*gState);
+    // Always taken, so the album and the live window stay right; with the panel off nothing is fetched.
+    action = gState->phone.onMessage(nowMs64(), msg, gState->spotifyFreeAtMs);
+    const bool on = gState->lastPower.on || setup_show_hw::forcesOn();
+    if (!on) action = PhoneAction::Nothing;
+    if (action == PhoneAction::CheckNow) gState->phoneCheckPending = true;
+  }
+  if (action == PhoneAction::CheckNow) wakeWorker(*gState);
+  sendJson(200, action == PhoneAction::SendPicture ? "{\"cover\":\"send\"}" : "{\"cover\":\"no\"}");
+}
+
+// The display takes a picture only while the link is live and it has asked for this album.
+bool phonePictureWanted(const std::string& album, const std::string& artist) {
+  StateLock lock(*gState);
+  return gState->phone.live(nowMs64()) && gState->phone.pictureWanted(album, artist);
+}
+
+std::string headerDecoded(const char* name) {
+  const String v = WebServer::urlDecode(gServer.header(name));
+  return std::string(v.c_str(), v.length());
+}
+
+// First call of a POST /nowplaying/cover, with the headers in: decide, and if taken reserve the buffer. A refusal is
+// kept and sent by the completion handler once the body has been read and dropped.
+void startPhoneCover() {
+  gPic = PhoneUpload();
+  gPic.seen = true;
+  gPic.startMs = millis();
+  auto refuse = [](int status, const char* reason) {
+    gPic.status = status;
+    gPic.reason = reason;
+  };
+  const String key = gServer.header("X-Device-Key");
+  if (!keyMatches(std::string_view(key.c_str(), key.length()), prov::deviceKey())) return refuse(401, "unauthorized");
+  gPic.album = headerDecoded("X-Album");
+  gPic.artist = headerDecoded("X-Artist");
+  const String lenText = gServer.header("Content-Length");
+  uint32_t len = 0;
+  if (!update_policy::parseContentLength(std::string(lenText.c_str(), lenText.length()), len) || len == 0) {
+    return refuse(400, "invalid body");
+  }
+  if (len > PHONE_JPEG_MAX_BYTES) return refuse(413, "too large");
+  if (!phonePictureWanted(gPic.album, gPic.artist)) return refuse(409, "not wanted");
+  if (heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < len + PHONE_JPEG_HEAP_SPARE) return refuse(503, "busy");
+  try {
+    gPic.jpeg.reserve(len);
+  } catch (const std::bad_alloc&) {
+    return refuse(503, "busy");
+  }
+  gPic.length = len;
+}
+
+void onPhoneCoverChunk(const uint8_t* data, size_t n) {
+  if (gPic.status != 0) return;  // refused: the rest of the body is read and dropped
+  if (millis() - gPic.startMs > PHONE_UPLOAD_MS) {
+    std::vector<uint8_t>().swap(gPic.jpeg);
+    gPic.status = 408;
+    gPic.reason = "too slow";
+    return;
+  }
+  if (gPic.jpeg.size() + n > gPic.length) {  // cannot happen (the server reads Content-Length bytes); never grow
+    std::vector<uint8_t>().swap(gPic.jpeg);
+    gPic.status = 400;
+    gPic.reason = "invalid body";
+    return;
+  }
+  gPic.jpeg.insert(gPic.jpeg.end(), data, data + n);
+}
+
+// Called by the server for the body of POST /nowplaying/cover, in pieces (see handleUpdateRaw).
+void handlePhoneCoverRaw() {
+  if (!gServer.hasRaw()) return;
+  const HTTPRaw& raw = gServer.raw();
+  switch (raw.status) {
+    case RAW_START: startPhoneCover(); break;
+    case RAW_WRITE: onPhoneCoverChunk(raw.buf, raw.currentSize); break;
+    case RAW_END: break;
+    case RAW_ABORTED: gPic = PhoneUpload(); break;  // the phone went away; no response is possible
+  }
+}
+
+// After the whole body has been read: hand the picture to the Spotify task.
+void handlePhoneCover() {
+  PhoneUpload up = std::move(gPic);
+  gPic = PhoneUpload();
+  if (!up.seen) {  // no raw body reached us (e.g. a multipart request)
+    if (!authorized()) return;
+    sendError(400, "invalid body");
+    return;
+  }
+  if (up.status != 0) {
+    sendError(up.status, up.reason);
+    return;
+  }
+  uint16_t w = 0, h = 0;
+  if (up.jpeg.size() != up.length || !jpegBaselineSize(up.jpeg.data(), up.jpeg.size(), w, h)) {
+    sendError(415, "not a baseline jpeg");
+    return;
+  }
+  std::string id = phoneCoverId(up.album, up.artist);
+  bool taken = false;
+  {
+    StateLock lock(*gState);
+    if (gState->phone.live(nowMs64()) && gState->phone.pictureWanted(up.album, up.artist)) {
+      gState->phoneJpeg.swap(up.jpeg);  // an older unused picture comes back in up.jpeg and is freed below
+      gState->phoneJpegId.swap(id);
+      gState->phoneJpegAlbum.swap(up.album);
+      gState->phone.pictureTaken();
+      taken = true;
+    }
+  }
+  std::vector<uint8_t>().swap(up.jpeg);
+  if (!taken) {  // the phone moved on to another album while this one was on its way
+    sendError(409, "not wanted");
+    return;
+  }
+  wakeWorker(*gState);
+  sendEmpty(204);
+}
+
 #ifdef DEV_LOG_KEY
 // Dev builds only. Streams the log ring in 512-byte chunks (chunked encoding, no heap copy);
 // ?clear=1 empties the ring afterwards.
@@ -394,6 +552,30 @@ void handleDevShow() {
   }
   sendEmpty(204);
 }
+
+// Dev builds only. Acts as if Spotify had answered 429 with Retry-After N: body {"s":N}, N 1...3600. The Spotify task
+// applies it through the limit keeper (saved, shown in /state like a real hold). 204.
+void handleDevHold() {
+  if (!authorized()) return;
+  std::string body;
+  if (!readBody(body)) return;
+  JsonDocument doc;
+  if (deserializeJson(doc, body) != DeserializationError::Ok || !doc["s"].is<uint32_t>()) {
+    sendError(400, "s must be 1 to 3600");
+    return;
+  }
+  const uint32_t s = doc["s"].as<uint32_t>();
+  if (s < 1 || s > 3600) {
+    sendError(400, "s must be 1 to 3600");
+    return;
+  }
+  {
+    StateLock lock(*gState);
+    gState->devHoldS = s;
+  }
+  wakeWorker(*gState);
+  sendEmpty(204);
+}
 #endif
 
 void handleNotFound() { sendError(404, "not found"); }
@@ -404,8 +586,8 @@ namespace web_api {
 
 void begin(SharedState& state) {
   gState = &state;
-  const char* keys[] = {"X-Device-Key", "X-Update-Signature", "Content-Length"};
-  gServer.collectHeaders(keys, 3);
+  const char* keys[] = {"X-Device-Key", "X-Update-Signature", "Content-Length", "X-Album", "X-Artist"};
+  gServer.collectHeaders(keys, 5);
   gServer.on("/info", HTTP_GET, handleInfo);
   gServer.on("/state", HTTP_GET, handleState);
   gServer.on("/wifi/history", HTTP_GET, handleWifiHistory);
@@ -417,9 +599,12 @@ void begin(SharedState& state) {
   gServer.on("/spotify", HTTP_DELETE, handleUnlinkSpotify);
   gServer.on("/reset", HTTP_POST, handleReset);
   gServer.on("/update", HTTP_POST, handleUpdate, handleUpdateRaw);
+  gServer.on("/nowplaying", HTTP_POST, handleNowPlaying);
+  gServer.on("/nowplaying/cover", HTTP_POST, handlePhoneCover, handlePhoneCoverRaw);
 #ifdef DEV_LOG_KEY
   gServer.on("/log", HTTP_GET, handleLog);
   gServer.on("/dev/show", HTTP_POST, handleDevShow);
+  gServer.on("/dev/hold", HTTP_POST, handleDevHold);
 #endif
   gServer.onNotFound(handleNotFound);
 }
@@ -460,6 +645,7 @@ void loop() {
       endFailedUpdate();
     }
     gUpd = UpdateRequest();
+    gPic = PhoneUpload();  // an upload cut short never reached its completion handler: free its buffer
   }
   if (gResetPending && static_cast<int32_t>(millis() - gResetAtMs) >= 0) {
     gResetPending = false;
