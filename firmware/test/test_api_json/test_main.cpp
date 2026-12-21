@@ -162,8 +162,8 @@ void test_state_new_keys_follow_last_error_in_order() {
   const std::string raw = stateToJson(base());
   const size_t a = raw.find("\"lastError\""), b = raw.find("\"wifi\""), c = raw.find("\"uptimeS\""),
                e = raw.find("\"lastReset\""), f = raw.find("\"heap\""), g = raw.find("\"poll\""),
-               h = raw.find("\"spotifyLimit\"");
-  TEST_ASSERT_TRUE(a < b && b < c && c < e && e < f && f < g && g < h && h != std::string::npos);
+               h = raw.find("\"spotifyLimit\""), i = raw.find("\"phoneLink\"");
+  TEST_ASSERT_TRUE(a < b && b < c && c < e && e < f && f < g && g < h && h < i && i != std::string::npos);
 }
 
 void test_state_spotify_limit() {
@@ -193,6 +193,22 @@ void test_state_spotify_limit() {
   TEST_ASSERT_EQUAL_STRING("", n["spotifyLimit"]["lastReason"].as<const char*>());
   TEST_ASSERT_TRUE(n["spotifyLimit"]["lastAgoS"].isNull());
   TEST_ASSERT_TRUE(n["spotifyLimit"].as<JsonObject>().containsKey("lastAgoS"));
+}
+
+void test_state_phone_link() {
+  DisplayState s = base();
+  s.phone.live = true;
+  s.phone.hasLast = true;
+  s.phone.lastS = 12;
+  s.phone.messages = 34;
+  s.phone.pictures = 1;
+  const std::string raw = stateToJson(s);
+  TEST_ASSERT_NOT_EQUAL(std::string::npos,
+                        raw.find("\"phoneLink\":{\"live\":true,\"lastS\":12,\"messages\":34,\"pictures\":1}"));
+  // Nothing heard yet: not live, no time since, zero counts.
+  const std::string quiet = stateToJson(base());
+  TEST_ASSERT_NOT_EQUAL(std::string::npos,
+                        quiet.find("\"phoneLink\":{\"live\":false,\"lastS\":null,\"messages\":0,\"pictures\":0}"));
 }
 
 void test_info_rssi_is_last_and_optional() {
@@ -253,6 +269,7 @@ int main(int, char**) {
   RUN_TEST(test_state_restart_heap_poll);
   RUN_TEST(test_state_new_keys_follow_last_error_in_order);
   RUN_TEST(test_state_spotify_limit);
+  RUN_TEST(test_state_phone_link);
   RUN_TEST(test_info_rssi_is_last_and_optional);
   RUN_TEST(test_history_json);
   RUN_TEST(test_history_json_empty_and_full);
