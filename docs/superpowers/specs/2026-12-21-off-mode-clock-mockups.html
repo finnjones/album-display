@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Off-mode clock: design examples</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; padding: 24px 16px 48px; background: #141312; color: #f3e6cc; font: 15px/1.5 system-ui, sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; }
+  h1 { font-size: 1.35rem; margin: 0 0 .25rem; }
+  h2 { font-size: 1.05rem; margin: 0; }
+  p { color: #d9c4a0; margin: .25rem 0 1rem; max-width: 70ch; }
+  .bar { display: flex; gap: .5rem .75rem; flex-wrap: wrap; align-items: center; margin: 1rem 0 1.25rem; }
+  button { font: inherit; padding: .4rem 1rem; border-radius: 999px; border: 1px solid #4a3a2e; background: #2a1f19; color: inherit; cursor: pointer; }
+  button:hover { border-color: #e07a3f; }
+  button.on { background: #e07a3f; color: #1e1612; border-color: #e07a3f; }
+  label { color: #d9c4a0; display: inline-flex; align-items: center; gap: .5rem; }
+  input[type=range] { accent-color: #e07a3f; width: 140px; }
+  .clock { font-variant-numeric: tabular-nums; color: #e0a526; min-width: 9ch; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 20px; }
+  .card { background: #1e1612; border: 1px solid #33261e; border-radius: 12px; padding: 14px; }
+  .panel { background: #000; padding: 10px; border-radius: 8px; display: flex; justify-content: center; margin-bottom: 12px; }
+  canvas { width: 100%; max-width: 384px; aspect-ratio: 1; display: block; }
+  .card p { margin: .35rem 0 0; font-size: .9rem; }
+  .tag { font-size: .75rem; color: #1e1612; background: #e0a526; border-radius: 999px; padding: .05rem .55rem; margin-left: .4rem; vertical-align: 2px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Off-mode clock: five faces on a simulated 64×64 panel</h1>
+  <p>Each square is the real 64×64 LED grid, running live on your computer's time. Colours are the app's Vinyl lounge
+  palette. Use the buttons to jump to just before a minute, hour or side change and watch the animation.</p>
+  <div class="bar">
+    <button id="now" type="button">Now</button>
+    <button id="min" type="button">Minute change</button>
+    <button id="hour" type="button">Hour change</button>
+    <button id="side" type="button">Noon (side change)</button>
+    <button id="h12" type="button" class="on">12-hour</button>
+    <label>Brightness <input id="bri" type="range" min="8" max="100" value="100"></label>
+    <span class="clock" id="vt"></span>
+  </div>
+  <div class="grid" id="grid"></div>
+</main>
+<script>
+(function () {
+  'use strict';
+  // FACES-BEGIN
+  // Everything down to FACES-END also runs under Node (tools/gen_clock_golden.js): keep document, window and Date out of it.
+  var N = 64, S = 6, TAU = Math.PI * 2;
+  var CREAM = [243, 230, 204], ORANGE = [217, 98, 43], MUSTARD = [224, 165, 38], TEAL = [111, 179, 170];
+  var BROWN = [74, 44, 23], BROWN2 = [122, 74, 34];
+  var DAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+
+  function clamp(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+  function smooth(v) { v = clamp(v); return v * v * (3 - 2 * v); }
+  function lerp(a, b, p) { return a + (b - a) * p; }
+  function mix(a, b, p) { return [lerp(a[0], b[0], p), lerp(a[1], b[1], p), lerp(a[2], b[2], p)]; }
+  function sc(c, k) { return [c[0] * k, c[1] * k, c[2] * k]; }
+  function backOut(x) { x = clamp(x) - 1; return 1 + 2.70158 * x * x * x + 1.70158 * x * x; }
+
+  // ---- frame buffer helpers (Float32Array, N*N*3, 0..255)
+  function set(fb, x, y, c, a) {
+    x = Math.round(x); y = Math.round(y);
+    if (x < 0 || y < 0 || x >= N || y >= N) return;
+    var i = (y * N + x) * 3;
+    if (a === undefined || a >= 1) { fb[i] = c[0]; fb[i + 1] = c[1]; fb[i + 2] = c[2]; }
+    else if (a > 0) { fb[i] += (c[0] - fb[i]) * a; fb[i + 1] += (c[1] - fb[i + 1]) * a; fb[i + 2] += (c[2] - fb[i + 2]) * a; }
+  }
+  function add(fb, x, y, c, k) {
+    if (x < 0 || y < 0 || x >= N || y >= N || k <= 0) return;
+    var i = (y * N + x) * 3;
+    fb[i] += c[0] * k; fb[i + 1] += c[1] * k; fb[i + 2] += c[2] * k;
+  }
+  function rect(fb, x, y, w, h, c, a) {
+    for (var j = y; j < y + h; j++) for (var i = x; i < x + w; i++) set(fb, i, j, c, a);
+  }
+  function rrect(fb, x, y, w, h, fill, edge) {
+    for (var j = 0; j < h; j++) for (var i = 0; i < w; i++) {
+      var cx = i === 0 || i === w - 1, cy = j === 0 || j === h - 1;
+      if (cx && cy) continue;
+      set(fb, x + i, y + j, (cx || cy) && edge ? edge : fill);
+    }
+  }
+  function disc(fb, cx, cy, r, c, a) {
+    a = a === undefined ? 1 : a;
+    for (var y = Math.floor(cy - r - 1); y <= Math.ceil(cy + r + 1); y++)
+      for (var x = Math.floor(cx - r - 1); x <= Math.ceil(cx + r + 1); x++) {
+        var k = clamp(r - Math.hypot(x - cx, y - cy) + 0.5);
+        if (k > 0) set(fb, x, y, c, a * k);
+      }
+  }
+  function line(fb, x0, y0, x1, y1, w, c, a) {
+    a = a === undefined ? 1 : a;
+    var vx = x1 - x0, vy = y1 - y0, inv = 1 / (vx * vx + vy * vy || 1), m = w / 2 + 1;
+    for (var y = Math.floor(Math.min(y0, y1) - m); y <= Math.ceil(Math.max(y0, y1) + m); y++)
+      for (var x = Math.floor(Math.min(x0, x1) - m); x <= Math.ceil(Math.max(x0, x1) + m); x++) {
+        var u = clamp(((x - x0) * vx + (y - y0) * vy) * inv);
+        var k = clamp(w / 2 - Math.hypot(x - x0 - u * vx, y - y0 - u * vy) + 0.5);
+        if (k > 0) set(fb, x, y, c, a * k);
+      }
+  }
+
+  // ---- 3x5 text
+  var F3 = {
+    A: '010101111101101', B: '110101110101110', C: '011100100100011', D: '110101101101110', E: '111100110100111',
+    F: '111100110100100', G: '011100101101011', H: '101101111101101', I: '111010010010111', J: '001001001101010',
+    K: '101101110101101', L: '100100100100111', M: '101111111101101', N: '110101101101101', O: '010101101101010',
+    P: '110101110100100', Q: '010101101111011', R: '110101110101101', S: '011100010001110', T: '111010010010010',
+    U: '101101101101111', V: '101101101101010', W: '101101111111101', X: '101101010101101', Y: '101101010010010',
+    Z: '111001010100111', 0: '111101101101111', 1: '010110010010111', 2: '110001010100111', 3: '110001010001110',
+    4: '101101111001001', 5: '111100110001110', 6: '011100111101111', 7: '111001010010010', 8: '111101111101111',
+    9: '111101111001110'
+  };
+  function text(fb, s, x, y, c, a) {
+    for (var n = 0; n < s.length; n++, x += 4) {
+      var g = F3[s[n]];
+      if (!g) continue;
+      for (var r = 0; r < 5; r++) for (var q = 0; q < 3; q++) if (g[r * 3 + q] === '1') set(fb, x + q, y + r, c, a);
+    }
+  }
+  function textW(s) { return s.length * 4 - 1; }
+
+  // ---- big digits, built from seven strokes. seg=false: chunky joined block numerals; seg=true: LED segments.
+  var SEGS = ['abcdef', 'bc', 'abged', 'abgcd', 'fgbc', 'afgcd', 'afgedc', 'abc', 'abcdefg', 'abcdfg'];
+  var maskCache = {};
+  function digitMask(d, w, h, t, seg) {
+    var key = [d, w, h, t, seg ? 1 : 0].join();
+    if (maskCache[key]) return maskCache[key];
+    var m = new Uint8Array(w * h), mid = Math.floor((h - t) / 2), on = SEGS[d];
+    function R(x, y, ww, hh) {
+      for (var j = y; j < y + hh; j++) for (var i = x; i < x + ww; i++) if (i >= 0 && j >= 0 && i < w && j < h) m[j * w + i] = 1;
+    }
+    function has(s) { return on.indexOf(s) >= 0; }
+    if (seg) {
+      if (has('a')) R(t, 0, w - 2 * t, t);
+      if (has('g')) R(t, mid, w - 2 * t, t);
+      if (has('d')) R(t, h - t, w - 2 * t, t);
+      if (has('f')) R(0, 1, t, mid - 1);
+      if (has('b')) R(w - t, 1, t, mid - 1);
+      if (has('e')) R(0, mid + t, t, h - 1 - mid - t);
+      if (has('c')) R(w - t, mid + t, t, h - 1 - mid - t);
+    } else if (d === 1) {
+      var sx = Math.floor((w - t) / 2) + 1;
+      R(sx, 0, t, h); R(sx - 2, 1, 2, t - 1);
+    } else {
+      if (has('a')) R(0, 0, w, t);
+      if (has('g')) R(d === 3 ? 2 : 0, mid, d === 3 ? w - 2 : w, t);
+      if (has('d')) R(0, h - t, w, t);
+      if (has('f')) R(0, 0, t, mid + t);
+      if (has('b')) R(w - t, 0, t, mid + t);
+      if (has('e')) R(0, mid, t, h - mid);
+      if (has('c')) R(w - t, mid, t, h - mid);
+      m[0] = m[w - 1] = m[(h - 1) * w] = m[h * w - 1] = 0;  // rounded outer corners
+    }
+    maskCache[key] = m;
+    return m;
+  }
+  function drawDigit(fb, d, x, y, w, h, t, seg, colFn, a) {
+    if (d < 0) return;
+    var m = digitMask(d, w, h, t, seg);
+    for (var r = 0; r < h; r++) for (var q = 0; q < w; q++) if (m[r * w + q]) set(fb, x + q, y + r, colFn(r, q), a);
+  }
+  // The old digit slides up and out of its box while the new one follows it in.
+  function rollDigit(fb, od, nd, p, x, y, w, h, t, colFn) {
+    var span = h + 3, off = Math.round(smooth(p) * span);
+    var mo = od >= 0 ? digitMask(od, w, h, t, false) : null, mn = nd >= 0 ? digitMask(nd, w, h, t, false) : null;
+    for (var r = 0; r < h; r++) {
+      var so = r + off, sn = r + off - span;
+      for (var q = 0; q < w; q++) {
+        var lit = (mo && so < h && mo[so * w + q]) || (mn && sn >= 0 && sn < h && mn[sn * w + q]);
+        if (lit) set(fb, x + q, y + r, colFn(r, q));
+      }
+    }
+  }
+
+  // ---- time
+  function digitsOf(hour, minute, hour24) {
+    var h = hour;
+    if (!hour24) { h = h % 12; if (h === 0) h = 12; }
+    return [!hour24 && h < 10 ? -1 : Math.floor(h / 10), h % 10, Math.floor(minute / 10), minute % 10];
+  }
+  // f = {hour, minute, second, ms, weekday (0 = Sunday), day}. A frame depends on these fields and hour24 alone.
+  function ctxFromFields(f, hour24) {
+    var sm = f.second + f.ms / 1000, sh = f.minute * 60 + sm;
+    var pmin = f.minute - 1, phour = f.hour;   // the minute before: wraps the hour, and the day's 24 hours
+    if (pmin < 0) { pmin = 59; phour = (f.hour + 23) % 24; }
+    return { hour: f.hour, minute: f.minute, h12: !hour24, sm: sm, sh: sh, frac: sm % 1,
+             dayMs: f.hour * 3600000 + f.minute * 60000 + f.second * 1000 + f.ms,
+             digs: digitsOf(f.hour, f.minute, hour24), pdigs: digitsOf(phour, pmin, hour24), pm: f.hour >= 12,
+             sideSec: (f.hour % 12) * 3600 + sh, day: DAYS[f.weekday] + ' ' + f.day };
+  }
+  // Pixels to shift left so a time whose first digit is blank sits in the middle (pitch = digit width + gap).
+  // It eases across when the hour gains or loses its first digit.
+  function lead(c, pitch) {
+    var now = c.digs[0] < 0 ? 1 : 0, was = c.pdigs[0] < 0 ? 1 : 0;
+    return Math.round(lerp(was, now, smooth(c.sm / 0.45)) * pitch / 2);
+  }
+  // Progress 0..1 of digit i's change animation at the start of a minute (1 when it did not change).
+  function change(c, i, dur, stagger) {
+    if (c.digs[i] === c.pdigs[i]) return 1;
+    return clamp((c.sm - (3 - i) * stagger) / dur);
+  }
+
+  // =====================================================================================================
+  // 1. FLIP: a split-flap bedside clock
+  var flapCache = {};
+  function flapImg(d) {
+    if (flapCache[d]) return flapCache[d];
+    var W = 14, H = 25, img = new Float32Array(W * H * 3), m = d >= 0 ? digitMask(d, 10, 17, 3, false) : null;
+    for (var r = 0; r < H; r++) for (var q = 0; q < W; q++) {
+      var c = r < 12 ? [54, 40, 31] : [42, 31, 24];
+      var corner = (q === 0 || q === W - 1) && (r === 0 || r === H - 1);
+      var notch = (q === 0 || q === W - 1) && r >= 11 && r <= 13;
+      if (corner || notch || r === 12) c = [0, 0, 0];
+      else if (m && q >= 2 && q < 12 && r >= 4 && r < 21 && m[(r - 4) * 10 + q - 2]) c = r < 12 ? CREAM : sc(CREAM, 0.84);
+      var i = (r * W + q) * 3;
+      img[i] = c[0]; img[i + 1] = c[1]; img[i + 2] = c[2];
+    }
+    flapCache[d] = img;
+    return img;
+  }
+  function drawFlap(fb, x, y, od, nd, p) {
+    var W = 14, o = flapImg(od), n = flapImg(nd), co = Math.cos(clamp(p) * Math.PI);
+    for (var r = 0; r < 25; r++) {
+      var src = p >= 1 ? n : o, sr = r, k = 1;
+      if (p > 0 && p < 1) {
+        if (r < 12) {            // the old top half folds down over the new top half
+          var hh = 12 * co;
+          if (p < 0.5 && r >= 12 - hh) { src = o; sr = Math.min(11, Math.floor((r - (12 - hh)) / hh * 12)); k = 0.5 + 0.5 * co; }
+          else src = n;
+        } else if (r > 12) {     // the new bottom half lands on the old bottom half
+          var hb = -12 * co, rr = r - 13;
+          if (p >= 0.5 && rr < hb) { src = n; sr = 13 + Math.min(11, Math.floor(rr / hb * 12)); k = 0.6 - 0.4 * co; }
+          else src = o;
+        }
+      }
+      for (var q = 0; q < W; q++) {
+        var i = (sr * W + q) * 3;
+        set(fb, x + q, y + r, [src[i] * k, src[i + 1] * k, src[i + 2] * k]);
+      }
+    }
+  }
+  function faceFlip(fb, c) {
+    var X = [1, 16, 34, 49], y0 = 17, i;
+    text(fb, c.day, 2, 5, sc(CREAM, 0.55));
+    var tag = c.h12 ? (c.pm ? 'PM' : 'AM') : '';
+    text(fb, tag, 62 - textW(tag), 5, sc(MUSTARD, 0.85));
+    for (i = 0; i < 4; i++) drawFlap(fb, X[i], y0, c.pdigs[i], c.digs[i], change(c, i, 0.5, 0.09));
+    var blink = 0.3 + 0.7 * Math.exp(-3 * c.frac);
+    rect(fb, 31, 25, 2, 2, ORANGE, blink); rect(fb, 31, 33, 2, 2, ORANGE, blink);
+    // seconds: the stripe band fills across the minute, then wipes out as the flaps drop
+    var cols = [ORANGE, MUSTARD, TEAL], fill = c.sm / 60 * 56, wipe = c.sm < 0.7 ? 56 * smooth(c.sm / 0.7) : -1;
+    for (var s = 0; s < 3; s++) for (var x = 0; x < 56; x++) {
+      var k = clamp(fill - s * 2 - x + 0.5);
+      if (wipe >= 0) k = Math.max(k, clamp(x - wipe - s * 2 + 0.5));
+      var col = mix(sc(cols[s], 0.1), cols[s], k);
+      set(fb, 4 + x, 48 + s * 3, col); set(fb, 4 + x, 49 + s * 3, col);
+    }
+  }
+
+  // =====================================================================================================
+  // 2. LONG PLAYER: clock hands on the record from the setup show
+  function faceRecord(fb, c) {
+    var C = 31.5, th = c.sm / 60 * TAU - Math.PI / 2, cs = Math.cos(th), sn = Math.sin(th);
+    var q = c.sh < 1.8 ? c.sh / 1.8 : -1, x, y;
+    for (y = 0; y < N; y++) for (x = 0; x < N; x++) {
+      var dx = x - C, dy = y - C, r = Math.hypot(dx, dy), a = Math.atan2(dy, dx), col = null;
+      if (r < 2) { /* spindle */ }
+      else if (r < 9) {
+        var lx = dx * cs + dy * sn, ly = -dx * sn + dy * cs;
+        col = ORANGE;
+        if (Math.abs(ly) < 1.3 && lx > 3 && lx < 8) col = MUSTARD;
+        if (Math.abs(lx + 5) < 1 && Math.abs(ly) < 3) col = [70, 30, 12];
+      } else if (r < 10) { /* gap */ }
+      else if (r < 27) {
+        var v = Math.floor(r) % 3 === 0 ? 12 : 30;
+        v += Math.pow(Math.abs(Math.cos(a + 0.9)), 16) * 80 + Math.pow(Math.max(0, Math.cos(a - th)), 6) * 22;
+        col = [v, v * 0.93, v * 0.84];
+      } else if (r < 28) col = [78, 72, 64];
+      else if (r >= 29 && r < 31.2) {
+        var da = ((th - a) % TAU + TAU) % TAU;
+        if (da < 1.1) { var kk = 1 - da / 1.1; col = sc(ORANGE, kk * kk); }
+      }
+      if (col) set(fb, x, y, col);
+      if (q >= 0 && r > 9) add(fb, x, y, MUSTARD, (1 - q) * Math.exp(-Math.pow(r - (10 + q * 26), 2) / 4));
+    }
+    for (var h = 0; h < 12; h++) {
+      var ah = h / 12 * TAU;
+      if (h % 3 === 0) disc(fb, C + 30 * Math.sin(ah), C - 30 * Math.cos(ah), 1.0, MUSTARD);
+      else disc(fb, C + 30 * Math.sin(ah), C - 30 * Math.cos(ah), 0.55, sc(CREAM, 0.6));
+    }
+    var mEff = c.minute + (c.sm < 0.6 ? backOut(c.sm / 0.6) - 1 : 0);
+    var am = mEff / 60 * TAU - Math.PI / 2, ahr = ((c.hour % 12) + mEff / 60) / 12 * TAU - Math.PI / 2;
+    function hand(ang, r0, r1, w, col) {
+      var ux = Math.cos(ang), uy = Math.sin(ang);
+      line(fb, C + ux * (r0 - 0.5), C + uy * (r0 - 0.5), C + ux * (r1 + 0.7), C + uy * (r1 + 0.7), w + 2, [0, 0, 0], 0.8);
+      line(fb, C + ux * r0, C + uy * r0, C + ux * r1, C + uy * r1, w, col);
+    }
+    hand(ahr, 11.5, 18.5, 2.6, MUSTARD);
+    hand(am, 11.5, 25.5, 1.5, CREAM);
+  }
+
+  // =====================================================================================================
+  // 3. MIXTAPE: a cassette that winds through the hour
+  var tmp = new Float32Array(N * N * 3);
+  function faceTape(fb, c) {
+    var flipQ = c.sideSec < 1.2 ? c.sideSec / 1.2 : -1, rew = c.sh < 2.4 ? c.sh / 2.4 : -1;
+    var sideB = flipQ >= 0 && flipQ < 0.5 ? !c.pm : c.pm;
+    var t = tmp, x, y;
+    t.fill(0);
+    rrect(t, 2, 2, 60, 39, [34, 25, 19], sc(CREAM, 0.5));
+    rect(t, 6, 5, 52, 7, sc(CREAM, 0.6));
+    rect(t, 6, 12, 52, 2, ORANGE); rect(t, 6, 14, 52, 2, MUSTARD); rect(t, 6, 16, 52, 2, sc(TEAL, 0.8));
+    text(t, 'SIDE ' + (sideB ? 'B' : 'A'), 8, 6, [16, 8, 4]);
+    text(t, c.day, 56 - textW(c.day), 6, [16, 8, 4]);
+    rrect(t, 13, 21, 38, 13, [5, 4, 3], sc(CREAM, 0.35));
+    // tape packs: the left one empties and the right one fills across the hour
+    var u = rew >= 0 ? 1 - smooth(rew) : c.sh / 3600, spin = rew >= 0 ? -smooth(rew) * 50 : 0;
+    var K = 2.75 * 3600 / 4.5, rl = 8.5 - 4.5 * u, rr = 4 + 4.5 * u;
+    var reels = [[22.5, 27, rl, -K * Math.log(rl / 8.5) + spin], [40.5, 27, rr, K * Math.log(rr / 4) + spin]];
+    for (y = 22; y <= 32; y++) for (x = 14; x <= 49; x++) for (var n = 0; n < 2; n++) {
+      var dx = x - reels[n][0], dy = y - reels[n][1], r = Math.hypot(dx, dy);
+      if (r > reels[n][2] + 0.5) continue;
+      var col;
+      if (r < 1.2) col = [0, 0, 0];
+      else if (r < 3.3) col = Math.cos(3 * (Math.atan2(dy, dx) + reels[n][3])) > 0.35 ? [44, 30, 20] : sc(CREAM, 0.8);
+      else col = sc([104, 64, 36], Math.floor(r) % 2 ? 0.8 : 1);
+      set(t, x, y, col, clamp(reels[n][2] - r + 0.5));
+    }
+    rrect(t, 14, 35, 36, 5, [48, 35, 27], sc(CREAM, 0.3));
+    [19, 26, 37, 44].forEach(function (hx) { set(t, hx, 37, [0, 0, 0]); });
+    disc(t, 31.5, 37, 1, [0, 0, 0]);
+    [[4, 4], [59, 4], [4, 38], [59, 38]].forEach(function (p) { set(t, p[0], p[1], sc(CREAM, 0.45)); });
+    // at noon and midnight the cassette turns over
+    var sx = flipQ >= 0 ? Math.max(0.02, Math.abs(Math.cos(flipQ * Math.PI))) : 1;
+    for (y = 0; y < 43; y++) for (x = 0; x < N; x++) {
+      var srcX = Math.round(31.5 + (x - 31.5) / sx);
+      if (srcX < 0 || srcX >= N) continue;
+      var i = (y * N + srcX) * 3, k = 0.45 + 0.55 * sx;
+      set(fb, x, y, [t[i] * k, t[i + 1] * k, t[i + 2] * k]);
+    }
+    var X = [8, 19, 36, 47];
+    function grad(r) { return mix(MUSTARD, ORANGE, r / 14); }
+    var sh = lead(c, 11);
+    for (var d = 0; d < 4; d++) rollDigit(fb, c.pdigs[d], c.digs[d], change(c, d, 0.45, 0.07), X[d] - sh, 46, 9, 15, 3, grad);
+    var blink = 0.3 + 0.7 * Math.exp(-3 * c.frac);
+    rect(fb, 31 - sh, 50, 2, 2, grad(4), blink); rect(fb, 31 - sh, 55, 2, 2, grad(9), blink);
+  }
+
+  // =====================================================================================================
+  // 4. HI-FI: a receiver. The dial needle crosses once an hour, the meters tick the seconds.
+  function faceHifi(fb, c) {
+    var x, y, i, VFD = [120, 228, 206], RED = [255, 92, 44];
+    var back = c.sh < 1.4 ? c.sh / 1.4 : -1;
+    var nx = 2 + (back >= 0 ? 60 * (1 - smooth(back)) : c.sh / 60);
+    var flash = back >= 0 ? 0.12 * (1 - back) : 0;
+    for (y = 2; y <= 17; y++) for (x = 0; x < N; x++) {
+      var g = 0.06 + flash + 0.13 * Math.exp(-Math.pow((x - nx) / 9, 2));
+      set(fb, x, y, y === 2 || y === 17 ? sc(BROWN2, 0.7) : sc(MUSTARD, g));
+    }
+    for (i = 0; i <= 60; i += 5) {
+      var tall = i % 15 === 0;
+      rect(fb, 2 + i, tall ? 12 : 13, 1, tall ? 4 : 3, sc(MUSTARD, tall ? 0.95 : 0.55));
+    }
+    text(fb, '0', 1, 5, MUSTARD); text(fb, '15', 14, 5, MUSTARD); text(fb, '30', 29, 5, MUSTARD);
+    if (c.h12) { text(fb, '45', 43, 5, MUSTARD); text(fb, c.pm ? 'PM' : 'AM', 55, 5, ORANGE); }
+    else text(fb, '45', 44, 5, MUSTARD);
+    for (y = 3; y <= 16; y++) for (x = Math.floor(nx) - 3; x <= Math.ceil(nx) + 3; x++) {
+      var dxn = Math.abs(x - nx);
+      add(fb, x, y, RED, 0.22 * clamp(1 - dxn / 3));
+      set(fb, x, y, RED, clamp(1 - dxn));
+    }
+    // fluorescent digits with the unlit segments just visible
+    var X = [7, 19, 35, 47];
+    for (i = 0; i < 4; i++) {
+      var ghost = digitMask(8, 10, 17, 2, true);
+      var mo = c.pdigs[i] >= 0 ? digitMask(c.pdigs[i], 10, 17, 2, true) : null;
+      var mn = c.digs[i] >= 0 ? digitMask(c.digs[i], 10, 17, 2, true) : null;
+      var p = change(c, i, 0.35, 0);
+      for (var r = 0; r < 17; r++) for (var q = 0; q < 10; q++) {
+        if (!ghost[r * 10 + q]) continue;
+        var o = mo && mo[r * 10 + q] ? 1 : 0, n = mn && mn[r * 10 + q] ? 1 : 0;
+        set(fb, X[i] + q, 22 + r, sc(VFD, Math.max(0.07, o && n ? 1 : o ? 1 - p : n ? p : 0)));
+      }
+    }
+    var cb = c.frac < 0.5 ? 1 : 0.2;
+    rect(fb, 31, 27, 2, 2, VFD, cb); rect(fb, 31, 33, 2, 2, VFD, cb);
+    // two meters, kicking on alternate half seconds
+    function kick(f) { return Math.exp(-4 * f) * (1 - Math.exp(-40 * f)); }
+    var lv = [0.3 + 0.45 * kick(c.frac) + 0.04 * Math.sin(c.dayMs / 700), 0.26 + 0.36 * kick((c.frac + 0.5) % 1) + 0.04 * Math.sin(c.dayMs / 900)];
+    for (var m = 0; m < 2; m++) {
+      var x0 = m ? 34 : 3, cx = x0 + 13, cy = 62;
+      rrect(fb, x0, 43, 27, 18, sc(MUSTARD, 0.07), sc(BROWN2, 0.7));
+      for (var tk = 0; tk < 9; tk++) {
+        var a = (-50 + tk * 12.5) * Math.PI / 180;
+        set(fb, cx + 14 * Math.sin(a), cy - 14 * Math.cos(a), tk > 5 ? RED : sc(MUSTARD, 0.85));
+        if (tk % 2 === 0) set(fb, cx + 15.2 * Math.sin(a), cy - 15.2 * Math.cos(a), tk > 5 ? RED : sc(MUSTARD, 0.85));
+      }
+      var na = (-50 + 100 * clamp(lv[m])) * Math.PI / 180;
+      line(fb, cx + 3.5 * Math.sin(na), cy - 3.5 * Math.cos(na), cx + 12.5 * Math.sin(na), cy - 12.5 * Math.cos(na), 1.1, CREAM);
+    }
+  }
+
+  // =====================================================================================================
+  // 5. SUNSET: seventies stripes rolling out from the horizon
+  function faceSunset(fb, c) {
+    var C = 31.5, CY = 67, x, y, cols = [ORANGE, MUSTARD, TEAL, BROWN2];
+    var flow = c.dayMs / 1000 * 1.2, lift = 1 + 0.5 * Math.exp(-3 * c.sm);
+    for (y = 28; y < N; y++) for (x = 0; x < N; x++) {
+      var r = Math.hypot(x - C, y - CY);
+      if (r < 8 || r > 37.5) continue;
+      var rr = r - flow, pos = ((rr % 7) + 7) % 7, idx = ((Math.floor(rr / 7) % 4) + 4) % 4;
+      var k = Math.max(clamp(Math.min(pos, 5 - pos) + 0.5), 0);
+      var col = cols[idx];
+      if (pos > 6.5) { k = clamp(pos - 6.5); col = cols[(idx + 1) % 4]; }
+      k *= clamp((37.5 - r) / 4) * clamp((r - 8) / 2) * lift;
+      if (k > 0) set(fb, x, y, [Math.min(255, col[0] * k), Math.min(255, col[1] * k), Math.min(255, col[2] * k)]);
+    }
+    // seconds: a spark crossing the sky once a minute
+    for (var s = 0; s < 7; s++) {
+      var a = Math.PI - 0.12 - (c.sm - s * 0.35) / 60 * (Math.PI - 0.24);
+      if (a > Math.PI - 0.12) continue;
+      disc(fb, C + 39.6 * Math.cos(a), CY - 39.6 * Math.sin(a), s ? 0.5 : 0.75, CREAM, s ? 0.4 * (1 - s / 7) : 1);
+    }
+    var X = [4, 17, 36, 49];
+    function ink(r) { return mix(CREAM, [255, 214, 150], r / 19); }
+    var sh = lead(c, 13);
+    for (var d = 0; d < 4; d++) rollDigit(fb, c.pdigs[d], c.digs[d], change(c, d, 0.45, 0.07), X[d] - sh, 4, 11, 20, 3, ink);
+    var blink = 0.3 + 0.7 * Math.exp(-3 * c.frac);
+    rect(fb, 31 - sh, 10, 2, 2, ORANGE, blink); rect(fb, 31 - sh, 17, 2, 2, ORANGE, blink);
+  }
+
+  // =====================================================================================================
+  var FACES = [
+    { name: 'Flip', draw: faceFlip, text: 'A split-flap bedside clock. The flaps drop one after another on the minute, and the stripe band fills with the seconds, then wipes clean.' },
+    { name: 'Long player', draw: faceRecord, text: 'Clock hands on the record from the setup show. The label and the orange arc turn once a minute as the second hand; a gold pulse runs out from the label on the hour.' },
+    { name: 'Mixtape', draw: faceTape, text: 'The tape winds from the left reel to the right across the hour and rewinds on the hour. Side A in the morning, Side B after noon: the cassette turns over.' },
+    { name: 'Hi-fi', draw: faceHifi, text: 'A receiver. The red needle crosses the tuner dial once an hour and sweeps back; the band label reads AM or PM; the two meters tick the seconds.' },
+    { name: 'Sunset', draw: faceSunset, text: 'Seventies stripes roll out from the horizon and swell on the minute; a spark crosses the sky once a minute; the digits roll over.' }
+  ];
+  // FACES-END
+
+  var h12 = true, offset = 0;
+
+  // ---- screen: LED dots with a little glow
+  var maskCv = document.createElement('canvas');
+  maskCv.width = maskCv.height = N * S;
+  (function () {
+    var g = maskCv.getContext('2d');
+    g.fillStyle = '#000'; g.fillRect(0, 0, N * S, N * S);
+    g.globalCompositeOperation = 'destination-out';
+    for (var y = 0; y < N; y++) for (var x = 0; x < N; x++) {
+      g.beginPath(); g.arc(x * S + S / 2, y * S + S / 2, S * 0.43, 0, TAU); g.fill();
+    }
+  })();
+  var grid = document.getElementById('grid'), bri = document.getElementById('bri');
+  FACES.forEach(function (f, n) {
+    var card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = '<div class="panel"><canvas width="' + N * S + '" height="' + N * S + '"></canvas></div><h2>' +
+      (n + 1) + '. ' + f.name + '</h2><p>' + f.text + '</p>';
+    grid.appendChild(card);
+    f.g = card.querySelector('canvas').getContext('2d');
+    f.fb = new Float32Array(N * N * 3);
+    f.small = document.createElement('canvas');
+    f.small.width = f.small.height = N;
+    f.sg = f.small.getContext('2d');
+    f.img = f.sg.createImageData(N, N);
+  });
+
+  function frame() {
+    var vt = frozen !== null ? frozen : Date.now() + offset, d = new Date(vt), gain = bri.value / 100;
+    var c = ctxFromFields({ hour: d.getHours(), minute: d.getMinutes(), second: d.getSeconds(), ms: d.getMilliseconds(),
+                            weekday: d.getDay(), day: d.getDate() }, !h12);
+    FACES.forEach(function (f) {
+      f.fb.fill(0);
+      f.draw(f.fb, c);
+      var px = f.img.data;
+      for (var i = 0, j = 0; i < N * N * 3; i += 3, j += 4) {
+        px[j] = f.fb[i] * gain; px[j + 1] = f.fb[i + 1] * gain; px[j + 2] = f.fb[i + 2] * gain; px[j + 3] = 255;
+      }
+      f.sg.putImageData(f.img, 0, 0);
+      var g = f.g, W = N * S;
+      g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1; g.filter = 'none';
+      g.imageSmoothingEnabled = false;
+      g.drawImage(f.small, 0, 0, W, W);
+      g.drawImage(maskCv, 0, 0);
+      g.globalCompositeOperation = 'lighter'; g.globalAlpha = 0.3; g.filter = 'blur(4px)';
+      g.imageSmoothingEnabled = true;
+      g.drawImage(f.small, 0, 0, W, W);
+    });
+    document.getElementById('vt').textContent = d.toLocaleTimeString();
+    requestAnimationFrame(frame);
+  }
+
+  function jump(target) { offset = target - 3000 - Date.now(); }
+  document.getElementById('now').onclick = function () { offset = 0; };
+  document.getElementById('min').onclick = function () {
+    var d = new Date(Date.now() + offset); d.setSeconds(60, 0); jump(d.getTime());
+  };
+  document.getElementById('hour').onclick = function () {
+    var d = new Date(Date.now() + offset); d.setMinutes(60, 0, 0); jump(d.getTime());
+  };
+  document.getElementById('side').onclick = function () {
+    var d = new Date(Date.now() + offset); d.setHours(d.getHours() < 12 ? 12 : 24, 0, 0, 0); jump(d.getTime());
+  };
+  document.getElementById('h12').onclick = function () {
+    h12 = !h12; this.classList.toggle('on', h12); this.textContent = h12 ? '12-hour' : '24-hour';
+  };
+  // For checking single frames from the browser console: __clockDebug.freeze('2026-12-21T11:59:59.800'), then .run().
+  var frozen = null;
+  window.__clockDebug = {
+    freeze: function (iso) { frozen = new Date(iso).getTime(); },
+    run: function () { frozen = null; }
+  };
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

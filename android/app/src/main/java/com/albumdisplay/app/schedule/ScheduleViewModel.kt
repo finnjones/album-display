@@ -5,7 +5,6 @@ import com.albumdisplay.app.api.ApiResult
 import com.albumdisplay.app.api.DisplayApi
 import com.albumdisplay.app.api.Schedule
 import com.albumdisplay.app.api.SchedulePair
-import com.albumdisplay.app.api.Settings
 import com.albumdisplay.app.data.DisplayRepository
 import com.albumdisplay.app.domain.defaultSchedule
 import com.albumdisplay.app.domain.pairValid
@@ -101,7 +100,7 @@ class ScheduleViewModel(
             val api = apiProvider()
             val fresh = (api?.getSettings() as? ApiResult.Ok)?.value
             val ok = fresh != null &&
-                api.putSettings(Settings(fresh.brightness, posixTzFor(zone()), Schedule(cur.enabled, cur.everyday, cur.weekend))) is ApiResult.Ok
+                api.putSettings(fresh.copy(tz = posixTzFor(zone()), schedule = Schedule(cur.enabled, cur.everyday, cur.weekend))) is ApiResult.Ok
             _ui.update { if (ok) it.copy(busy = false, saved = true) else it.copy(busy = false, error = ScheduleMessages.SAVE_FAILED) }
         }
     }

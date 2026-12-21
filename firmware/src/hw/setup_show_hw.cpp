@@ -285,6 +285,13 @@ bool loop(uint32_t nowMs) {
 
 bool forcesOn() { return gForcesOn.load(); }
 
+bool busy() {
+#ifdef DEV_LOG_KEY
+  if (gReplay.on.load()) return true;
+#endif
+  return gActive.load();
+}
+
 bool presentCover(const uint16_t* px, const std::string& id, const std::string& title) {
   if (!gState) return false;
   Note note;

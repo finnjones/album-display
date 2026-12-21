@@ -62,12 +62,14 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenSetup: (SetupMode) -> Unit,
     onDisplayGone: () -> Unit,
+    clockVm: ClockViewModel,
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val info by vm.info.collectAsStateWithLifecycle()
     val developer by vm.developer.collectAsStateWithLifecycle()
     val health by vm.health.collectAsStateWithLifecycle()
     val phoneLink by vm.phoneLink.collectAsStateWithLifecycle()
+    val clock by clockVm.ui.collectAsStateWithLifecycle()
     val updatesUi by updates.ui.collectAsStateWithLifecycle()
     val nowMs by produceState(System.currentTimeMillis()) {
         while (true) {
@@ -80,6 +82,7 @@ fun SettingsScreen(
     val signIn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { vm.onSignInResult(it.data) }
 
     LaunchedEffect(vm) { vm.refresh() }
+    LaunchedEffect(clockVm) { clockVm.refresh() }
     LaunchedEffect(updates) { updates.refresh() }
     KeepScreenOn(updatesUi.busy)
     val context = LocalContext.current
@@ -134,6 +137,12 @@ fun SettingsScreen(
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
             )
         },
+        clock = clock,
+        onClockEnabled = clockVm::setEnabled,
+        onClockFace = clockVm::setFace,
+        onClockBrightnessDrag = clockVm::onBrightnessDrag,
+        onClockBrightnessRelease = clockVm::onBrightnessRelease,
+        onClockHour24 = clockVm::setHour24,
     )
 }
 
@@ -170,6 +179,13 @@ fun SettingsContent(
     onPhoneLink: (Boolean) -> Unit = {},
     onAllowAccess: () -> Unit = {},
     onBattery: () -> Unit = {},
+    /** The Clock card is shown only when this is given. */
+    clock: ClockUi? = null,
+    onClockEnabled: (Boolean) -> Unit = {},
+    onClockFace: (String) -> Unit = {},
+    onClockBrightnessDrag: (Int) -> Unit = {},
+    onClockBrightnessRelease: () -> Unit = {},
+    onClockHour24: (Boolean) -> Unit = {},
 ) {
     val enabled = !busyDisabled
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -202,6 +218,8 @@ fun SettingsContent(
                 UpdatesCard(updates, nowMs, onUpdateApp, onUpdateDisplay, onCheck)
                 ui.error?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error) }
                 ui.notice?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
+
+                clock?.let { ClockCard(it, onClockEnabled, onClockFace, onClockBrightnessDrag, onClockBrightnessRelease, onClockHour24) }
 
                 VinylCard {
                     PrimaryPill("Re-link Spotify", onRelinkSpotify, enabled)

@@ -368,7 +368,7 @@ class SetupViewModel(
         }
     }
 
-    /** Sends the schedule with the display's current brightness (60 if unreadable) and the phone's time zone. */
+    /** Sends the schedule with the display's current brightness (60 if unreadable), its clock settings (none if unreadable) and the phone's time zone. */
     fun confirmSchedule() {
         val cur = _step.value as? SetupStep.ScheduleConfirm ?: return
         if (cur.busy) return
@@ -376,8 +376,10 @@ class SetupViewModel(
         _step.value = cur.copy(error = null, busy = true)
         run {
             val api = apiFactory(DisplayApi.baseUrl(d.host), d.deviceKey)
-            val brightness = (api.getSettings() as? ApiResult.Ok)?.value?.brightness ?: DEFAULT_BRIGHTNESS
-            val r = api.putSettings(Settings(brightness, posixTzFor(zone()), cur.schedule))
+            val fetched = (api.getSettings() as? ApiResult.Ok)?.value
+            val r = api.putSettings(
+                Settings(fetched?.brightness ?: DEFAULT_BRIGHTNESS, posixTzFor(zone()), cur.schedule, fetched?.clock),
+            )
             _step.value = if (r is ApiResult.Ok) SetupStep.Done else cur.copy(error = SetupMessages.SCHEDULE_FAILED, busy = false)
         }
     }

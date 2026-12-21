@@ -32,10 +32,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -46,7 +44,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -69,6 +66,7 @@ import com.albumdisplay.app.ui.vinyl.SpinningRecord
 import com.albumdisplay.app.ui.vinyl.StripeBand
 import com.albumdisplay.app.ui.vinyl.recordRim
 import com.albumdisplay.app.ui.vinyl.VinylRecord
+import com.albumdisplay.app.ui.vinyl.VinylSlider
 
 /** Polls only while the screen is started (visible). [onRelink] opens the Spotify sign-in, [onUpdate] opens Settings. */
 @Composable
@@ -336,7 +334,7 @@ private fun Controls(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            BrightnessSlider(ui.brightness, onBrightnessDrag, onBrightnessRelease)
+            VinylSlider(ui.brightness, 0..100, "Brightness", onBrightnessDrag, onBrightnessRelease)
         }
     }
 }
@@ -384,52 +382,6 @@ private fun PowerSegment(label: String, selected: Boolean, filled: Boolean, onCl
             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
             color = if (selected && filled) scheme.onPrimary else scheme.onSurface,
         )
-    }
-}
-
-private val ThumbSize = 28.dp
-private val TrackHeight = 14.dp
-
-/** A chunky mustard slider with a brown knob. The knob marks the control, so the pale track is only decoration. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun BrightnessSlider(value: Int, onDrag: (Int) -> Unit, onRelease: () -> Unit) {
-    val knob = MaterialTheme.colorScheme.onSurface
-    val ring = MaterialTheme.colorScheme.surfaceContainer
-    val fill = LocalVinyl.current.mustard
-    val rest = LocalVinyl.current.track
-    Slider(
-        modifier = Modifier.semantics { contentDescription = "Brightness" },
-        value = value.toFloat(),
-        onValueChange = { onDrag(it.toInt()) },
-        onValueChangeFinished = onRelease,
-        valueRange = 0f..100f,
-        thumb = {
-            Box(
-                Modifier
-                    .size(ThumbSize)
-                    .shadow(3.dp, CircleShape)
-                    .background(knob, CircleShape)
-                    .border(3.dp, ring, CircleShape),
-            )
-        },
-        track = { state ->
-            val range = state.valueRange
-            val fraction = ((state.value - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
-            ChunkyTrack(fraction, fill, rest)
-        },
-    )
-}
-
-@Composable
-private fun ChunkyTrack(fraction: Float, fill: Color, rest: Color) {
-    Canvas(Modifier.fillMaxWidth().height(TrackHeight)) {
-        val r = CornerRadius(size.height / 2f)
-        drawRoundRect(rest, cornerRadius = r)
-        // the slider moves the knob's centre between half a knob from each end
-        val half = ThumbSize.toPx() / 2f
-        val end = half + fraction * (size.width - 2 * half)
-        drawRoundRect(fill, size = Size(end.coerceAtLeast(size.height), size.height), cornerRadius = r)
     }
 }
 

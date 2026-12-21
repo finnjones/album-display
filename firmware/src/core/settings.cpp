@@ -38,6 +38,23 @@ bool hasKey(JsonObjectConst obj, const char* key) {
   return false;
 }
 
+// {enabled, brightness 1-100, face, hour24}, all required.
+bool parseClock(JsonVariantConst v, ClockSettings& out) {
+  if (!v.is<JsonObjectConst>()) return false;
+  if (!v["enabled"].is<bool>() || !v["hour24"].is<bool>()) return false;
+  if (!v["brightness"].is<int>()) return false;
+  const int b = v["brightness"].as<int>();
+  if (b < 1 || b > 100) return false;
+  if (!v["face"].is<const char*>()) return false;
+  ClockFace face;
+  if (!clockFaceFromName(v["face"].as<const char*>(), face)) return false;
+  out.enabled = v["enabled"].as<bool>();
+  out.brightness = static_cast<uint8_t>(b);
+  out.face = face;
+  out.hour24 = v["hour24"].as<bool>();
+  return true;
+}
+
 std::string timeString(TimeOfDay t) {
   char buf[8];
   snprintf(buf, sizeof buf, "%02u:%02u", static_cast<unsigned>(t.h), static_cast<unsigned>(t.m));
@@ -48,7 +65,10 @@ std::string timeString(TimeOfDay t) {
 
 Settings defaultSettings() { return Settings{60, "UTC0", defaultSchedule()}; }
 
-bool settingsFromJson(std::string_view json, Settings& out, std::string& error) {
+namespace {
+
+// lenientClock: an invalid clock becomes the defaults instead of failing the whole parse.
+bool parseSettings(std::string_view json, Settings& out, std::string& error, bool lenientClock) {
   JsonDocument doc;
   if (deserializeJson(doc, json.data(), json.size())) {
     error = "invalid JSON";
@@ -60,6 +80,7 @@ bool settingsFromJson(std::string_view json, Settings& out, std::string& error) 
   }
 
   Settings result;
+  result.clock = out.clock;  // an older app sends no clock: keep what is stored
 
   if (!doc["brightness"].is<int>() || doc["brightness"].as<int>() < 0 || doc["brightness"].as<int>() > 100) {
     error = "brightness must be an integer 0-100";
@@ -100,8 +121,28 @@ bool settingsFromJson(std::string_view json, Settings& out, std::string& error) 
     return false;
   }
 
+  if (!doc["clock"].isNull() && !parseClock(doc["clock"], result.clock)) {
+    if (lenientClock) {
+      result.clock = ClockSettings{};
+      out = result;
+      return true;
+    }
+    error = "clock needs enabled, brightness 1-100, a known face and hour24";
+    return false;
+  }
+
   out = result;
   return true;
+}
+
+}  // namespace
+
+bool settingsFromJson(std::string_view json, Settings& out, std::string& error) {
+  return parseSettings(json, out, error, false);
+}
+
+bool settingsFromStoredJson(std::string_view json, Settings& out, std::string& error) {
+  return parseSettings(json, out, error, true);
 }
 
 std::string settingsToJson(const Settings& settings) {
@@ -120,6 +161,11 @@ std::string settingsToJson(const Settings& settings) {
   } else {
     sched["weekend"] = nullptr;
   }
+  JsonObject clock = doc["clock"].to<JsonObject>();
+  clock["enabled"] = settings.clock.enabled;
+  clock["brightness"] = settings.clock.brightness;
+  clock["face"] = clockFaceName(settings.clock.face);
+  clock["hour24"] = settings.clock.hour24;
   std::string s;
   serializeJson(doc, s);
   return s;

@@ -1,6 +1,20 @@
 package com.albumdisplay.app.ui.vinyl
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Slider
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
@@ -109,5 +123,51 @@ fun VinylCard(
 ) {
     Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(20.dp)) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(spacing), content = content)
+    }
+}
+
+private val ThumbSize = 28.dp
+private val TrackHeight = 14.dp
+
+/** A chunky mustard slider (the home screen's, shared) with a brown knob. The knob marks the control, so the pale track is only decoration. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VinylSlider(value: Int, range: IntRange, description: String, onDrag: (Int) -> Unit, onRelease: () -> Unit) {
+    val knob = MaterialTheme.colorScheme.onSurface
+    val ring = MaterialTheme.colorScheme.surfaceContainer
+    val fill = LocalVinyl.current.mustard
+    val rest = LocalVinyl.current.track
+    Slider(
+        modifier = Modifier.semantics { contentDescription = description },
+        value = value.toFloat(),
+        onValueChange = { onDrag(it.toInt()) },
+        onValueChangeFinished = onRelease,
+        valueRange = range.first.toFloat()..range.last.toFloat(),
+        thumb = {
+            Box(
+                Modifier
+                    .size(ThumbSize)
+                    .shadow(3.dp, CircleShape)
+                    .background(knob, CircleShape)
+                    .border(3.dp, ring, CircleShape),
+            )
+        },
+        track = { state ->
+            val span = state.valueRange
+            val fraction = ((state.value - span.start) / (span.endInclusive - span.start)).coerceIn(0f, 1f)
+            ChunkyTrack(fraction, fill, rest)
+        },
+    )
+}
+
+@Composable
+private fun ChunkyTrack(fraction: Float, fill: Color, rest: Color) {
+    Canvas(Modifier.fillMaxWidth().height(TrackHeight)) {
+        val r = CornerRadius(size.height / 2f)
+        drawRoundRect(rest, cornerRadius = r)
+        // the slider moves the knob's centre between half a knob from each end
+        val half = ThumbSize.toPx() / 2f
+        val end = half + fraction * (size.width - 2 * half)
+        drawRoundRect(fill, size = Size(end.coerceAtLeast(size.height), size.height), cornerRadius = r)
     }
 }
