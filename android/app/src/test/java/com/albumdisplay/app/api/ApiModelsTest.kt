@@ -85,6 +85,16 @@ class ApiModelsTest {
         assertEquals(SpotifyLimit(), none.spotifyLimit)
     }
 
+    @Test fun parsesPhoneLink() {
+        val s = ApiJson.decodeFromString<DisplayState>(
+            """$stateHead,"phoneLink":{"live":true,"lastS":12,"messages":34,"pictures":1,"later":1}}""")
+        assertEquals(PhoneLinkStats(true, 12, 34, 1), s.phoneLink)
+        val idle = ApiJson.decodeFromString<DisplayState>(
+            """$stateHead,"phoneLink":{"live":false,"lastS":null,"messages":0,"pictures":0}}""")
+        assertEquals(PhoneLinkStats(), idle.phoneLink)
+        assertNull(ApiJson.decodeFromString<DisplayState>("$stateHead}").phoneLink)
+    }
+
     @Test fun wifiWithNullRssiAndSinceOk() {
         val s = ApiJson.decodeFromString<DisplayState>(
             """$stateHead,"wifi":{"rssi":null,"quality":"","bssid":"","channel":0,"drops":0,"rejoins":0,"lastDrop":"","sinceOkS":null,"probeOk":false}}""")

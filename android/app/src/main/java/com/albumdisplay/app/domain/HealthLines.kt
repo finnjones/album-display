@@ -17,6 +17,7 @@ fun healthLines(s: DisplayState, h: WifiHistory?): List<HealthLine> = listOfNotN
     runningLine(s),
     memoryLine(s),
     spotifyLine(s),
+    phoneLinkLine(s),
 )
 
 private fun signalLine(s: DisplayState): HealthLine? {
@@ -139,4 +140,14 @@ private fun spotifyLine(s: DisplayState): HealthLine? {
         "Spotify requests ${l.lastHour} in the last hour, ${l.lastDay} in the last day$SEP$pace$last",
         l.mode == "held",
     )
+}
+
+/** The phone link (firmware with it only); left out until the phone has sent something. Never an error. */
+private fun phoneLinkLine(s: DisplayState): HealthLine? {
+    val p = s.phoneLink ?: return null
+    if (p.lastS == null && p.messages == 0L) return null
+    val state = if (p.live) "live" + (p.lastS?.let { ", last message $it s ago" } ?: "") else "not live"
+    val messages = "${p.messages} ${if (p.messages == 1L) "message" else "messages"}"
+    val pictures = "${p.pictures} ${if (p.pictures == 1L) "picture" else "pictures"}"
+    return HealthLine("Phone link $state$SEP$messages, $pictures since start")
 }
