@@ -92,3 +92,4 @@ Ruling: an album whose Spotify cover is already on the panel is not asked of the
 Known: every album now causes two cover swaps and two flash writes (the phone's, then Spotify's) instead of one.
 Review (With fixes), fixed: the point above; an album counts as "already on the panel" only with the same artist.
 Parked: when the names differ and the first picture takes over 7 s, the cover swaps twice more (settling there could keep a wrong cover); a picture taken just before the next skip may show for a moment; two albums of the same name by different artists are still taken for one another in Spotify's answers (its artist is not parsed).
+Re-review: both fixed. Parked: only the album just left is known, so after quick skips a Spotify over 23 s behind (7 s without a picture) can show one from further back until the next backup check; a cover from the listening history after the link ended is not tracked, so that album's picture is skipped until its check 20 s later.
