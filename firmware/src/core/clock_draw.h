@@ -174,5 +174,6 @@ inline float change(const FaceTime& t, int i, float dur, float stagger) {
 
 // ---- the faces, one per clock_face_<name>.cpp. A face draws its part of row.y and nothing else.
 void drawFlip(Row& row, const FaceTime& t);
+void drawRecord(Row& row, const FaceTime& t);
 
 }  // namespace clock_draw

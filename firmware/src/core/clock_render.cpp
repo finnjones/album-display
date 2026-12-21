@@ -73,8 +73,8 @@ void renderRow(const Scene& s, int y, uint8_t* rgb) {
   clock_draw::Row row{y, px};
   switch (s.face) {
     case ClockFace::Flip: clock_draw::drawFlip(row, t); break;
-    case ClockFace::Record:  // faces not written yet draw nothing (black)
-    case ClockFace::Tape:
+    case ClockFace::Record: clock_draw::drawRecord(row, t); break;
+    case ClockFace::Tape:  // faces not written yet draw nothing (black)
     case ClockFace::Hifi:
     case ClockFace::Sunset: break;
   }
