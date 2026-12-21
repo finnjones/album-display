@@ -521,6 +521,51 @@ Steps:
 | Step 4: requests in the last day (expected under 3,000 on a normal day; never over 4,000) | |
 | Any new 429 (`last limit` in the line, or `hits` in `/state`) | |
 
+### 11. Phone link
+
+Needs the firmware and the app of the phone link release, and Spotify playing on this phone. Design:
+`docs/superpowers/specs/2026-12-21-phone-link-design.md`; routes in `docs/api.md` ("Phone link"). The phone tells the
+display when the album changes, so the cover changes within a couple of seconds and the display asks Spotify far less.
+Read Developer settings (switch Developer on in the app) for two lines: `Phone link live, last message … s ago · N
+messages, N pictures since start` and `Spotify requests N in the last hour, N in the last day`.
+
+Steps (1 to 7 need only the phone and the display; steps marked "developer" need a development build and the device
+key, and can be skipped):
+
+1. In Settings, switch Phone link on and tap "Allow notification access"; allow the app in Android's list. The card
+   should say "Working, nothing sent yet". If it offers "Battery: set to Unrestricted", set that.
+2. Play an album on this phone, then start a different album. Look at the Home screen cover. Note how many seconds
+   pass until the new cover shows. Developer settings should read "Phone link live" with the message count rising.
+3. Note the `Spotify requests` figure for the last hour. Skip through five songs of the same album. The cover does
+   not change and the figure does not rise by more than the usual single backup check (one every 2 minutes).
+4. Play on another device (a speaker or computer) with this phone as the remote. Note whether the phone link
+   reads live, and whether the cover still follows the music (it may fall back to the normal checks).
+5. Pause for 12 minutes, then press play. After the 10 minutes the line should read "not live"; after play it
+   should read live again within a few seconds.
+6. Turn the phone's Wi-Fi off, change album, turn it on again. Nothing is sent while off Wi-Fi; after it is back,
+   the next album change is sent and the cover follows.
+7. Switch Phone link off. The card says "Off", and the message count in Developer settings stops rising.
+8. Developer: `POST /dev/hold` with `{"s":120}` and the key. Within the 120 s change album twice on the phone.
+   Expect the display to show the phone's pictures (Spotify cannot be asked), `lastHour` in `/state` unchanged for
+   the whole hold, and the `pictures` count in the `phoneLink` line rising. After the hold ends the next Spotify
+   check replaces the phone picture with Spotify's original in one clean swap.
+9. Developer: read `heap.minFree` in `GET /state` before steps 2 and 8, and again after the picture uploads. It
+   should stay at or above 20 KB (the same mark as check 7).
+
+Expected: step 2 within about 2 s; step 3 no extra requests; step 8 no Spotify request during the hold.
+
+| | Result |
+|---|---|
+| Step 1: card said "Working" after allowing access (yes / no) | |
+| Step 2: seconds until the new cover showed | |
+| Step 3: `lastHour` before / after the five skips | |
+| Step 4: phone link live while another device played (yes / no); cover followed (yes / no) | |
+| Step 5: "not live" after 10 min paused (yes / no); live again after play (yes / no) | |
+| Step 6: after Wi-Fi came back, the next change sent (yes / no) | |
+| Step 7: count stopped rising when switched off (yes / no) | |
+| Step 8 (developer): phone pictures shown during the hold (yes / no); `lastHour` unchanged (yes / no); Spotify's original back after the hold (yes / no) | |
+| Step 9 (developer): `heap.minFree` before / after | |
+
 ## Calls to check
 
 Each was a proposal, not discussed. Fill in "keep / change" after you have seen real figures.
@@ -547,6 +592,12 @@ Each was a proposal, not discussed. Fill in "keep / change" after you have seen 
 | What the display does after a 429 (release 10) | Nothing is sent until the wait is over, across restarts. `QUOTA_EXCEEDED`: exactly `Retry-After` (1 h if missing). Otherwise `Retry-After` + 1 s (30 s if missing). A 429 within 2 h after an earlier wait ended: at least 1 h, then one check a minute for 24 h. After every wait: one check a minute for 10 min, every 30 s for 20 min, also for checks made at once after a wake or Wi-Fi coming back. No wait longer than 48 h. Re-linking Spotify does not end a wait | Check 10; `spotifyLimit` in `/state` | |
 | Request caps (release 10) | 450 in the last hour or 4,000 in the last day: one check a minute until the count falls. Counted in 10-minute steps, from start (not kept across restarts) | Check 10 | |
 | The two-hour history with its new `/wifi/history` route, and the restart reason and running time in `/state` and on the Settings screen. These were added after the owner reported that the display recovered without being moved; they were not in the proposal the owner approved | `/wifi/history`: 120 one-minute entries, kept in RAM, empty at every start; `lastReset` and `uptimeS`; the Settings lines `Last 2 hours` and `Running for … last start: …` | `GET /wifi/history`; Settings; checks 1 and 5 | |
+| The phone link's live window and backup checks (phone link release) | Live 10 min after the last `playing` or `paused` message; `stopped`, `gone` or 10 quiet minutes end it. While live, a backup check every 2 min playing and every 5 min paused, no song-end checks; not live: release 10's schedule | Check 11; `phoneLink` in `/state` | |
+| When the display asks the phone for the picture | A new album while a Spotify check cannot go out within 5 s (a hold, an error backoff, or the one-a-minute spells). Otherwise the display checks Spotify itself. Same album again is nothing | Check 11, step 8 | |
+| The phone picture's size and the display's limits | Longer side at most 300 px, never scaled up; JPEG quality 92 stepping down by 6 to 74 until 20,480 bytes, then 200 px; else nothing. The display refuses over 20,480 bytes (413), a picture not asked for (409), too little free memory (503), an upload over 5 s (408) and a non-baseline JPEG (415) | Check 11, step 9; `docs/api.md` | |
+| Phone picture replaced by Spotify's original | The next Spotify check that goes out replaces it, even for the same album, in one clean swap | Check 11, step 8 | |
+| Phone link is Spotify-only, Wi-Fi-only and off until switched on | Package `com.spotify.music`; sends only on an unmetered network; no queue (a failed message is dropped, the next change sends a fresh one) | Check 11, steps 1 and 6 | |
+| `POST /dev/hold` (development builds only) | Acts as a 429 with the given wait (1 to 3600 s) so the hold case can be tried; not in release builds | Check 11, step 8 | |
 
 ## Owner's run
 

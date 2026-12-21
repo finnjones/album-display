@@ -18,6 +18,8 @@ answers `401 {"error":"unauthorized"}`. Bad input gives `400 {"error":"<reason>"
 | `DELETE /spotify` | - | `204` |
 | `POST /reset` | - | `202`, then factory reset and reboot into setup |
 | `POST /update` | raw firmware file, see below | `200 {"ok":true,"build":<n>}`, then the display restarts |
+| `POST /nowplaying` | `{"state":"playing","album":"…","artist":"…","title":"…"}`, see "Phone link" below | `200 {"cover":"send"}` or `200 {"cover":"no"}` |
+| `POST /nowplaying/cover` | the JPEG, headers `X-Album` and `X-Artist`, see "Phone link" below | `204`; refusals in the table below |
 
 ## Notes
 
@@ -46,7 +48,7 @@ answers `401 {"error":"unauthorized"}`. Bad input gives `400 {"error":"<reason>"
 - How often it checks (release 10 on, `firmware/src/core/poll_schedule.h`): every 15 s while music plays, plus a
   check 1 s after the song should end; every 30 s for the first 10 min paused, then every 60 s; every 30 s for the
   first 5 min with nothing playing, every 60 s until 30 min, then every 120 s. Spotify's limits slow this further
-  (`spotifyLimit` below).
+  (`spotifyLimit` below). While the phone link is live (see "Phone link" below) these checks are only a backup.
 
 ## Wi-Fi and health fields
 
@@ -59,10 +61,11 @@ Newer firmware adds these to `GET /state` (all always present there; older firmw
 "heap": {"free": 41000, "largest": 30000, "minFree": 21000},
 "poll": {"ok": 5123, "failed": 17, "opened": 5140, "reused": 0},
 "spotifyLimit": {"mode": "held", "holdS": 17866, "lastReason": "quota", "lastRetryAfterS": 17867, "lastAgoS": 1,
-                 "hits": 1, "lastHour": 3, "lastDay": 980}
+                 "hits": 1, "lastHour": 3, "lastDay": 980},
+"phoneLink": {"live": true, "lastS": 12, "messages": 34, "pictures": 1}
 ```
 
-(`spotifyLimit` from release 10 on; older firmware leaves it out.)
+(`spotifyLimit` from release 10 on, `phoneLink` from the phone link release on; older firmware leaves them out.)
 
 - `wifi.rssi`: the Wi-Fi signal in dBm, the median of the last five samples taken every 5 s while joined;
   `null` while not joined.
@@ -110,6 +113,11 @@ Newer firmware adds these to `GET /state` (all always present there; older firmw
     and day, counted in 10-minute steps since start.
   - A hold, a slow spell and the last 429 are saved in flash and survive a restart. Before the clock is set
     after a restart, a saved hold runs for its full length from the restart.
+
+- `phoneLink`: what the phone app has told the display, see "Phone link" below.
+  `{"live":true,"lastS":12,"messages":34,"pictures":1}`. `live`: the link is live now. `lastS`: whole seconds since
+  the last message of any state, `null` before the first one. `messages`: messages received since start (every one
+  that parsed, repeats included). `pictures`: phone pictures accepted since start.
 
 `GET /wifi/history` (needs `X-Device-Key`) returns the last two hours, one entry per minute, oldest first:
 
@@ -161,6 +169,72 @@ panel is off). After `200`, poll `GET /info` until it answers again and compare 
 image that does not come online within two minutes is rolled back by the display, and `build`
 stays at the old number.
 
+## Phone link
+
+The Android app follows Spotify's media session on the phone and tells the display when the song changes, so the
+display asks Spotify only when the album changes. Both routes need `X-Device-Key`. The design is
+`docs/superpowers/specs/2026-12-21-phone-link-design.md`. Spotify's package only, home Wi-Fi only, and off in the app
+until switched on.
+
+### `POST /nowplaying`
+
+Body (JSON, at most 2,048 bytes): `{"state":"playing","album":"…","artist":"…","title":"…"}`. `state` is one of
+`playing`, `paused`, `stopped`, `gone` (`gone`: the phone no longer knows, not "nothing is playing"); the other
+fields may be left out. Reply `200 {"cover":"send"}` when the display wants the album picture from the phone, else
+`200 {"cover":"no"}`. A body that is not a JSON object, or has another `state`, gets `400 {"error":"invalid body"}`.
+
+- The display records every message and acts on it afterwards (the answer does not wait for Spotify).
+- The link is live for 10 minutes after the last `playing` or `paused` message. `stopped`, `gone` or 10 quiet
+  minutes end it; then release 10's checking schedule is back at once.
+- An album change is judged against the phone's previous message only (not Spotify's text), comparing album and
+  artist with case ignored and leading, trailing and repeated spaces collapsed. The same album again, including a
+  skip within it or the same metadata sent twice, is nothing: no check, `{"cover":"no"}`.
+- A different album, and a Spotify check can go out within 5 s (the earliest allowed moment, counting a hold, an
+  error backoff and the limit keeper's floor, is at most 5 s away): the display checks Spotify as soon as that is
+  allowed, and answers `{"cover":"no"}`. The cover comes from Spotify as usual. Such a check is counted by the limit
+  keeper like any other.
+- A different album, and Spotify cannot be asked within 5 s (a hold, an error backoff, or the one-a-minute spells
+  after a hold, while slow or capped): the display answers `{"cover":"send"}` and sends no Spotify request. A burst
+  of messages during a hold (skipping through a playlist) never causes a Spotify request.
+- With the panel off the message is still recorded (the album and the live window stay right) but nothing is
+  fetched, and the answer is `{"cover":"no"}`.
+
+### `POST /nowplaying/cover`
+
+The picture for the album last answered with `{"cover":"send"}`. Headers: `X-Device-Key`, `Content-Length` (exact;
+needed), `X-Album` and `X-Artist` (the album and artist from the message, URL-encoded UTF-8). Body: a baseline JPEG
+(`application/octet-stream`). The phone sends the media session's album art, longer side at most 300 px (never
+scaled up), quality 92 stepping down by 6 to no lower than 74 until it fits 20,480 bytes, then 200 px at 92 to 74;
+if it still does not fit, nothing is sent. Reply `204` (no body) when taken. The display decodes it and shows it
+through the same path as Spotify's covers (one clean swap, saved to flash). Its cover id is `phone:` plus 8
+lower-case hex digits (FNV-1a 32 of the album, a newline and the artist, each normalised as above). The next
+Spotify check that goes out replaces it with Spotify's original, even for the same album. A picture the display
+cannot decode keeps the old cover and is only written to the log.
+
+| Status | `error` | Meaning |
+| --- | --- | --- |
+| `204` | - | Taken |
+| `400` | `invalid body` | `Content-Length` missing, not a number or 0 |
+| `401` | `unauthorized` | Wrong or missing `X-Device-Key` |
+| `408` | `too slow` | The whole upload took longer than 5,000 ms |
+| `409` | `not wanted` | The link is not live, or the display did not ask for this album (it is not the one last answered with `send`, the phone has moved on, or its picture was already taken). A second upload for the same album gets this |
+| `413` | `too large` | `Content-Length` over 20,480 bytes |
+| `415` | `not a baseline jpeg` | Not a baseline JPEG: the width is read from the file's own header (SOF0 only; progressive and anything else is refused), or the body is not the declared length |
+| `503` | `busy` | The largest free 8-bit block is smaller than the body plus 8,192 bytes, or the buffer could not be reserved |
+
+A refused upload is still read to its declared length before the answer goes out, and a refusal changes nothing on
+the display. If the phone stops sending for 5 s or goes away, there is no answer to read. After a `503` the app
+tries once more 5 s later.
+
+### Checking schedule while the link is live
+
+Release 10's checks become a backup: one every 120,000 ms while the phone's last message said `playing`, every
+300,000 ms while it said `paused`, counted from the last Spotify request (a check the phone asked for included).
+No song-end checks, re-checks or follow-ups. When the link ends, the usual schedule (see "How often it checks")
+is back at once; a long pause therefore lapses the link after 10 minutes, and pressing play makes it live again.
+Spotify's answer always wins over the phone's. The limits (`spotifyLimit`) apply unchanged: the phone can never
+cause a request during a hold.
+
 ## Development builds only: `GET /log`
 
 > **Development builds only.** `/log` exists only in firmware built with `-DDEV_LOG_KEY` (the
@@ -195,6 +269,23 @@ with no saved cover the display publishes "no cover".
 | Status | `error` | When |
 |---|---|---|
 | `409` | `busy` | A show or replay is already running, the setup hotspot is up, or an update is in progress |
+
+## Development builds only: `POST /dev/hold`
+
+> **Development builds only.** Like `/log`, this route exists only in firmware built with `-DDEV_LOG_KEY`.
+> Release builds answer `404`. It is not part of the app contract.
+
+Acts as if Spotify had answered `429` with `Retry-After: N`, so the phone link can be tried during a hold without
+waiting for a real one. Body `{"s":N}`, N a whole number from 1 to 3600. The Spotify task applies it through the
+limit keeper (saved in flash, shown as a hold in `spotifyLimit`, and it ends like a real one).
+
+| Request | Response |
+|---|---|
+| `POST /dev/hold` `{"s":120}` | `204` (no body). Needs `X-Device-Key` like every other route (`401` otherwise). |
+
+| Status | `error` | When |
+|---|---|---|
+| `400` | `s must be 1 to 3600` | `s` missing, not a whole number, or out of range. A missing or oversized body gives `invalid body` |
 
 ## Development builds only: ArduinoOTA
 
