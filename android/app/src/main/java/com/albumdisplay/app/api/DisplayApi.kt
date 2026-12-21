@@ -20,6 +20,7 @@ import okhttp3.Response
 import okio.BufferedSink
 import java.io.File
 import java.io.IOException
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
@@ -39,6 +40,7 @@ sealed interface ApiResult<out T> {
 
 @Serializable private data class PowerBody(val mode: String)
 @Serializable private data class SpotifyBody(val clientId: String, val refreshToken: String)
+@Serializable private data class NowPlayingReply(val cover: String = "")
 @Serializable private data class ErrorBody(val error: String = "")
 
 /**
@@ -108,6 +110,26 @@ class DisplayApi(
 
     suspend fun unlinkSpotify(): ApiResult<Unit> = send("DELETE", "spotify", null, 204)
 
+    /** POST /nowplaying. Ok(true): the display wants the picture ({"cover":"send"}); Ok(false): it does not. */
+    suspend fun nowPlaying(m: PhoneMessage): ApiResult<Boolean> =
+        call(build("nowplaying").post(json(ApiJson.encodeToString(m)))) { r ->
+            if (r.code != 200) null
+            else try {
+                ApiResult.Ok(ApiJson.decodeFromString<NowPlayingReply>(r.body?.string().orEmpty()).cover == "send")
+            } catch (e: Exception) {
+                ApiResult.Malformed
+            }
+        }
+
+    /** POST /nowplaying/cover: the picture for [album] / [artist] (204). The names go in URL-encoded UTF-8 headers. */
+    suspend fun phoneCover(jpeg: ByteArray, album: String, artist: String): ApiResult<Unit> =
+        call(
+            build("nowplaying/cover")
+                .header("X-Album", headerEncode(album))
+                .header("X-Artist", headerEncode(artist))
+                .post(jpeg.toRequestBody("application/octet-stream".toMediaType())),
+        ) { r -> if (r.code == 204) ApiResult.Ok(Unit) else refusal(r) }
+
     suspend fun reset(): ApiResult<Unit> = send("POST", "reset", "", 202)
 
     /**
@@ -150,6 +172,9 @@ class DisplayApi(
         if (auth && deviceKey != null) b.header("X-Device-Key", deviceKey)
         return b
     }
+
+    /** Percent-encoded (spaces as %20, which the display decodes), so any text is safe in a header. */
+    private fun headerEncode(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
     private fun json(body: String): RequestBody = body.toRequestBody(JSON)
 

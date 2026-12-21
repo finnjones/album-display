@@ -4,6 +4,9 @@ import android.app.Application
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import com.albumdisplay.app.api.DisplayApi
 import com.albumdisplay.app.data.DataStoreDeviceStore
@@ -11,6 +14,10 @@ import com.albumdisplay.app.data.DeviceStore
 import com.albumdisplay.app.data.DisplayFinder
 import com.albumdisplay.app.data.DisplayRepository
 import com.albumdisplay.app.data.NsdDisplayFinder
+import com.albumdisplay.app.phonelink.PhoneLinkSender
+import com.albumdisplay.app.phonelink.WifiLink
+import com.albumdisplay.app.phonelink.WifiRoute
+import com.albumdisplay.app.phonelink.asPhoneLinkApi
 import com.albumdisplay.app.setup.EspProvisioner
 import com.albumdisplay.app.setup.Provisioner
 import com.albumdisplay.app.spotify.AppAuthSpotifySignIn
@@ -26,10 +33,13 @@ import com.albumdisplay.app.update.Downloader
 import com.albumdisplay.app.update.UpdateChecker
 import com.albumdisplay.app.update.appUpdate
 import com.albumdisplay.app.update.displayUpdate
+import kotlinx.coroutines.CoroutineScope
+import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import java.io.File
+import java.net.InetAddress
 
 /** Hand-written dependency holder, built once per process by [AlbumApp]. */
 class AppGraph(context: Context) {
@@ -39,6 +49,35 @@ class AppGraph(context: Context) {
     val store: DeviceStore = DataStoreDeviceStore(app)
     val finder: DisplayFinder by lazy { NsdDisplayFinder(app) }
     val apiFactory: (HttpUrl, String?) -> DisplayApi = { url, key -> DisplayApi(url, key, client) }
+    /**
+     * The phone link's sender, living as long as [scope]. Sends only while the switch is on and the phone has Wi-Fi,
+     * and sends over the Wi-Fi even when Android has made mobile data the default (Wi-Fi without internet). Only the
+     * phone link's requests are bound to it; the app's other requests use the default network as before.
+     */
+    fun phoneLinkSender(scope: CoroutineScope): PhoneLinkSender {
+        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val route = WifiRoute(
+            networks = { allNetworks(cm) },
+            isWifi = { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true },
+            linkFor = { network ->
+                // Same connection pool and dispatcher as the app's client; sockets and look-ups go over this network.
+                val wifiClient = client.newBuilder()
+                    .socketFactory(network.socketFactory)
+                    .dns(object : Dns {
+                        override fun lookup(hostname: String): List<InetAddress> = network.getAllByName(hostname).toList()
+                    })
+                    .build()
+                WifiLink { url, key -> DisplayApi(url, key, wifiClient).asPhoneLinkApi() }
+            },
+        )
+        return PhoneLinkSender(store, finder, route::current, clock = System::currentTimeMillis, scope = scope)
+    }
+
+    // Every network the phone has, not only the default (the non-deprecated way is a standing NetworkCallback; this is
+    // read only when the phone link sends).
+    @Suppress("DEPRECATION")
+    private fun allNetworks(cm: ConnectivityManager): List<Network> = cm.allNetworks.toList()
+
     val repository: DisplayRepository by lazy { DisplayRepository(store, finder, apiFactory) }
     val signIn: SpotifySignIn by lazy { AppAuthSpotifySignIn(app) }
     val provisioner: Provisioner by lazy { EspProvisioner(app) }

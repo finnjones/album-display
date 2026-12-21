@@ -347,4 +347,49 @@ class DisplayApiTest {
         assertEquals(ApiResult.Unauthorized, api().power("on"))
         assertEquals(1, server.requestCount)
     }
+
+    private val message = PhoneMessage("playing", "Kind of Blue", "Miles Davis", "So What")
+
+    @Test fun nowPlayingPostsJsonWithKeyAndReadsTheCoverAnswer() = runTest {
+        server.enqueue(MockResponse().setBody("""{"cover":"send"}"""))
+        server.enqueue(MockResponse().setBody("""{"cover":"no"}"""))
+        assertEquals(ApiResult.Ok(true), api().nowPlaying(message))
+        val req = server.takeRequest()
+        assertEquals("POST", req.method); assertEquals("/nowplaying", req.path)
+        assertEquals(key, req.getHeader("X-Device-Key"))
+        assertEquals(
+            """{"state":"playing","album":"Kind of Blue","artist":"Miles Davis","title":"So What"}""",
+            req.body.readUtf8(),
+        )
+        assertEquals(ApiResult.Ok(false), api().nowPlaying(message))
+    }
+
+    @Test fun nowPlayingMapsRefusals() = runTest {
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"unauthorized"}"""))
+        assertEquals(ApiResult.Unauthorized, api().nowPlaying(message))
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"bad_json"}"""))
+        assertEquals(ApiResult.BadRequest("bad_json"), api().nowPlaying(message))
+        server.enqueue(MockResponse().setResponseCode(500))
+        assertEquals(ApiResult.UnexpectedStatus(500), api().nowPlaying(message))
+    }
+
+    @Test fun phoneCoverSendsEncodedHeadersAndBody() = runTest {
+        server.enqueue(MockResponse().setResponseCode(204))
+        val jpeg = byteArrayOf(1, 2, 3, -1, -40)
+        assertEquals(ApiResult.Ok(Unit), api().phoneCover(jpeg, "Café del Mar", "A & B"))
+        val req = server.takeRequest()
+        assertEquals("POST", req.method); assertEquals("/nowplaying/cover", req.path)
+        assertEquals(key, req.getHeader("X-Device-Key"))
+        assertEquals("Caf%C3%A9%20del%20Mar", req.getHeader("X-Album"))
+        assertEquals("A%20%26%20B", req.getHeader("X-Artist"))
+        assertTrue(req.getHeader("Content-Type")!!.startsWith("application/octet-stream"))
+        assertEquals(jpeg.toList(), req.body.readByteArray().toList())
+    }
+
+    @Test fun phoneCoverRefusalsCarryTheirReason() = runTest {
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"error":"not_wanted"}"""))
+        assertEquals(ApiResult.Refused(409, "not_wanted"), api().phoneCover(byteArrayOf(1), "a", "b"))
+        server.enqueue(MockResponse().setResponseCode(503).setBody("""{"error":"low_memory"}"""))
+        assertEquals(ApiResult.Refused(503, "low_memory"), api().phoneCover(byteArrayOf(1), "a", "b"))
+    }
 }

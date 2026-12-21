@@ -2,6 +2,7 @@ package com.albumdisplay.app.domain
 
 import com.albumdisplay.app.api.DisplayState
 import com.albumdisplay.app.api.HeapState
+import com.albumdisplay.app.api.PhoneLinkStats
 import com.albumdisplay.app.api.PollStats
 import com.albumdisplay.app.api.PowerState
 import com.albumdisplay.app.api.SpotifyLimit
@@ -91,6 +92,32 @@ class HealthLinesTest {
             line(SpotifyLimit(mode = "capped", lastHour = 450, lastDay = 3000)),
         )
         assertEquals("Spotify requests 0 in the last hour, 0 in the last day · future_mode", line(SpotifyLimit(mode = "future_mode")))
+    }
+
+    @Test fun phoneLineLiveAndNotLive() {
+        fun line(p: PhoneLinkStats?) = healthLines(state().copy(phoneLink = p), null).filter { it.text.startsWith("Phone link") }
+        assertEquals(
+            listOf(HealthLine("Phone link live, last message 12 s ago · 34 messages, 1 picture since start")),
+            line(PhoneLinkStats(true, 12, 34, 1)),
+        )
+        assertEquals(
+            listOf(HealthLine("Phone link not live · 34 messages, 0 pictures since start")),
+            line(PhoneLinkStats(false, 700, 34, 0)),
+        )
+        assertEquals(
+            listOf(HealthLine("Phone link not live · 1 message, 2 pictures since start")),
+            line(PhoneLinkStats(false, null, 1, 2)),
+        )
+    }
+
+    @Test fun phoneLineLeftOutWithoutDataOrActivity() {
+        assertEquals(0, healthLines(state(), null).count { it.text.startsWith("Phone link") })
+        assertEquals(0, healthLines(state().copy(phoneLink = PhoneLinkStats()), null).count { it.text.startsWith("Phone link") })
+    }
+
+    @Test fun phoneLineComesRightAfterSpotify() {
+        val lines = healthLines(state().copy(spotifyLimit = SpotifyLimit(), phoneLink = PhoneLinkStats(true, 3, 5, 0)), null)
+        assertEquals(lines.indexOf(lines.starting("Spotify requests")) + 1, lines.indexOf(lines.starting("Phone link")))
     }
 
     @Test fun accessPointAndDropReasonLeftOutWhenBlank() {

@@ -89,6 +89,11 @@ std::string stateToJson(const DisplayState& st) {
   limit["hits"] = st.limit.hits;
   limit["lastHour"] = st.limit.lastHour;
   limit["lastDay"] = st.limit.lastDay;
+  JsonObject phone = doc["phoneLink"].to<JsonObject>();
+  phone["live"] = st.phone.live;
+  if (st.phone.hasLast) phone["lastS"] = st.phone.lastS; else phone["lastS"] = nullptr;
+  phone["messages"] = st.phone.messages;
+  phone["pictures"] = st.phone.pictures;
   std::string out;
   serializeJson(doc, out);
   return out;

@@ -156,6 +156,14 @@ uint32_t SpotifyLimit::sum(int64_t nowMs, int buckets) const {
 }
 
 uint32_t SpotifyLimit::on429(int64_t nowMs, int64_t nowEpochS, bool quota, uint32_t retryAfterS) {
+  return startHold(nowMs, nowEpochS, quota, retryAfterS, false);
+}
+
+uint32_t SpotifyLimit::devHold(int64_t nowMs, int64_t nowEpochS, uint32_t retryAfterS) {
+  return startHold(nowMs, nowEpochS, false, retryAfterS, true);
+}
+
+uint32_t SpotifyLimit::startHold(int64_t nowMs, int64_t nowEpochS, bool quota, uint32_t retryAfterS, bool dev) {
   hits_++;
   int64_t holdS;
   if (quota) {
@@ -163,12 +171,22 @@ uint32_t SpotifyLimit::on429(int64_t nowMs, int64_t nowEpochS, bool quota, uint3
   } else {
     holdS = retryAfterS > 0 ? (int64_t)retryAfterS + 1 : RATE_DEFAULT_S;
   }
-  const bool escalate = hasHold_ && nowMs >= holdEndMs_ && nowMs - holdEndMs_ < ESCALATE_WITHIN_MS;
+  // Judged against the last real hold: a development hold neither escalates nor counts as an earlier hold.
+  const bool hasEarlier = devHeld_ ? hasRealEnd_ : hasHold_;
+  const int64_t earlierEndMs = devHeld_ ? realEndMs_ : holdEndMs_;
+  const bool escalate =
+      !dev && hasEarlier && nowMs >= earlierEndMs && nowMs - earlierEndMs < ESCALATE_WITHIN_MS;
   if (escalate && holdS < ESCALATED_HOLD_S) holdS = ESCALATED_HOLD_S;
   if (holdS > MAX_HOLD_S) holdS = MAX_HOLD_S;
 
   int64_t endMs = nowMs + holdS * 1000;
   if (held(nowMs) && holdEndMs_ > endMs) endMs = holdEndMs_;  // never shortens a hold already running
+  if (dev && !devHeld_) {  // keep the real hold's end for the next real 429
+    hasRealEnd_ = hasHold_;
+    realEndMs_ = holdEndMs_;
+  }
+  devHeld_ = dev;
+  if (!dev) hasRealEnd_ = false;
   hasHold_ = true;
   holdEndMs_ = endMs;
   hold_ = spanFor(endMs, nowMs, nowEpochS);

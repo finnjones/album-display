@@ -5,7 +5,9 @@
 #include <stdint.h>
 
 #include <string>
+#include <vector>
 
+#include "../core/phone_link.h"
 #include "../core/power.h"
 #include "../core/settings.h"
 #include "../core/spotify_limit.h"
@@ -43,6 +45,19 @@ struct SharedState {
   bool linkPending = false;
   bool unlinkPending = false;
   std::string pendingClientId, pendingRefresh;
+
+  // The phone link (core/phone_link.h). The web task records messages and pictures; the Spotify task acts on them.
+  PhoneLink phone;
+  // When a Spotify check could go out at the earliest (esp_timer ms; INT64_MAX: not while things stay as they are).
+  // Written by the Spotify task on every pass; the web task answers /nowplaying from it.
+  int64_t spotifyFreeAtMs = INT64_MAX;
+  bool phoneCheckPending = false;  // a new album from the phone: check Spotify as soon as the limits allow
+  // At most one picture from the phone, waiting for the Spotify task; a newer one replaces it. Moved, never copied.
+  std::vector<uint8_t> phoneJpeg;
+  std::string phoneJpegId, phoneJpegAlbum;
+#ifdef DEV_LOG_KEY
+  uint32_t devHoldS = 0;  // development builds: POST /dev/hold asks the Spotify task to act as if Spotify said wait
+#endif
 };
 
 // Wakes the Spotify task (if started) so it acts on a request without waiting out its sleep.

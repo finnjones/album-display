@@ -40,6 +40,7 @@ data class DisplayState(
     val heap: HeapState? = null,
     val poll: PollStats? = null,
     val spotifyLimit: SpotifyLimit? = null,
+    val phoneLink: PhoneLinkStats? = null,
 )
 
 /**
@@ -82,6 +83,22 @@ data class SpotifyLimit(
     val lastHour: Long = 0,
     val lastDay: Long = 0,
 )
+
+/**
+ * Newer firmware only. live: the phone has reported within the live window; lastS: seconds since its last message
+ * (null before the first); messages / pictures: received since the display started.
+ */
+@Serializable
+data class PhoneLinkStats(
+    val live: Boolean = false,
+    val lastS: Long? = null,
+    val messages: Long = 0,
+    val pictures: Long = 0,
+)
+
+/** POST /nowplaying body. state: playing, paused, stopped or gone. */
+@Serializable
+data class PhoneMessage(val state: String, val album: String, val artist: String, val title: String)
 
 /** GET /wifi/history: one entry per minute, oldest first. null rssiMin = not joined; ok null = nothing tried. */
 @Serializable

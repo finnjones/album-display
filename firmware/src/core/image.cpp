@@ -8,6 +8,33 @@ uint8_t jpegScaleFor(uint16_t srcWidth) {
   return scale;
 }
 
+bool jpegBaselineSize(const uint8_t* data, size_t len, uint16_t& w, uint16_t& h) {
+  if (data == nullptr || len < 2 || data[0] != 0xFF || data[1] != 0xD8) return false;
+  size_t i = 2;
+  while (true) {
+    while (i < len && data[i] == 0xFF) i++;  // fill bytes before a marker
+    if (i == 0 || i >= len || data[i - 1] != 0xFF) return false;  // no marker prefix, or data ended
+    const uint8_t marker = data[i++];
+    if (marker == 0x00) return false;                         // stuffed zero is not a marker
+    if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) continue;  // no length
+    if (marker == 0xD9 || marker == 0xDA) return false;       // EOI / SOS before any SOF
+    if (i + 2 > len) return false;
+    const size_t segLen = ((size_t)data[i] << 8) | data[i + 1];
+    if (segLen < 2 || i + segLen > len) return false;
+    const bool isSof = marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC;
+    if (isSof) {
+      if (marker != 0xC0 || segLen < 7) return false;  // payload: precision, height, width
+      const uint16_t height = (uint16_t)((data[i + 3] << 8) | data[i + 4]);
+      const uint16_t width = (uint16_t)((data[i + 5] << 8) | data[i + 6]);
+      if (width < 1 || width > 4096 || height < 1 || height > 4096) return false;
+      w = width;
+      h = height;
+      return true;
+    }
+    i += segLen;
+  }
+}
+
 static void expand565(uint16_t c, uint32_t& r, uint32_t& g, uint32_t& b) {
   uint32_t r5 = (c >> 11) & 31, g6 = (c >> 5) & 63, b5 = c & 31;
   r = (r5 << 3) | (r5 >> 2);

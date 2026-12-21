@@ -3,6 +3,7 @@
 #include <string>
 #include <string_view>
 
+#include "phone_link.h"
 #include "power.h"
 #include "spotify_limit.h"
 #include "spotify_service.h"
@@ -36,6 +37,7 @@ struct DisplayState {
   HeapReadout heap;
   PollReadout poll;
   LimitReadout limit;
+  PhoneLinkReadout phone;
 };
 
 std::string stateToJson(const DisplayState& state);

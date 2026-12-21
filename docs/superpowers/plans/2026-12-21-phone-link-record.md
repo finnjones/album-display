@@ -1,0 +1,62 @@
+# Phone link — build record
+
+Rulings made during the build (what was decided on the owner's behalf, why, and what it costs if wrong), parked findings and deferred minor points. Copied from the build ledger when the work finished.
+
+
+Branch: claude/phone-link (worktree .claude/worktrees/wifi-resilience), from master 811cdc0.
+Spec: docs/superpowers/specs/2026-12-21-phone-link-design.md (approved by owner 2026-12-21).
+
+## Pre-flight scan
+| Rows | Produces / consumes | Finding |
+|---|---|---|
+| T1↔T3 | PhoneLinkReadout {live,hasLast,lastS,messages,pictures} | consistent |
+| T1↔T4 | PhoneLink::onMessage/backupMs/pictureWanted/pictureTaken, phoneCoverId, PhoneAction | consistent |
+| T2↔T4 | jpegBaselineSize (core/image) used by cover route; width passed to showJpeg | consistent |
+| T3↔T4 | DisplayState::phone must be filled in handleState | T4 text omits it → ruling R1 |
+| T5↔T3 | JSON names live,lastS,messages,pictures | consistent |
+| T5↔T7 | PhoneMessage, nowPlaying, phoneCover | consistent |
+| T6↔T7 | TrackSnapshot, NowPlayingTracker.next, encodeCover | consistent |
+| T5↔T6 | T6 uses PhoneMessage from T5 (order fine) | consistent |
+| T4 self | phoneCheckPending taken while not ready | unspecified → ruling R2 |
+| T1,T2,T3,T5,T6,T7,T8 self | tests vs code vs files | agree |
+
+Ruling R1: Task 4 also sets `ds.phone = gState->phone.readout(nowMs64())` in handleState — spec requires /state phoneLink — cost if wrong: none.
+Ruling R2: Task 4 clears phoneCheckPending when taken while the task is not ready (offline/off/held) — the not-ready → ready transition already checks at once — cost if wrong: one missed early check, backup covers it.
+
+## Tasks
+Task 1: dispatched (base 811cdc0, implementer ac10e44672bc63830, sonnet)
+Task 1: complete (commits 811cdc0..ba998f9, review clean)
+Deferred minor T1-a: pictureWanted ignores the live window — Task 4's cover route also requires phone.live(now) (carried into Task 4 dispatch).
+Ruling: empty album+artist messages share one key (no check on skips between untagged items) — Spotify music always has album/artist; backups cover the rest — cost if wrong: a podcast/ad change waits up to 2 min.
+Deferred minor T1-b: normalizeText ASCII space only; readout test gaps (lastS after Stopped, paused→playing flip); comment alignment phone_link.h.
+Task 2: complete (commits ba998f9..2e0d767, review clean)
+Deferred minor T2-a: lenient marker-prefix check image.cpp:39 (memory-safe); test gaps (truncation-prefix loop, fill bytes, RSTn, segLen<2); precision byte unchecked.
+Ruling R3 (Task 4): one helper computes "Spotify free at" for both the publish and a taken phoneCheckPending; during an error backoff it is the backoff end (pending never shortens a backoff) — spec: a check within 5 s must respect backoff — cost if wrong: none.
+Ruling R4 (Task 4): when the link goes from live to not live (Stopped/Gone/lapse) the Spotify task brings the next check forward to notBeforeFloor(now,...) so release 10's schedule resumes at once — spec: not live = r10 unchanged; otherwise a 5-min backup wait would linger — cost if wrong: one extra request per link end.
+Ruling R5 (Task 4): with the panel off, /nowplaying still records the message (album key, live window) but replies {"cover":"no"} and sets nothing pending — the panel-on transition already checks at once — cost if wrong: none.
+Ruling R6 (Task 4): cover route also requires phone.live(now) (T1-a).
+Task 3: complete (commits 2e0d767..17016d5, review clean)
+Task 4: dispatched (base 17016d5, implementer aff2fe1b56595ac56, opus — riskiest task: memory + three-task state)
+Task 4: complete (commits 17016d5..c6f7e64, review clean — Approved, 0 Important)
+Deferred to final fix wave (ruled: FIX) T4-1: publish free-at as if the request had gone out just before cycle() (spec line 109: floor counts toward the 5 s test).
+Deferred to final fix wave (ruled: FIX) T4-2: held case of free-at = notBeforeFloor(now+heldMs, gLastRequestMs, floorMs(now+heldMs)) — ruling R3 gap.
+Deferred minor T4-3: 408/refusals still drain the body (same as /update). T4-4: cosmetic double swap race. T4-5: panel-off "send" leaves wanted_ set (harmless; mention in docs).
+Task 5: dispatched (base c6f7e64, implementer adc3f503b01cc3294, sonnet)
+Task 5: complete (commits c6f7e64..b5236b1, review clean)
+Deferred minor T5-a: refusals with no JSON body map to UnexpectedStatus (Task 7 sender must treat any non-Ok as failure); phoneCover uses the 20 s client.
+Task 6: complete (commits b5236b1..13b6452, review clean)
+Deferred to final fix wave (ruled: FIX) T6-1: encodeCover ignores compress()'s false → empty bytes "fit"; also catch OutOfMemoryError → null.
+Deferred minor T6-2: re-scales per quality step (cache per side).
+Rulings for Task 7 (R7): Wi-Fi = active network has TRANSPORT_WIFI; sender uses apiFactory with the saved host (not repository.api(), which reach-checks each time); one send at a time, newest wins (conflated); PlaybackState mapping PLAYING/BUFFERING/CONNECTING/SKIPPING_*/FAST_FORWARDING/REWINDING→playing, PAUSED→paused, else stopped; switch off → send nothing; switch on → send current snapshot; battery button opens app details settings (no REQUEST_IGNORE_BATTERY_OPTIMIZATIONS permission); any non-Ok reply is a failure.
+Task 7: complete (commits 13b6452..bf9b74d, review clean)
+Deferred to final fix wave (ruled: FIX) T7-1: currentCover() returns null unless the controller's METADATA_KEY_ALBUM matches the message's album (wrong art labelled as the old album otherwise).
+Deferred to final fix wave (ruled: FIX) T7-2: the 503 retry re-checks phoneLinkOn, Wi-Fi and that no newer message is waiting.
+Deferred minor T7-3: stopped-before-gone flicker; double publish on follow (deduped); service untested.
+Task 8: complete (commits bf9b74d..89db2de, review clean)
+Deferred to final fix wave (ruled: FIX) T8-1: api.md "same album is nothing" only while live; step 9 wording and the calls-table step reference; note lastHour moves in 10-min steps.
+Deferred to final fix wave (ruled: FIX) T8-2 (code): panel-off /nowplaying leaves wanted_ set — forget the wanted picture when the reply is forced to "no" (same as T4-5).
+Final review: With fixes. Fix wave dispatched with .superpowers/sdd/2026-12-21-phone-link/final-fixes.md (base 89db2de).
+Ruling: final fix wave includes F1 one re-check after a phone-asked check finds the old song, F9 gone on switch-off, F10 Wi-Fi-bound requests, F11 title truncation — reviewer findings judged load-bearing for the 2 s goal / outage case — cost if wrong: a few extra requests per album change.
+Fix wave: done (commits 89db2de..caa03b8: b644ed4, e31846c, caa03b8). F9/F10 supersede R7. Re-review dispatched (opus).
+Re-review: Clean (all F1–F12 fixed; F8 partly — channel eviction edge).
+Ruling: parked residual minors from the re-review (cover-only item and a message evict each other in the conflated channel; "one re-check" log line printed when not adopted; re-check mark survives a cycle exception; re-check not gated on extrasAllowed; VPN over Wi-Fi may be picked as the Wi-Fi route; LateCover re-arm stretches the 10-min window; spec line 73 still says unmetered) — no second fix wave per process; all rare and self-healing — cost if wrong: a lost "stopped" keeps 2-min backups up to 10 min; a misleading log line during check 11.
