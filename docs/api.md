@@ -173,7 +173,8 @@ stays at the old number.
 ## Phone link
 
 The Android app follows Spotify's media session on the phone and tells the display when the song changes, so the
-display asks Spotify only when the album changes. Both routes need `X-Device-Key`. The design is
+cover of a new album comes from the phone first; Spotify confirms it and is the backup (release 13; before that the
+display asked Spotify first). Both routes need `X-Device-Key`. The design is
 `docs/superpowers/specs/2026-12-21-phone-link-design.md`. Spotify's package only, home Wi-Fi only, and off in the app
 until switched on.
 
@@ -195,36 +196,26 @@ fields may be left out. Reply `200 {"cover":"send"}` when the display wants the 
 - The link is live for 10 minutes after the last `playing` or `paused` message. `stopped`, `gone` or 10 quiet
   minutes end it; then release 10's checking schedule is back at once.
 - An album change is judged against the phone's previous message only (not Spotify's text), comparing album and
-  artist with case ignored and leading, trailing and repeated spaces collapsed. While the link is live, the same
-  album again, including a skip within it or the same metadata sent twice, is nothing once its cover is settled: no
-  check, `{"cover":"no"}`. Settled means Spotify's answer was for that album and its cover is up, the checks the
-  phone asked for were answered with another album's name four times (two checks, each with its re-check: the names
-  simply differ), or the phone's picture was taken. Until then every message for the
-  album is decided afresh by the two rules below (release 12), so a refused or lost picture, or a check that ended in
-  a 429, is asked for again. A check under way gets 14,000 ms to answer first. A taken picture that could not be shown
-  opens the album again. When Spotify's own cover for the album does not download or decode, the display asks for the
-  phone's picture even if Spotify could be asked.
-  Once the link has ended (10 quiet minutes, `stopped` or `gone`), the next `playing` or `paused` message counts as
-  a new album, even for the same album.
-- Skipping (release 12): a song change (album, artist or title) less than 15,000 ms after the song change before it.
-  A new album then gets `{"cover":"send"}` even when Spotify could be asked, so its cover comes from the phone. The
-  first change after a quieter spell is not a skip, and changes within 1,500 ms of a song change count as parts of it.
-  After those 15,000 ms a cover still missing falls to the rules below. One Spotify check 20,000 ms after the last
-  skip (within the limits, as always; with the same one re-check as below) puts Spotify's original up. For
-  15,000 ms after such a change, a Spotify answer for another album than the phone's is not shown.
-- A different album, and a Spotify check can go out within 5 s (the earliest allowed moment, counting a hold, an
-  error backoff and the limit keeper's floor, is at most 5 s away): the display checks Spotify as soon as that is
-  allowed, and answers `{"cover":"no"}`. The cover comes from Spotify as usual. Such a check is counted by the limit
-  keeper like any other. The phone often sees the change before Spotify's Web API does: if that check's answer
-  is for another album than the phone's (by name, compared as above), the display makes one re-check 3,000 ms after that check's request went out (never
-  during a hold, never sooner than the limit keeper's floor allows; at most one per check the phone asked for).
-  While a check is under way the display answers as if that request had already gone out, so the floor counts
-  from it.
-- A different album, and Spotify cannot be asked within 5 s (a hold, an error backoff, or the one-a-minute spells
-  after a hold, while slow or capped): the display answers `{"cover":"send"}` and sends no Spotify request. During
-  a hold the earliest moment is the hold's end, or one minute after the last request if that is later (the ramp
-  after a hold allows one check a minute). A burst
-  of messages during a hold (skipping through a playlist) never causes a Spotify request.
+  artist with case ignored and leading, trailing and repeated spaces collapsed. Once the link has ended (10 quiet
+  minutes, `stopped` or `gone`), the next `playing` or `paused` message counts as a new album, even for the same one.
+- A new album always gets `{"cover":"send"}`, whether or not Spotify could be asked, and so does every later message
+  for it until its cover is settled: the phone's picture was taken, or Spotify's cover for that album is on the panel.
+  Then the same album again, including a skip within it, is `{"cover":"no"}`. A taken picture that could not be shown
+  opens the album again. An album whose Spotify cover is on the panel already when the message comes (play after a long
+  pause) is settled from the start.
+- Every album gets one Spotify check. It is due 20,000 ms after the phone's picture was taken (it puts Spotify's
+  original up and corrects a phone that sent the previous album's art), or 4,000 ms after the album came if there is no
+  picture yet. A new album replaces the check of the one before, so a burst of skips gets one. A backup check that
+  finds the album first does for it. The check waits for the limit keeper's floor, never goes out during a hold or cuts
+  an error backoff, and one that got no answer is made again. While the limits keep checks to one a minute (slow or
+  capped) and the phone's picture is up, no extra check goes out: the next backup check does for it.
+- Until that check has been answered, an answer for another album than the phone's (by name, compared as above) is not
+  shown: Spotify's Web API is often behind the phone. If the check itself finds another album, the display makes one
+  re-check 3,000 ms after that check's request went out (never during a hold, never sooner than the floor), and shows
+  its answer, unless that is the album the phone just left: then Spotify is still behind, and it is not shown for
+  120,000 ms after the change. If the phone has moved on meanwhile there is no re-check: the new album has its own.
+- Messages and pictures never cause a Spotify request by themselves; skipping through a playlist, during a hold or not,
+  only moves the one check.
 - With the panel off the message is still recorded (the album and the live window stay right) but nothing is
   fetched, and the answer is `{"cover":"no"}`; no picture is wanted either (an upload for that album gets `409`).
 
@@ -238,9 +229,9 @@ it fits 8,192 bytes, then 64 px at 92 to 74 (release 11's app sent up to 300 px 
 fit in the display's largest free block);
 if it still does not fit, nothing is sent. Reply `204` (no body) when taken. The display decodes it and shows it
 through the same path as Spotify's covers (one clean swap, saved to flash). Its cover id is `phone:` plus 8
-lower-case hex digits (FNV-1a 32 of the album, a newline and the artist, each normalised as above). The next
-Spotify check that goes out replaces it with Spotify's original, even for the same album. A picture the display
-cannot decode keeps the old cover and is only written to the log.
+lower-case hex digits (FNV-1a 32 of the album, a newline and the artist, each normalised as above). The album's
+Spotify check replaces it with Spotify's original. A picture the display cannot decode keeps the old cover, is only
+written to the log, and makes that check due at once.
 
 The app sends the picture only while the media session still shows the album of the message the display answered
 `send` for (its art may otherwise still be the previous album's). When the art is not there yet, the app remembers
@@ -266,17 +257,16 @@ newer replaces it or the phone link is switched off:
 
 - The message got no answer or a refusal other than `400` or `401`, or the picture was refused or not there yet: after
   5, 15, 30, 60 and 120 s. A picture the display still wants while the song plays goes on every 120 s.
-- The message of a new album went through: 15 s later and 45 s after that, because a `no` can mean "about to ask
-  Spotify" and that check can fail. Later songs of that album are not followed up.
+- The message of a new album went through: 15 s later and 45 s after that, because a `no` can mean that the panel was
+  off, and a picture that was taken can still fail to show. Later songs of that album are not followed up.
 
 ### Checking schedule while the link is live
 
 Release 10's checks become a backup: one every 120,000 ms while the phone's last message said `playing`, every
-300,000 ms while it said `paused`, counted from the last Spotify request (a check the phone asked for included).
-No song-end checks, re-checks or follow-ups (only the one re-check after a check the phone asked for, see
-`POST /nowplaying`). When the link ends, the usual schedule (see "How often it checks")
+300,000 ms while it said `paused`, counted from the last Spotify request, besides the one check per album (see `POST /nowplaying`).
+No song-end checks, re-checks or follow-ups (only the one re-check after an album's check). When the link ends, the usual schedule (see "How often it checks")
 is back at once; a long pause therefore lapses the link after 10 minutes, and pressing play makes it live again.
-Spotify's answer always wins over the phone's. The limits (`spotifyLimit`) apply unchanged: the phone can never
+Spotify's answer wins over the phone's once the album's check has been answered. The limits (`spotifyLimit`) apply unchanged: the phone can never
 cause a request during a hold.
 
 ## Clock when off
