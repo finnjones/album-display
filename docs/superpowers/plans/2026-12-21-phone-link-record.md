@@ -76,5 +76,6 @@ Parked: `albumIs` compares album names only (Spotify's artist is not parsed), so
 
 The owner: quick skips should take the cover from the phone; ordinary listening keeps using Spotify.
 Ruling: a skip is a song change within 15 s of the song change before. The first skip after a quiet spell looks like a song's end, so it still goes to Spotify. Decided on the display (the app is unchanged).
-Ruling: after skipping stops there is no extra Spotify check; the ordinary 2-minute backup check brings Spotify's original.
+Ruling (changed after the review): one Spotify check 20 s after the last skip. Spotify's app may still hold the previous album's art when it already names the new album; not seen, not ruled out. The check limits such a wrong cover to about 20 s for one request per burst of skips.
+Ruling (review): changes within 1.5 s of a song change are parts of it, so a title and an album arriving apart are not a skip.
 Ruling: for 15 s after a change whose cover comes from the phone, a Spotify answer for another album is not shown (a check that was already under way). Cost if wrong: none lasting, the next check shows it.

@@ -591,6 +591,7 @@ void taskMain(void*) {
       applyRequests();
       applyPhonePicture();  // also while Spotify cannot be asked: that is when the phone sends pictures
       bool online, on, phoneLive, phoneCheck;
+      int64_t skipCheckAt;
       {
         StateLock lock(*gS);
         online = gS->online;
@@ -598,6 +599,7 @@ void taskMain(void*) {
         phoneLive = gS->phone.live(nowMs64());
         // Taken on every pass. While the task cannot poll it is simply dropped: becoming ready checks at once.
         phoneCheck = gS->phoneCheckPending;
+        skipCheckAt = gS->phone.skipCheckAtMs();
         gS->phoneCheckPending = false;
       }
       const bool linked = gSpotify->status() == LinkStatus::Linked;
@@ -652,6 +654,11 @@ void taskMain(void*) {
         Serial.printf("spotify: the phone has a new album; next check in %u ms\n",
                       (unsigned)(nextPollAt > now ? nextPollAt - now : 0));
       }
+      // The phone's covers while skipping: one check once it is over, for Spotify's original.
+      if (skipCheckAt >= 0 && !inBackoff) {
+        skipCheckAt = notBeforeFloor(skipCheckAt, gLastRequestMs, gLimit.floorMs(now));
+        if (skipCheckAt < nextPollAt) nextPollAt = skipCheckAt;
+      }
       publishFreeAt(freeAt);
       const int64_t remaining = nextPollAt - now;
       if (remaining > 0) {
@@ -666,6 +673,7 @@ void taskMain(void*) {
       {
         StateLock lock(*gS);
         ask = gS->phone.ask();
+        gS->phone.checkStarted(now);
       }
       cycle();
       publishLink();

@@ -66,24 +66,28 @@ PhoneAction PhoneLink::onMessage(int64_t nowMs, const PhoneMessage& m, int64_t s
   lastMsgMs_ = nowMs;
   if (m.state == PhoneState::Stopped || m.state == PhoneState::Gone) {
     linked_ = false;
+    skipCheck_ = false;
     cover_ = Cover::Settled;
     key_.clear();
     return PhoneAction::Nothing;
   }
   const bool wasLive = live(nowMs);
-  const std::string key = albumKey(m.album, m.artist);
+  std::string key = albumKey(m.album, m.artist);
   const bool same = wasLive && key == key_;
   std::string song = key + "\n" + normalizeText(m.title);
-  bool skipping = false;
   if (song != song_) {
-    skipping = !song_.empty() && nowMs - songAtMs_ < SKIP_MS;
+    const bool first = song_.empty();
+    const int64_t gap = nowMs - songAtMs_;
     song_ = std::move(song);
-    songAtMs_ = nowMs;
+    if (first || gap >= PARTS_MS) {
+      skip_ = !first && gap < SKIP_MS;
+      songAtMs_ = nowMs;
+    }
   }
   linked_ = true;
   liveAtMs_ = nowMs;
   state_ = m.state;
-  key_ = key;
+  key_ = std::move(key);
   if (same && cover_ == Cover::Settled) return PhoneAction::Nothing;
   if (same && cover_ == Cover::Checking && nowMs - checkAtMs_ < CHECK_MS) return PhoneAction::Nothing;
   if (!same) {
@@ -92,6 +96,8 @@ PhoneAction PhoneLink::onMessage(int64_t nowMs, const PhoneMessage& m, int64_t s
     albumAtMs_ = nowMs;
   }
   ask_++;
+  const bool skipping = skip_ && nowMs - songAtMs_ < SKIP_MS;
+  skipCheck_ = skipping;
   fromPhone_ = skipping || spotifyFailed_ || spotifyFreeAtMs - nowMs > SOON_MS;
   if (!fromPhone_) {
     cover_ = Cover::Checking;
@@ -137,7 +143,9 @@ bool PhoneLink::albumIs(std::string_view album) const {
 }
 
 void PhoneLink::albumShown(std::string_view album) {
-  if (albumIs(album)) cover_ = Cover::Settled;
+  if (!albumIs(album)) return;
+  cover_ = Cover::Settled;
+  skipCheck_ = false;
 }
 
 void PhoneLink::spotifyCoverFailed(std::string_view album) {
@@ -148,6 +156,12 @@ void PhoneLink::spotifyCoverFailed(std::string_view album) {
 
 bool PhoneLink::lateAnswer(int64_t nowMs, std::string_view album) const {
   return fromPhone() && nowMs - albumAtMs_ < SKIP_MS && !albumIs(album);
+}
+
+int64_t PhoneLink::skipCheckAtMs() const { return linked_ && skipCheck_ ? songAtMs_ + SKIP_CHECK_MS : -1; }
+
+void PhoneLink::checkStarted(int64_t nowMs) {
+  if (nowMs >= songAtMs_ + SKIP_CHECK_MS) skipCheck_ = false;
 }
 
 PhoneLinkReadout PhoneLink::readout(int64_t nowMs) const {

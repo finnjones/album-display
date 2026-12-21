@@ -546,7 +546,8 @@ key, and can be skipped):
    10-minute step, or allow for a whole step's requests dropping out of the hour.
    Skipping (release 13): play a playlist of different albums and skip six songs, a few seconds apart. From the second
    skip on, each cover should show within a couple of seconds, the `pictures` count should rise, and the Spotify figure
-   should barely move. The last cover stays right and is swapped for Spotify's own within about 2 minutes.
+   should rise by only one or two. The last cover stays right and is swapped for Spotify's own about 20 s after the
+   last skip.
 4. Play on another device (a speaker or computer) with this phone as the remote. Note whether the phone link
    reads live, and whether the cover still follows the music (it may fall back to the normal checks).
 5. Pause for 12 minutes, then press play. After the 10 minutes the line should read "not live"; after play it

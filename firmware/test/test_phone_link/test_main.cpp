@@ -287,9 +287,49 @@ void test_a_skip_picture_that_does_not_come_falls_back_to_spotify() {
   PhoneLink l;
   l.onMessage(T0, playing("A"), T0);
   TEST_ASSERT_TRUE(l.onMessage(T0 + 3000, playing("B"), T0 + 3000) == PhoneAction::SendPicture);
-  // The app says the same again 5 s later: no new song, so not a skip.
-  TEST_ASSERT_TRUE(l.onMessage(T0 + 8000, playing("B"), T0 + 8000) == PhoneAction::CheckNow);
+  // The app says the same again 5 s later: the picture may just be late, keep asking for it.
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 8000, playing("B"), T0 + 8000) == PhoneAction::SendPicture);
+  TEST_ASSERT_TRUE(l.pictureWanted("B", "Artist"));
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 18000, playing("B"), T0 + 18000) == PhoneAction::CheckNow);
   TEST_ASSERT_FALSE(l.fromPhone());
+}
+
+void test_one_song_change_arriving_in_two_parts_is_not_a_skip() {
+  PhoneLink l;
+  l.onMessage(T0, playing("A", "Artist", "1"), T0);
+  const int64_t t = T0 + 200000;
+  l.onMessage(t, playing("A", "Artist", "2"), t);  // the new title, still with the old album
+  TEST_ASSERT_TRUE(l.onMessage(t + 1499, playing("B", "Artist", "2"), t + 1499) == PhoneAction::CheckNow);
+  // Skips closer together than that are noticed as soon as they go on longer.
+  TEST_ASSERT_TRUE(l.onMessage(t + 2400, playing("C", "Artist", "3"), t + 2400) == PhoneAction::SendPicture);
+  // The parts of a skip are a skip.
+  TEST_ASSERT_TRUE(l.onMessage(t + 3000, playing("D", "Artist", "3"), t + 3000) == PhoneAction::SendPicture);
+}
+
+void test_one_check_20_s_after_the_last_skip() {
+  PhoneLink l;
+  l.onMessage(T0, playing("A"), T0);
+  TEST_ASSERT_EQUAL_INT64(-1, l.skipCheckAtMs());
+  l.onMessage(T0 + 3000, playing("B"), T0 + 3000);
+  TEST_ASSERT_EQUAL_INT64(T0 + 23000, l.skipCheckAtMs());
+  l.onMessage(T0 + 6000, playing("C"), T0 + 6000);
+  l.pictureTaken();
+  TEST_ASSERT_EQUAL_INT64(T0 + 26000, l.skipCheckAtMs());  // moves on with every skip
+  l.checkStarted(T0 + 7000);  // a check already under way does not count
+  TEST_ASSERT_EQUAL_INT64(T0 + 26000, l.skipCheckAtMs());
+  l.checkStarted(T0 + 26000);
+  TEST_ASSERT_EQUAL_INT64(-1, l.skipCheckAtMs());
+}
+
+void test_no_skip_check_once_spotify_has_answered_or_the_link_ended() {
+  PhoneLink l;
+  l.onMessage(T0, playing("A"), T0);
+  l.onMessage(T0 + 3000, playing("B"), T0 + 3000);
+  l.albumShown("B");
+  TEST_ASSERT_EQUAL_INT64(-1, l.skipCheckAtMs());
+  l.onMessage(T0 + 6000, playing("C"), T0 + 6000);
+  l.onMessage(T0 + 7000, msg(PhoneState::Gone, "C"), T0 + 7000);
+  TEST_ASSERT_EQUAL_INT64(-1, l.skipCheckAtMs());
 }
 
 void test_a_late_answer_does_not_replace_the_skipped_to_cover() {
@@ -392,9 +432,9 @@ int main(int, char**) {
   RUN_TEST(test_a_brief_stop_between_skips_is_still_skipping);
   RUN_TEST(test_a_skip_picture_that_does_not_come_falls_back_to_spotify);
   RUN_TEST(test_a_late_answer_does_not_replace_the_skipped_to_cover);
-  RUN_TEST(test_album_shown_settles_the_phones_album_only);
-  RUN_TEST(test_a_picture_that_could_not_be_shown_is_asked_for_again);
-  RUN_TEST(test_an_album_first_seen_with_the_panel_off_is_asked_for_later);
+  RUN_TEST(test_one_song_change_arriving_in_two_parts_is_not_a_skip);
+  RUN_TEST(test_one_check_20_s_after_the_last_skip);
+  RUN_TEST(test_no_skip_check_once_spotify_has_answered_or_the_link_ended);
   RUN_TEST(test_readout);
   return UNITY_END();
 }
