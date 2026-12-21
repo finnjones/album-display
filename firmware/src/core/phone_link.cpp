@@ -3,6 +3,8 @@
 #include <ArduinoJson.h>
 #include <stdio.h>
 
+#include <utility>
+
 #include "poll_policy.h"
 
 namespace {
@@ -71,6 +73,13 @@ PhoneAction PhoneLink::onMessage(int64_t nowMs, const PhoneMessage& m, int64_t s
   const bool wasLive = live(nowMs);
   const std::string key = albumKey(m.album, m.artist);
   const bool same = wasLive && key == key_;
+  std::string song = key + "\n" + normalizeText(m.title);
+  bool skipping = false;
+  if (song != song_) {
+    skipping = !song_.empty() && nowMs - songAtMs_ < SKIP_MS;
+    song_ = std::move(song);
+    songAtMs_ = nowMs;
+  }
   linked_ = true;
   liveAtMs_ = nowMs;
   state_ = m.state;
@@ -80,9 +89,11 @@ PhoneAction PhoneLink::onMessage(int64_t nowMs, const PhoneMessage& m, int64_t s
   if (!same) {
     otherAnswers_ = 0;
     spotifyFailed_ = false;
+    albumAtMs_ = nowMs;
   }
   ask_++;
-  if (!spotifyFailed_ && spotifyFreeAtMs - nowMs <= SOON_MS) {
+  fromPhone_ = skipping || spotifyFailed_ || spotifyFreeAtMs - nowMs > SOON_MS;
+  if (!fromPhone_) {
     cover_ = Cover::Checking;
     checkAtMs_ = nowMs;
     return PhoneAction::CheckNow;
@@ -133,6 +144,10 @@ void PhoneLink::spotifyCoverFailed(std::string_view album) {
   if (!albumIs(album) || cover_ == Cover::Settled) return;
   cover_ = Cover::Picture;
   spotifyFailed_ = true;
+}
+
+bool PhoneLink::lateAnswer(int64_t nowMs, std::string_view album) const {
+  return fromPhone() && nowMs - albumAtMs_ < SKIP_MS && !albumIs(album);
 }
 
 PhoneLinkReadout PhoneLink::readout(int64_t nowMs) const {

@@ -11,6 +11,10 @@
 // - A new album (album and artist, case ignored, spaces collapsed) asks for a Spotify check if one may go out within
 //   SOON_MS, else for the phone's picture. Later messages for the same album ask again until its cover is settled:
 //   Spotify's answer was for it, or the phone's picture was taken. A check under way gets CHECK_MS to answer.
+// - Skipping (a song change within SKIP_MS of the song change before) takes a new album's cover from the phone even
+//   when Spotify could be asked: the phone has it at once, Spotify is often still behind, and skips cost no requests.
+//   The next backup check puts Spotify's original up. A message that brings no new song is never a skip, so a picture
+//   that does not come falls back to Spotify at the app's follow-up.
 // - While live the display checks Spotify only as a backup: every BACKUP_PLAYING_MS playing, BACKUP_PAUSED_MS paused.
 enum class PhoneState : uint8_t { Playing, Paused, Stopped, Gone };
 
@@ -38,6 +42,7 @@ class PhoneLink {
   static constexpr int64_t LIVE_MS = 600000;
   static constexpr uint32_t BACKUP_PLAYING_MS = 120000, BACKUP_PAUSED_MS = 300000;
   static constexpr int64_t SOON_MS = 5000;
+  static constexpr int64_t SKIP_MS = 15000;
   static constexpr int64_t CHECK_MS = 14000;  // SOON_MS, the check, its re-check; below the app's first follow-up (15 s)
 
   // spotifyFreeAtMs: earliest moment a Spotify check may go out (INT64_MAX: not at all).
@@ -58,6 +63,10 @@ class PhoneLink {
   bool albumIs(std::string_view album) const;  // the phone's latest album, by name, while linked
   void albumShown(std::string_view album);     // Spotify's answer for this album is on the panel: settled if the phone's
   void spotifyCoverFailed(std::string_view album);  // it is not (download, decode): the phone's picture from now on
+  bool fromPhone() const { return linked_ && fromPhone_; }  // the latest album was last asked of the phone
+  // Spotify's answer for [album] comes from before the phone's latest change, less than SKIP_MS ago, and that album's
+  // cover comes from the phone: leave the panel alone.
+  bool lateAnswer(int64_t nowMs, std::string_view album) const;
   PhoneLinkReadout readout(int64_t nowMs) const;
 
  private:
@@ -73,6 +82,10 @@ class PhoneLink {
   Cover cover_ = Cover::Settled;
   int64_t checkAtMs_ = 0;  // when Checking began
   uint32_t ask_ = 0;
+  bool fromPhone_ = false;
+  std::string song_;      // the latest song's key and title; kept over stopped and gone
+  int64_t songAtMs_ = 0;  // when song_ came; meaningless while song_ is empty
+  int64_t albumAtMs_ = 0;  // when key_ came
   uint8_t otherAnswers_ = 0;    // checkAnswered calls for this album
   bool spotifyFailed_ = false;  // Spotify's cover for this album could not be shown
   uint32_t messages_ = 0, pictures_ = 0;

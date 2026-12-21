@@ -380,7 +380,13 @@ bool handle(const PollResult& r, bool nowPlaying) {
   clearError(ERR_UNREACHABLE);
   clearError(ERR_RATE_LIMITED);
   if (nowPlaying) gLastState = r.np.state;
-  applyCover(r.np, !nowPlaying);
+  bool late = false;
+  if (nowPlaying && r.np.hasCover) {
+    StateLock lock(*gS);
+    late = gS->phone.lateAnswer(nowMs64(), r.np.title);
+  }
+  if (late) Serial.printf("cover: %s is from before the phone's last skip; not shown\n", r.np.coverId.c_str());
+  else applyCover(r.np, !nowPlaying);
   if (nowPlaying && r.np.hasCover && r.np.coverId == gShownId) {
     gRecency.seenPlaying(wallclock::epochMs(), r.np.spotifyAtMs);
   }
@@ -668,10 +674,12 @@ void taskMain(void*) {
       const int64_t after = nowMs64();
       uint32_t backupMs;
       bool current;  // Spotify's answer was for the phone's latest album
+      bool fromPhone;  // that album's cover comes from the phone: no re-check for it
       {
         StateLock lock(*gS);
         backupMs = gS->phone.backupMs(after);
         current = gChecked && gS->phone.albumIs(gAnswerAlbum);
+        fromPhone = gS->phone.fromPhone();
         if (current && gAnswerShown) gS->phone.albumShown(gAnswerAlbum);
         if (current && !gAnswerShown) gS->phone.spotifyCoverFailed(gAnswerAlbum);
       }
@@ -704,7 +712,7 @@ void taskMain(void*) {
       }
       // The phone's check found another album (Spotify had not caught up): one re-check 3 s after it went out.
       const bool phoneAsked = gPhoneRecheck.pending();
-      const int64_t recheckAt = gPhoneRecheck.afterCheck(gCheckStartMs, gChecked, current,
+      const int64_t recheckAt = gPhoneRecheck.afterCheck(gCheckStartMs, gChecked, current || fromPhone,
                                                          gLimit.holdRemainingMs(after), gLastRequestMs,
                                                          gLimit.floorMs(after));
       if (recheckAt >= 0 && recheckAt < nextPollAt) {
@@ -726,7 +734,7 @@ void taskMain(void*) {
           Serial.printf("spotify: the phone's check found the new cover %s\n", gShownId.c_str());
         } else {
           Serial.printf("spotify: the phone's check found another album, cover %s; %s\n", gShownId.c_str(),
-                        recheckAt >= 0 ? "one re-check" : "no re-check during a hold");
+                        recheckAt >= 0 ? "one re-check" : "no re-check (a hold, or the phone sends the cover)");
         }
       }
       if (recheckAt >= 0 && nextPollAt == recheckAt) recheckDue = true;
