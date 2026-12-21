@@ -176,6 +176,13 @@ display asks Spotify only when the album changes. Both routes need `X-Device-Key
 `docs/superpowers/specs/2026-12-21-phone-link-design.md`. Spotify's package only, home Wi-Fi only, and off in the app
 until switched on.
 
+The app sends only while the phone has a Wi-Fi network (Android's `TRANSPORT_WIFI`), and sends the phone link's
+requests over that network even when it is not the default: on Wi-Fi without internet Android may route everything
+else over mobile data, and the display is still on the Wi-Fi. A message's `title` is cut to 200 characters (album
+and artist are sent whole) so a long podcast or classical title stays inside the 2,048-byte body. Switching the
+phone link off sends one `gone` (with the last song's album, artist and title) if any message was sent since it was
+switched on, so the display goes back to release 10's schedule at once.
+
 ### `POST /nowplaying`
 
 Body (JSON, at most 2,048 bytes): `{"state":"playing","album":"…","artist":"…","title":"…"}`. `state` is one of
@@ -187,17 +194,25 @@ fields may be left out. Reply `200 {"cover":"send"}` when the display wants the 
 - The link is live for 10 minutes after the last `playing` or `paused` message. `stopped`, `gone` or 10 quiet
   minutes end it; then release 10's checking schedule is back at once.
 - An album change is judged against the phone's previous message only (not Spotify's text), comparing album and
-  artist with case ignored and leading, trailing and repeated spaces collapsed. The same album again, including a
-  skip within it or the same metadata sent twice, is nothing: no check, `{"cover":"no"}`.
+  artist with case ignored and leading, trailing and repeated spaces collapsed. While the link is live, the same
+  album again, including a skip within it or the same metadata sent twice, is nothing: no check, `{"cover":"no"}`.
+  Once the link has ended (10 quiet minutes, `stopped` or `gone`), the next `playing` or `paused` message counts as
+  a new album, even for the same album.
 - A different album, and a Spotify check can go out within 5 s (the earliest allowed moment, counting a hold, an
   error backoff and the limit keeper's floor, is at most 5 s away): the display checks Spotify as soon as that is
   allowed, and answers `{"cover":"no"}`. The cover comes from Spotify as usual. Such a check is counted by the limit
-  keeper like any other.
+  keeper like any other. The phone often sees the change before Spotify's Web API does: if that check's answer
+  leaves the cover unchanged, the display makes one re-check 3,000 ms after that check's request went out (never
+  during a hold, never sooner than the limit keeper's floor allows; at most one per check the phone asked for).
+  While a check is under way the display answers as if that request had already gone out, so the floor counts
+  from it.
 - A different album, and Spotify cannot be asked within 5 s (a hold, an error backoff, or the one-a-minute spells
-  after a hold, while slow or capped): the display answers `{"cover":"send"}` and sends no Spotify request. A burst
+  after a hold, while slow or capped): the display answers `{"cover":"send"}` and sends no Spotify request. During
+  a hold the earliest moment is the hold's end, or one minute after the last request if that is later (the ramp
+  after a hold allows one check a minute). A burst
   of messages during a hold (skipping through a playlist) never causes a Spotify request.
 - With the panel off the message is still recorded (the album and the live window stay right) but nothing is
-  fetched, and the answer is `{"cover":"no"}`.
+  fetched, and the answer is `{"cover":"no"}`; no picture is wanted either (an upload for that album gets `409`).
 
 ### `POST /nowplaying/cover`
 
@@ -210,6 +225,11 @@ through the same path as Spotify's covers (one clean swap, saved to flash). Its 
 lower-case hex digits (FNV-1a 32 of the album, a newline and the artist, each normalised as above). The next
 Spotify check that goes out replaces it with Spotify's original, even for the same album. A picture the display
 cannot decode keeps the old cover and is only written to the log.
+
+The app sends the picture only while the media session still shows the album of the message the display answered
+`send` for (its art may otherwise still be the previous album's). When the art is not there yet, the app remembers
+the album and sends the picture once when the session's art for that album arrives; it forgets it when it sends a
+message for another album, when the phone link is switched off, or after 10 minutes.
 
 | Status | `error` | Meaning |
 | --- | --- | --- |
@@ -224,13 +244,15 @@ cannot decode keeps the old cover and is only written to the log.
 
 A refused upload is still read to its declared length before the answer goes out, and a refusal changes nothing on
 the display. If the phone stops sending for 5 s or goes away, there is no answer to read. After a `503` the app
-tries once more 5 s later.
+tries once more 5 s later, only if the phone link is still on, the phone still has Wi-Fi and no newer message is
+waiting to be sent; otherwise the picture is dropped.
 
 ### Checking schedule while the link is live
 
 Release 10's checks become a backup: one every 120,000 ms while the phone's last message said `playing`, every
 300,000 ms while it said `paused`, counted from the last Spotify request (a check the phone asked for included).
-No song-end checks, re-checks or follow-ups. When the link ends, the usual schedule (see "How often it checks")
+No song-end checks, re-checks or follow-ups (only the one re-check after a check the phone asked for, see
+`POST /nowplaying`). When the link ends, the usual schedule (see "How often it checks")
 is back at once; a long pause therefore lapses the link after 10 minutes, and pressing play makes it live again.
 Spotify's answer always wins over the phone's. The limits (`spotifyLimit`) apply unchanged: the phone can never
 cause a request during a hold.
@@ -277,7 +299,10 @@ with no saved cover the display publishes "no cover".
 
 Acts as if Spotify had answered `429` with `Retry-After: N`, so the phone link can be tried during a hold without
 waiting for a real one. Body `{"s":N}`, N a whole number from 1 to 3600. The Spotify task applies it through the
-limit keeper (saved in flash, shown as a hold in `spotifyLimit`, and it ends like a real one).
+limit keeper (saved in flash, shown as a hold in `spotifyLimit`, and it ends like a real one, ramp included). It is
+not a real hold: it never counts toward the "429 within 2 h after an earlier hold" rule, neither for itself nor for a
+real 429 after it (no 1 h minimum, no 24 h slow spell); a real 429 is judged against the last real hold only. After a
+restart a saved development hold can no longer be told apart and counts as a real one.
 
 | Request | Response |
 |---|---|

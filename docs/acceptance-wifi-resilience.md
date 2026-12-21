@@ -536,21 +536,33 @@ key, and can be skipped):
    should say "Working, nothing sent yet". If it offers "Battery: set to Unrestricted", set that.
 2. Play an album on this phone, then start a different album. Look at the Home screen cover. Note how many seconds
    pass until the new cover shows. Developer settings should read "Phone link live" with the message count rising.
+   Repeat for about 10 album changes. Developer: then read `GET /log` and look for `the phone's check found the old
+   cover …; one re-check` (Spotify had not caught up with the phone yet). Each such line should be followed by
+   `the phone's re-check found the new cover …` (the re-check, 3 s after the first check, fixed it). Note how many
+   of each.
 3. Note the `Spotify requests` figure for the last hour. Skip through five songs of the same album. The cover does
-   not change and the figure does not rise by more than the usual single backup check (one every 2 minutes).
+   not change and the figure does not rise by more than the usual single backup check (one every 2 minutes). The
+   figure moves in 10-minute steps (the counts are kept per 10 minutes), so read it at the start and end of one
+   10-minute step, or allow for a whole step's requests dropping out of the hour.
 4. Play on another device (a speaker or computer) with this phone as the remote. Note whether the phone link
    reads live, and whether the cover still follows the music (it may fall back to the normal checks).
 5. Pause for 12 minutes, then press play. After the 10 minutes the line should read "not live"; after play it
    should read live again within a few seconds.
 6. Turn the phone's Wi-Fi off, change album, turn it on again. Nothing is sent while off Wi-Fi; after it is back,
    the next album change is sent and the cover follows.
-7. Switch Phone link off. The card says "Off", and the message count in Developer settings stops rising.
+7. Switch Phone link off. The card says "Off", and the message count in Developer settings rises by one (the phone's
+   "gone") and then stops rising. Developer settings should read "not live" at once: the display is back on its own
+   schedule.
 8. Developer: `POST /dev/hold` with `{"s":120}` and the key. Within the 120 s change album twice on the phone.
    Expect the display to show the phone's pictures (Spotify cannot be asked), `lastHour` in `/state` unchanged for
    the whole hold, and the `pictures` count in the `phoneLink` line rising. After the hold ends the next Spotify
-   check replaces the phone picture with Spotify's original in one clean swap.
-9. Developer: read `heap.minFree` in `GET /state` before steps 2 and 8, and again after the picture uploads. It
-   should stay at or above 20 KB (the same mark as check 7).
+   check replaces the phone picture with Spotify's original in one clean swap. Spotify often sends the new album's
+   name before its art: then the phone sends the picture a moment later, when the art arrives (within 10 minutes;
+   none if you move to another album first). If an album change shows no picture at all, note whether Spotify's
+   own notification showed the art. A development hold never counts as a real 429: a real one afterwards is not
+   lengthened to 1 h.
+9. Developer: read `heap.minFree` in `GET /state` before step 2 (and before step 8 if you do it), and again after
+   the picture uploads. It should stay at or above 20 KB (the same mark as check 7).
 
 Expected: step 2 within about 2 s; step 3 no extra requests; step 8 no Spotify request during the hold.
 
@@ -558,12 +570,13 @@ Expected: step 2 within about 2 s; step 3 no extra requests; step 8 no Spotify r
 |---|---|
 | Step 1: card said "Working" after allowing access (yes / no) | |
 | Step 2: seconds until the new cover showed | |
+| Step 2 (developer): "found the old cover" lines in about 10 changes; how many the re-check fixed | |
 | Step 3: `lastHour` before / after the five skips | |
 | Step 4: phone link live while another device played (yes / no); cover followed (yes / no) | |
 | Step 5: "not live" after 10 min paused (yes / no); live again after play (yes / no) | |
 | Step 6: after Wi-Fi came back, the next change sent (yes / no) | |
-| Step 7: count stopped rising when switched off (yes / no) | |
-| Step 8 (developer): phone pictures shown during the hold (yes / no); `lastHour` unchanged (yes / no); Spotify's original back after the hold (yes / no) | |
+| Step 7: one "gone", then the count stopped rising when switched off (yes / no); "not live" at once (yes / no) | |
+| Step 8 (developer): phone pictures shown during the hold (yes / no); `lastHour` unchanged (yes / no); Spotify's original back after the hold (yes / no); any change with no picture (art missing) | |
 | Step 9 (developer): `heap.minFree` before / after | |
 
 ## Calls to check
@@ -594,10 +607,11 @@ Each was a proposal, not discussed. Fill in "keep / change" after you have seen 
 | The two-hour history with its new `/wifi/history` route, and the restart reason and running time in `/state` and on the Settings screen. These were added after the owner reported that the display recovered without being moved; they were not in the proposal the owner approved | `/wifi/history`: 120 one-minute entries, kept in RAM, empty at every start; `lastReset` and `uptimeS`; the Settings lines `Last 2 hours` and `Running for … last start: …` | `GET /wifi/history`; Settings; checks 1 and 5 | |
 | The phone link's live window and backup checks (phone link release) | Live 10 min after the last `playing` or `paused` message; `stopped`, `gone` or 10 quiet minutes end it. While live, a backup check every 2 min playing and every 5 min paused, no song-end checks; not live: release 10's schedule | Check 11; `phoneLink` in `/state` | |
 | When the display asks the phone for the picture | A new album while a Spotify check cannot go out within 5 s (a hold, an error backoff, or the one-a-minute spells). Otherwise the display checks Spotify itself. Same album again is nothing | Check 11, step 8 | |
-| The phone picture's size and the display's limits | Longer side at most 300 px, never scaled up; JPEG quality 92 stepping down by 6 to 74 until 20,480 bytes, then 200 px; else nothing. The display refuses over 20,480 bytes (413), a picture not asked for (409), too little free memory (503), an upload over 5 s (408) and a non-baseline JPEG (415) | Check 11, step 9; `docs/api.md` | |
+| The phone picture's size and the display's limits | Longer side at most 300 px, never scaled up; JPEG quality 92 stepping down by 6 to 74 until 20,480 bytes, then 200 px; else nothing. The display refuses over 20,480 bytes (413), a picture not asked for (409), too little free memory (503), an upload over 5 s (408) and a non-baseline JPEG (415) | Check 11, step 8 (the pictures the phone sends); `docs/api.md` | |
 | Phone picture replaced by Spotify's original | The next Spotify check that goes out replaces it, even for the same album, in one clean swap | Check 11, step 8 | |
-| Phone link is Spotify-only, Wi-Fi-only and off until switched on | Package `com.spotify.music`; sends only on an unmetered network; no queue (a failed message is dropped, the next change sends a fresh one) | Check 11, steps 1 and 6 | |
-| `POST /dev/hold` (development builds only) | Acts as a 429 with the given wait (1 to 3600 s) so the hold case can be tried; not in release builds | Check 11, step 8 | |
+| Phone link is Spotify-only, Wi-Fi-only and off until switched on | Package `com.spotify.music`; sends only while the phone has Wi-Fi, and over the Wi-Fi even when it has no internet and Android uses mobile data for everything else; no queue (a failed message is dropped, the next change sends a fresh one); switching off sends one "gone" if anything was sent since switching on | Check 11, steps 1, 6 and 7 | |
+| The re-check after the phone's check (phone link release) | A check the phone asked for that still finds the old cover is followed by one re-check 3 s after it went out (never during a hold, never sooner than one a minute while that applies) | Check 11, step 2 | |
+| `POST /dev/hold` (development builds only) | Acts as a 429 with the given wait (1 to 3600 s) so the hold case can be tried; never counts toward the "429 within 2 h after a hold" rule; not in release builds | Check 11, step 8 | |
 
 ## Owner's run
 
