@@ -48,10 +48,6 @@ struct SharedState {
 
   // The phone link (core/phone_link.h). The web task records messages and pictures; the Spotify task acts on them.
   PhoneLink phone;
-  // When a Spotify check could go out at the earliest (esp_timer ms; INT64_MAX: not while things stay as they are).
-  // Written by the Spotify task on every pass; the web task answers /nowplaying from it.
-  int64_t spotifyFreeAtMs = INT64_MAX;
-  bool phoneCheckPending = false;  // a new album from the phone: check Spotify as soon as the limits allow
   // At most one picture from the phone, waiting for the Spotify task; a newer one replaces it. Moved, never copied.
   std::vector<uint8_t> phoneJpeg;
   std::string phoneJpegId, phoneJpegAlbum;

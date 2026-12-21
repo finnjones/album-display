@@ -390,7 +390,7 @@ void handleUpdate() {
 }
 
 // The phone app reports Spotify's track. The web task only records it; the Spotify task acts on it. The answer says
-// whether the display wants the album picture from the phone (skipping, or Spotify cannot be asked within 5 s).
+// whether the display wants the album picture from the phone (every new album, until its cover is up).
 void handleNowPlaying() {
   if (!authorized()) return;
   std::string body;
@@ -400,21 +400,18 @@ void handleNowPlaying() {
     sendError(400, "invalid body");
     return;
   }
-  PhoneAction action;
+  bool send;
   {
     StateLock lock(*gState);
     // Always taken, so the album and the live window stay right; with the panel off nothing is fetched.
-    action = gState->phone.onMessage(nowMs64(), msg, gState->spotifyFreeAtMs);
+    send = gState->phone.onMessage(nowMs64(), msg);
     const bool on = gState->lastPower.on || setup_show_hw::forcesOn();
     if (!on) {  // the answer is "no", so no picture may be wanted either
-      action = PhoneAction::Nothing;
+      send = false;
       gState->phone.pictureNotWanted();
     }
-    if (action == PhoneAction::CheckNow) gState->phoneCheckPending = true;
-    if (action == PhoneAction::SendPicture) gState->phoneCheckPending = false;  // a check for the album before it
   }
-  if (action == PhoneAction::CheckNow) wakeWorker(*gState);
-  sendJson(200, action == PhoneAction::SendPicture ? "{\"cover\":\"send\"}" : "{\"cover\":\"no\"}");
+  sendJson(200, send ? "{\"cover\":\"send\"}" : "{\"cover\":\"no\"}");
 }
 
 // The display takes a picture only while the link is live and it has asked for this album.
@@ -513,7 +510,7 @@ void handlePhoneCover() {
       gState->phoneJpeg.swap(up.jpeg);  // an older unused picture comes back in up.jpeg and is freed below
       gState->phoneJpegId.swap(id);
       gState->phoneJpegAlbum.swap(up.album);
-      gState->phone.pictureTaken();
+      gState->phone.pictureTaken(nowMs64());
       taken = true;
     }
   }

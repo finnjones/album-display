@@ -1,5 +1,8 @@
 # Phone link — design
 
+> From release 13 the phone's picture comes first and Spotify confirms it. Where this design says that the display checks
+> Spotify first, `docs/api.md` ("Phone link") and the build record's "Release 13" section apply instead.
+
 ## Why
 
 On 2026-12-21 Spotify refused the display for over 3 hours (`QUOTA_EXCEEDED`), after release 9 checked about once

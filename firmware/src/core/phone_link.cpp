@@ -60,52 +60,34 @@ std::string phoneCoverId(std::string_view album, std::string_view artist) {
   return idOfKey(albumKey(album, artist));
 }
 
-PhoneAction PhoneLink::onMessage(int64_t nowMs, const PhoneMessage& m, int64_t spotifyFreeAtMs) {
+bool PhoneLink::onMessage(int64_t nowMs, const PhoneMessage& m) {
   messages_++;
   hasLastMsg_ = true;
   lastMsgMs_ = nowMs;
   if (m.state == PhoneState::Stopped || m.state == PhoneState::Gone) {
     linked_ = false;
-    skipCheck_ = false;
     cover_ = Cover::Settled;
+    check_ = Check::None;
     key_.clear();
-    return PhoneAction::Nothing;
+    return false;
   }
-  const bool wasLive = live(nowMs);
   std::string key = albumKey(m.album, m.artist);
-  const bool same = wasLive && key == key_;
-  std::string song = key + "\n" + normalizeText(m.title);
-  if (song != song_) {
-    const bool first = song_.empty();
-    const int64_t gap = nowMs - songAtMs_;
-    song_ = std::move(song);
-    if (first || gap >= PARTS_MS) {
-      skip_ = !first && gap < SKIP_MS;
-      songAtMs_ = nowMs;
-    }
-  }
+  const bool same = live(nowMs) && key == key_;
   linked_ = true;
   liveAtMs_ = nowMs;
   state_ = m.state;
   key_ = std::move(key);
-  if (same && cover_ == Cover::Settled) return PhoneAction::Nothing;
-  if (same && cover_ == Cover::Checking && nowMs - checkAtMs_ < CHECK_MS) return PhoneAction::Nothing;
   if (!same) {
-    otherAnswers_ = 0;
-    spotifyFailed_ = false;
-    albumAtMs_ = nowMs;
+    // Spotify's original may be up already (play after a long pause): no picture then, only the check, since two
+    // albums can share a name.
+    const bool up = !onPanel_.empty() && key_.compare(0, key_.find('\n'), onPanel_) == 0;
+    cover_ = up ? Cover::Settled : Cover::Open;
+    check_ = Check::Due;
+    checkAtMs_ = nowMs + (up ? CONFIRM_MS : NO_PICTURE_MS);
   }
-  ask_++;
-  const bool skipping = skip_ && nowMs - songAtMs_ < SKIP_MS;
-  if (skipping) skipCheck_ = true;
-  fromPhone_ = skipping || spotifyFailed_ || spotifyFreeAtMs - nowMs > SOON_MS;
-  if (!fromPhone_) {
-    cover_ = Cover::Checking;
-    checkAtMs_ = nowMs;
-    return PhoneAction::CheckNow;
-  }
+  if (cover_ == Cover::Settled) return false;
   cover_ = Cover::Picture;
-  return PhoneAction::SendPicture;
+  return true;
 }
 
 bool PhoneLink::live(int64_t nowMs) const { return linked_ && nowMs - liveAtMs_ < LIVE_MS; }
@@ -119,53 +101,55 @@ bool PhoneLink::pictureWanted(std::string_view album, std::string_view artist) c
   return cover_ == Cover::Picture && linked_ && albumKey(album, artist) == key_;
 }
 
-void PhoneLink::pictureTaken() {
+void PhoneLink::pictureTaken(int64_t nowMs) {
   if (cover_ != Cover::Picture) return;
   cover_ = Cover::Settled;
+  check_ = Check::Due;
+  checkAtMs_ = nowMs + CONFIRM_MS;
+  onPanel_.clear();
   pictures_++;
 }
 
-void PhoneLink::pictureFailed(std::string_view id) {
-  if (linked_ && cover_ == Cover::Settled && idOfKey(key_) == id) cover_ = Cover::Open;
+void PhoneLink::pictureFailed(int64_t nowMs, std::string_view id) {
+  if (!linked_ || cover_ != Cover::Settled || idOfKey(key_) != id) return;
+  cover_ = Cover::Open;
+  if (check_ == Check::Due) checkAtMs_ = nowMs;
 }
 
 void PhoneLink::pictureNotWanted() {
   if (cover_ != Cover::Settled) cover_ = Cover::Open;
 }
 
-void PhoneLink::checkAnswered(uint32_t ask) {
-  if (ask != ask_ || cover_ != Cover::Checking) return;
-  cover_ = ++otherAnswers_ >= 2 ? Cover::Settled : Cover::Open;
-}
-
 bool PhoneLink::albumIs(std::string_view album) const {
   return linked_ && key_.compare(0, key_.find('\n'), normalizeText(album)) == 0;
 }
 
-void PhoneLink::albumShown(std::string_view album) {
-  if (!albumIs(album)) return;
-  cover_ = Cover::Settled;
-  skipCheck_ = false;
+int64_t PhoneLink::checkDueAtMs(int64_t nowMs) const {
+  return live(nowMs) && check_ == Check::Due ? checkAtMs_ : -1;
 }
-
-void PhoneLink::spotifyCoverFailed(std::string_view album) {
-  if (!albumIs(album) || cover_ == Cover::Settled) return;
-  cover_ = Cover::Picture;
-  spotifyFailed_ = true;
-}
-
-bool PhoneLink::fromPhone(int64_t nowMs) const { return linked_ && fromPhone_ && nowMs - albumAtMs_ < SKIP_MS; }
-
-bool PhoneLink::lateAnswer(int64_t nowMs, std::string_view album) const {
-  return fromPhone(nowMs) && !albumIs(album);
-}
-
-int64_t PhoneLink::skipCheckAtMs() const { return linked_ && skipCheck_ ? songAtMs_ + SKIP_CHECK_MS : -1; }
 
 bool PhoneLink::checkStarted(int64_t nowMs) {
-  if (!skipCheck_ || nowMs < songAtMs_ + SKIP_CHECK_MS) return false;
-  skipCheck_ = false;
+  if (check_ == Check::Due && nowMs >= checkAtMs_) check_ = Check::UnderWay;
+  return check_ == Check::UnderWay;
+}
+
+bool PhoneLink::checkDone() {
+  if (check_ != Check::UnderWay) return false;
+  check_ = Check::None;
   return true;
+}
+
+bool PhoneLink::lateAnswer(int64_t nowMs, std::string_view album) const {
+  return live(nowMs) && check_ != Check::None && !albumIs(album);
+}
+
+void PhoneLink::spotifyAnswered(std::string_view album, bool shown) {
+  const bool current = albumIs(album);
+  // An answer from before the phone's change is not remembered: the new album's picture may be waiting to be shown.
+  onPanel_ = shown && (!linked_ || current) ? normalizeText(album) : std::string();
+  if (!shown || !current) return;
+  cover_ = Cover::Settled;
+  if (check_ == Check::Due) check_ = Check::None;
 }
 
 PhoneLinkReadout PhoneLink::readout(int64_t nowMs) const {

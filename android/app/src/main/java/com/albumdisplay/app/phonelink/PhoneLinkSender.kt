@@ -46,8 +46,8 @@ fun DisplayApi.asPhoneLinkApi(): PhoneLinkApi = object : PhoneLinkApi {
  * for the next song. Anything newer replaces the follow-up at once.
  * - It failed (no Wi-Fi, no answer, the picture refused or not there yet): after [FAILED_MS]. A picture the display
  *   still lacks while the song plays goes on at the last step; everything else ends there.
- * - It went through for a new album: after [CONFIRM_MS]. The display may have answered "no" because it was about to ask
- *   Spotify, and Spotify may then have told it to wait. Songs of an album that went through need no follow-up.
+ * - It went through for a new album: after [CONFIRM_MS]. The display may have answered "no" because its panel was off,
+ *   and a picture it took may still have failed to show. Songs of an album that went through need no follow-up.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PhoneLinkSender(
@@ -220,7 +220,7 @@ class PhoneLinkSender(
 
     private companion object {
         val FAILED_MS = longArrayOf(5_000, 15_000, 30_000, 60_000, 120_000)
-        val CONFIRM_MS = longArrayOf(15_000, 45_000)  // the first after the display's CHECK_MS (14 s)
+        val CONFIRM_MS = longArrayOf(15_000, 45_000)
         const val LOOKUP_GAP_MS = 600_000L
         const val DISCOVERY_MS = 10_000L
     }
