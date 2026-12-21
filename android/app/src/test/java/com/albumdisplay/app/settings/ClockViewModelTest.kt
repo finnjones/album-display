@@ -1,9 +1,12 @@
 package com.albumdisplay.app.settings
 
 import com.albumdisplay.app.api.DisplayApi
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
@@ -38,7 +41,6 @@ class ClockViewModelTest {
     private val putScript = java.util.concurrent.ConcurrentLinkedQueue<Int>()
     @Volatile private var getStatus = 200
     @Volatile private var nextGetGate: CountDownLatch? = null
-    private val putTimes = CopyOnWriteArrayList<Long>()
     @Volatile private var firstPutGate: CountDownLatch? = null
     private val putsSeen = AtomicInteger(0)
     private val putsInFlight = AtomicInteger(0)
@@ -60,7 +62,6 @@ class ClockViewModelTest {
                     }
                     "PUT /settings" -> {
                         val n = putsSeen.incrementAndGet()
-                        putTimes += System.nanoTime() / 1_000_000
                         val status = putScript.poll() ?: putStatus
                         val now = putsInFlight.incrementAndGet()
                         maxPutsInFlight = maxOf(maxPutsInFlight, now)
@@ -135,6 +136,35 @@ class ClockViewModelTest {
         assertTrue(body, body.contains(""""off":"23:00""""))
         assertEquals("sunset", v.ui.value?.face)
         assertNull(v.ui.value?.error)
+    }
+
+    @Test fun switchingOffSendsNoPreview() {
+        clockJson = """{"enabled":true,"brightness":8,"face":"flip","hour24":false}"""
+        val v = vm().refreshed()
+        requests.clear()
+        runBlocking { v.setEnabled(false).join() }
+        assertEquals(listOf("GET /settings", "PUT /settings"), calls())
+        assertTrue(puts().single().body.readUtf8().contains(""""enabled":false"""))
+        assertFalse(v.ui.value!!.enabled)
+        assertNull(v.ui.value!!.error)
+    }
+
+    @Test fun switchingOnStillPreviews() {
+        val v = vm().refreshed()
+        requests.clear()
+        runBlocking { v.setEnabled(true).join() }
+        assertEquals(listOf("GET /settings", "PUT /settings", "POST /clock/preview"), calls())
+        assertTrue(puts().single().body.readUtf8().contains(""""enabled":true"""))
+        assertTrue(v.ui.value!!.enabled)
+        assertNull(v.ui.value!!.error)
+    }
+
+    @Test fun changesWhileSwitchedOffStillPreview() {
+        val v = vm().refreshed() // the clock is off
+        requests.clear()
+        runBlocking { v.setFace("tape").join() }
+        runBlocking { v.setHour24(true).join() }
+        assertEquals(2, calls().count { it == "POST /clock/preview" })
     }
 
     @Test fun setEnabledFailurePutsItBack() {
@@ -278,26 +308,57 @@ class ClockViewModelTest {
         assertEquals(listOf("GET /settings"), calls())
     }
 
+    /**
+     * Runs the view model on a test dispatcher whose clock is virtual: the throttle's delay and the view model's
+     * clock both read it, so nothing here depends on how fast the machine is. Only the HTTP round trips take real
+     * time, and they are waited for, never timed.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun dragSendsAreThrottledAndReleaseSendsAtOnce() {
-        val v = vm(throttleMs = 300).refreshed()
-        onVm { v.onBrightnessDrag(10) }
-        waitFor("first PUT") { putTimes.size == 1 }
-        onVm { v.onBrightnessDrag(20) }
-        waitFor("second PUT") { putTimes.size == 2 }
-        assertTrue("sends only ${putTimes[1] - putTimes[0]} ms apart", putTimes[1] - putTimes[0] >= 250)
-        waitFor("second save done") { putsInFlight.get() == 0 && clockJson!!.contains(""""brightness":20""") }
-        Thread.sleep(400) // the sender has gone idle
+        val scheduler = TestCoroutineScheduler()
+        val api = DisplayApi(DisplayApi.baseUrl("${server.hostName}:${server.port}"), "k", OkHttpClient())
+        val v = ClockViewModel({ api }, StandardTestDispatcher(scheduler), { scheduler.currentTime }, 300).also { created += it }
+        fun pumpUntil(what: String, cond: () -> Boolean) {
+            val end = System.currentTimeMillis() + 5000
+            while (!cond() && System.currentTimeMillis() < end) { scheduler.runCurrent(); Thread.sleep(2) }
+            assertTrue(what, cond())
+        }
+        fun pumpFor(realMs: Long) {
+            val end = System.currentTimeMillis() + realMs
+            while (System.currentTimeMillis() < end) { scheduler.runCurrent(); Thread.sleep(2) }
+        }
+        v.refresh()
+        pumpUntil("refreshed") { v.ui.value != null }
+
+        v.onBrightnessDrag(10)
+        pumpUntil("first PUT") { putsSeen.get() == 1 }
+        val firstAt = scheduler.currentTime
+        pumpUntil("first save done") { clockJson!!.contains(""""brightness":10""") && putsInFlight.get() == 0 }
+        v.onBrightnessDrag(20)
+        pumpFor(300) // real time passes, virtual time does not: the throttle must still be holding the send
+        assertEquals("sent before the throttle allowed", 1, putsSeen.get())
+        scheduler.advanceTimeBy(299)
+        pumpFor(100)
+        assertEquals("sent 1 ms early", 1, putsSeen.get())
+        scheduler.advanceTimeBy(1)
+        pumpUntil("second PUT") { putsSeen.get() == 2 }
+        assertTrue("sends only ${scheduler.currentTime - firstAt} ms apart", scheduler.currentTime - firstAt >= 300)
+        pumpUntil("second save done") { clockJson!!.contains(""""brightness":20""") && putsInFlight.get() == 0 }
+
         // hold the next PUT, drag on, release: the newest value goes out as soon as the held one returns
+        scheduler.advanceTimeBy(300) // the sender has gone idle and the throttle window is over
+        scheduler.runCurrent()
         val gate = CountDownLatch(1)
         firstPutGate = gate
         putsSeen.set(0)
-        onVm { v.onBrightnessDrag(30) }
-        waitFor("third PUT in flight") { putsInFlight.get() == 1 }
-        onVm { v.onBrightnessDrag(40); v.onBrightnessRelease() }
-        val released = System.nanoTime() / 1_000_000
+        v.onBrightnessDrag(30)
+        pumpUntil("third PUT in flight") { putsInFlight.get() == 1 }
+        v.onBrightnessDrag(40)
+        v.onBrightnessRelease()
+        val releasedAt = scheduler.currentTime
         gate.countDown()
-        waitFor("fourth PUT") { putTimes.size == 4 }
-        assertTrue("release waited ${putTimes[3] - released} ms", putTimes[3] - released < 250)
+        pumpUntil("fourth PUT, with no virtual time passing") { puts().size == 4 }
+        assertEquals("release waited for the throttle", releasedAt, scheduler.currentTime)
         assertTrue(puts().last().body.readUtf8().contains(""""brightness":40"""))
         assertEquals(4, puts().size)
     }

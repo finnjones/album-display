@@ -162,7 +162,7 @@ class ClockViewModel(
     }
 
     /**
-     * Reads the display's settings, changes only [field] of `clock`, writes them back, then asks for a preview. While a
+     * Reads the display's settings, changes only [field] of `clock`, writes them back, then asks for a preview (not when the change switches the clock off). While a
      * newer change to the same field is queued the control is left alone; when the last one finishes the control shows
      * what the display has (the saved value, or the last known saved value on failure, with the message). A display
      * with no clock (older firmware) gets nothing sent: the card goes away.
@@ -189,7 +189,7 @@ class ClockViewModel(
         }
     }
 
-    /** true: saved (and a preview asked for); false: failed; null: the display has no clock. */
+    /** true: saved (and a preview asked for, unless the clock was switched off); false: failed; null: the display has no clock. */
     private suspend fun trySave(change: (ClockSettings) -> ClockSettings): Boolean? {
         val api = apiProvider() ?: return false
         val g = api.getSettings() as? ApiResult.Ok ?: return false
@@ -203,7 +203,8 @@ class ClockViewModel(
         val next = change(current)
         if (api.putSettings(g.value.copy(clock = next)) !is ApiResult.Ok) return false
         lastSaved = next
-        api.clockPreview() // a refusal (busy, clock not set) is not an error for the owner
+        // Switching the clock off must not show it: no preview then. A refusal (busy, clock not set) is not an error for the owner.
+        if (!(current.enabled && !next.enabled)) api.clockPreview()
         return true
     }
 }

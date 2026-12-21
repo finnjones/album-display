@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -65,7 +66,7 @@ fun ClockCard(
         SwitchRow(ClockText.TITLE, ui.enabled, onEnabled)
         Text(ClockText.BODY, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             ClockText.FACES.forEach { (wire, name) -> FaceTile(wire, name, wire == ui.face) { onFace(wire) } }
@@ -94,7 +95,7 @@ private fun FaceTile(face: String, name: String, selected: Boolean, onClick: () 
             .heightIn(min = 48.dp)
             .clip(shape)
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
-            .semantics(mergeDescendants = true) { contentDescription = if (selected) "$name, selected" else name }
+            .semantics(mergeDescendants = true) { contentDescription = name }
             .padding(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
