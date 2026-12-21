@@ -62,6 +62,10 @@ class SpotifyLimit {
   // A 429 from api.spotify.com. quota: its body said QUOTA_EXCEEDED. Returns the hold it starts, in s.
   // storedForm() has changed: save it.
   uint32_t on429(int64_t nowMs, int64_t nowEpochS, bool quota, uint32_t retryAfterS);
+  // Development builds only (POST /dev/hold): holds like a plain 429 with this Retry-After (saved, shown, followed by
+  // the ramp), but it is not a real hold: it never escalates, and a later 429 is judged against the last real hold
+  // only. Returns the hold it starts, in s; storedForm() has changed.
+  uint32_t devHold(int64_t nowMs, int64_t nowEpochS, uint32_t retryAfterS);
 
   // ms until anything may be sent to Spotify; 0 when free (saturates below UINT32_MAX).
   uint32_t holdRemainingMs(int64_t nowMs) const;
@@ -86,6 +90,7 @@ class SpotifyLimit {
   };
 
   uint32_t sum(int64_t nowMs, int buckets) const;
+  uint32_t startHold(int64_t nowMs, int64_t nowEpochS, bool quota, uint32_t retryAfterS, bool dev);
   bool held(int64_t nowMs) const { return hasHold_ && nowMs < holdEndMs_; }
   bool slow(int64_t nowMs) const { return hasSlow_ && nowMs < slowUntilMs_; }
   bool ramping(int64_t nowMs) const;
@@ -100,6 +105,11 @@ class SpotifyLimit {
   bool hasLastAt_ = false;
   int64_t lastAtMs_ = 0;
   bool waitingForClock_ = false;  // restored times not yet put on the wall clock
+  // The hold on the timeline came from devHold(); then hasRealEnd_ / realEndMs_ keep the end of the real hold before
+  // it, the one a 429 is judged against. Not saved: after a restart a saved development hold counts as real.
+  bool devHeld_ = false;
+  bool hasRealEnd_ = false;
+  int64_t realEndMs_ = 0;
   uint32_t hits_ = 0;
 
   // Saved record.

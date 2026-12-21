@@ -3,6 +3,8 @@
 #include <ArduinoJson.h>
 #include <stdio.h>
 
+#include "poll_policy.h"
+
 namespace {
 std::string albumKey(std::string_view album, std::string_view artist) {
   return normalizeText(album) + "\n" + normalizeText(artist);
@@ -95,6 +97,8 @@ void PhoneLink::pictureTaken() {
   pictures_++;
 }
 
+void PhoneLink::pictureNotWanted() { wanted_ = false; }
+
 PhoneLinkReadout PhoneLink::readout(int64_t nowMs) const {
   PhoneLinkReadout r;
   r.live = live(nowMs);
@@ -103,4 +107,12 @@ PhoneLinkReadout PhoneLink::readout(int64_t nowMs) const {
   r.messages = messages_;
   r.pictures = pictures_;
   return r;
+}
+
+int64_t PhoneRecheck::afterCheck(int64_t checkStartMs, bool answered, bool coverChanged, uint32_t heldMs,
+                                 int64_t lastRequestMs, uint32_t floorMs) {
+  const bool asked = asked_;
+  asked_ = false;
+  if (!asked || !answered || coverChanged || heldMs > 0) return -1;
+  return notBeforeFloor(checkStartMs + RECHECK_MS, lastRequestMs, floorMs);
 }

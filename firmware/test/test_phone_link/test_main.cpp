@@ -122,6 +122,52 @@ void test_picture_for_an_old_album_is_refused() {
   TEST_ASSERT_EQUAL_UINT32(1, l.readout(T0 + 1000).pictures);
 }
 
+void test_picture_not_wanted_after_a_forced_no() {
+  PhoneLink l;
+  TEST_ASSERT_TRUE(l.onMessage(T0, playing("A"), NEVER) == PhoneAction::SendPicture);
+  l.pictureNotWanted();  // the panel was off: the answer was "no"
+  TEST_ASSERT_FALSE(l.pictureWanted("A", "Artist"));
+  l.pictureTaken();  // nothing was wanted: not counted
+  TEST_ASSERT_EQUAL_UINT32(0, l.readout(T0).pictures);
+  // The next new album that gets "send" is wanted again.
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 1000, playing("B"), NEVER) == PhoneAction::SendPicture);
+  TEST_ASSERT_TRUE(l.pictureWanted("B", "Artist"));
+}
+
+void test_recheck_when_the_phones_check_finds_the_old_cover() {
+  PhoneRecheck r;
+  r.asked();
+  TEST_ASSERT_TRUE(r.pending());
+  // The check went out at T0 and the cover did not change: one re-check 3 s after that request.
+  TEST_ASSERT_EQUAL_INT64(T0 + 3000, r.afterCheck(T0, true, false, 0, T0, 0));
+  TEST_ASSERT_FALSE(r.pending());
+  // The re-check itself finds the old cover again: no second re-check.
+  TEST_ASSERT_EQUAL_INT64(-1, r.afterCheck(T0 + 3000, true, false, 0, T0 + 3000, 0));
+}
+
+void test_no_recheck_when_the_cover_changed_or_not_asked() {
+  PhoneRecheck r;
+  TEST_ASSERT_EQUAL_INT64(-1, r.afterCheck(T0, true, false, 0, T0, 0));  // not the phone's check
+  r.asked();
+  TEST_ASSERT_EQUAL_INT64(-1, r.afterCheck(T0, true, true, 0, T0, 0));  // the new cover came
+  TEST_ASSERT_EQUAL_INT64(-1, r.afterCheck(T0, true, false, 0, T0, 0));  // used up
+  r.asked();
+  TEST_ASSERT_EQUAL_INT64(-1, r.afterCheck(T0, false, false, 0, T0, 0));  // no answer (error, hold, upload)
+  TEST_ASSERT_EQUAL_INT64(-1, r.afterCheck(T0, true, false, 0, T0, 0));
+}
+
+void test_recheck_respects_hold_and_floor() {
+  PhoneRecheck r;
+  r.asked();
+  TEST_ASSERT_EQUAL_INT64(-1, r.afterCheck(T0, true, false, 30000, T0, 60000));  // never during a hold
+  r.asked();
+  // One check a minute (slow, capped, after a hold): the re-check waits for the floor, never sooner.
+  TEST_ASSERT_EQUAL_INT64(T0 + 60000, r.afterCheck(T0, true, false, 0, T0, 60000));
+  r.asked();
+  // A recently-played request after the check counts for the floor.
+  TEST_ASSERT_EQUAL_INT64(T0 + 500 + 30000, r.afterCheck(T0, true, false, 0, T0 + 500, 30000));
+}
+
 void test_readout() {
   PhoneLink l;
   PhoneLinkReadout r = l.readout(T0);
@@ -150,6 +196,10 @@ int main(int, char**) {
   RUN_TEST(test_live_window_lapses_after_10_min);
   RUN_TEST(test_stopped_and_gone_end_the_link);
   RUN_TEST(test_picture_for_an_old_album_is_refused);
+  RUN_TEST(test_picture_not_wanted_after_a_forced_no);
+  RUN_TEST(test_recheck_when_the_phones_check_finds_the_old_cover);
+  RUN_TEST(test_no_recheck_when_the_cover_changed_or_not_asked);
+  RUN_TEST(test_recheck_respects_hold_and_floor);
   RUN_TEST(test_readout);
   return UNITY_END();
 }

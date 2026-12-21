@@ -105,6 +105,48 @@ void test_a_429_long_after_the_last_hold_does_not_escalate() {
   TEST_ASSERT_EQUAL_UINT32(2, l.readout(t).hits);
 }
 
+void test_dev_holds_never_escalate() {
+  SpotifyLimit l;
+  l.restore("", T0);
+  TEST_ASSERT_EQUAL_UINT32(6, l.devHold(T0, E0, 5));
+  TEST_ASSERT_TRUE(l.mode(T0) == LimitMode::Held);
+  TEST_ASSERT_TRUE(l.mode(T0 + 6000) == LimitMode::Ramp);  // it ends like a real one
+  // A second development hold 10 min after the first ended: no 1 h minimum, no slow spell.
+  const int64_t t = T0 + 6000 + 10 * MIN;
+  TEST_ASSERT_EQUAL_UINT32(6, l.devHold(t, epochAt(t), 5));
+  TEST_ASSERT_TRUE(l.mode(t + 6000 + 30 * MIN) == LimitMode::Normal);
+  // A real 429 after them: a development hold is not a real hold, so this does not escalate either.
+  const int64_t u = t + 6000 + 40 * MIN;
+  TEST_ASSERT_EQUAL_UINT32(6, l.on429(u, epochAt(u), false, 5));
+  TEST_ASSERT_TRUE(l.mode(u + 6000 + 30 * MIN) == LimitMode::Normal);
+  // A real 429 within 2 h of that real hold still escalates.
+  const int64_t v = u + 6000 + 50 * MIN;
+  TEST_ASSERT_EQUAL_UINT32(3600, l.on429(v, epochAt(v), false, 5));
+  TEST_ASSERT_TRUE(l.mode(v + HOUR) == LimitMode::Slow);
+}
+
+void test_a_dev_hold_between_two_real_429s_does_not_hide_the_first() {
+  SpotifyLimit l;
+  l.restore("", T0);
+  l.on429(T0, E0, false, 5);
+  const int64_t t = T0 + 6000 + 20 * MIN;
+  TEST_ASSERT_EQUAL_UINT32(121, l.devHold(t, epochAt(t), 120));
+  const int64_t u = T0 + 6000 + 90 * MIN;  // 90 min after the real hold ended
+  TEST_ASSERT_EQUAL_UINT32(3600, l.on429(u, epochAt(u), false, 5));
+  TEST_ASSERT_TRUE(l.mode(u + HOUR) == LimitMode::Slow);
+}
+
+void test_floor_can_be_read_ahead() {
+  // The phone's "Spotify free at" reads the floor at the end of a hold, before that moment comes.
+  SpotifyLimit l;
+  l.restore("", T0);
+  l.count(T0, SpotifyLimit::HOUR_CAP);
+  TEST_ASSERT_EQUAL_UINT32(60000, l.floorMs(T0));               // capped now
+  TEST_ASSERT_EQUAL_UINT32(0, l.floorMs(T0 + HOUR + 10 * MIN));  // those requests have left the last hour by then
+  const uint32_t s = l.on429(T0, E0, false, 100);
+  TEST_ASSERT_EQUAL_UINT32(60000, l.floorMs(T0 + (int64_t)s * 1000));  // the ramp's first 10 min
+}
+
 void test_hour_cap() {
   SpotifyLimit l;
   l.restore("", T0);
@@ -290,6 +332,9 @@ int main() {
   RUN_TEST(test_plain_rate_limit_adds_a_second);
   RUN_TEST(test_a_second_429_within_2_h_of_the_end_escalates);
   RUN_TEST(test_a_429_long_after_the_last_hold_does_not_escalate);
+  RUN_TEST(test_dev_holds_never_escalate);
+  RUN_TEST(test_a_dev_hold_between_two_real_429s_does_not_hide_the_first);
+  RUN_TEST(test_floor_can_be_read_ahead);
   RUN_TEST(test_hour_cap);
   RUN_TEST(test_day_cap);
   RUN_TEST(test_counts_survive_a_long_gap_and_saturate);

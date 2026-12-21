@@ -45,6 +45,7 @@ class PhoneLink {
   // A picture is acceptable only for the album last answered with SendPicture and still the phone's latest.
   bool pictureWanted(std::string_view album, std::string_view artist) const;
   void pictureTaken();  // counts it; no more wanted until the next SendPicture
+  void pictureNotWanted();  // the answer was forced to "no" (panel off): no picture is wanted until the next SendPicture
   PhoneLinkReadout readout(int64_t nowMs) const;
 
  private:
@@ -56,4 +57,24 @@ class PhoneLink {
   std::string key_;  // the phone's latest album+artist key while linked
   bool wanted_ = false;
   uint32_t messages_ = 0, pictures_ = 0;
+};
+
+// A check the phone asked for may still find the old song: the phone saw the album change before Spotify's Web API
+// did. If that check's answer leaves the shown cover unchanged, one re-check goes out RECHECK_MS after that check's
+// request went out, never during a hold and never sooner than the limit keeper's floor. At most one re-check per
+// check the phone asked for; the re-check itself is an ordinary check.
+class PhoneRecheck {
+ public:
+  static constexpr uint32_t RECHECK_MS = 3000;
+
+  void asked() { asked_ = true; }  // the next check is the phone's
+  bool pending() const { return asked_; }
+  // After every check cycle. checkStartMs: when its currently-playing request went out. answered: it got a
+  // currently-playing answer. coverChanged: the shown cover id changed during the cycle. heldMs: the limit keeper's
+  // hold left now. lastRequestMs, floorMs: as for notBeforeFloor. Returns when the re-check may go out, or -1 for none.
+  int64_t afterCheck(int64_t checkStartMs, bool answered, bool coverChanged, uint32_t heldMs, int64_t lastRequestMs,
+                     uint32_t floorMs);
+
+ private:
+  bool asked_ = false;
 };

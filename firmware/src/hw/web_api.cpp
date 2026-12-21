@@ -406,7 +406,10 @@ void handleNowPlaying() {
     // Always taken, so the album and the live window stay right; with the panel off nothing is fetched.
     action = gState->phone.onMessage(nowMs64(), msg, gState->spotifyFreeAtMs);
     const bool on = gState->lastPower.on || setup_show_hw::forcesOn();
-    if (!on) action = PhoneAction::Nothing;
+    if (!on) {  // the answer is "no", so no picture may be wanted either
+      action = PhoneAction::Nothing;
+      gState->phone.pictureNotWanted();
+    }
     if (action == PhoneAction::CheckNow) gState->phoneCheckPending = true;
   }
   if (action == PhoneAction::CheckNow) wakeWorker(*gState);

@@ -14,6 +14,7 @@
 #include "core/cover_url.h"
 #include "core/display_policy.h"
 #include "core/image.h"
+#include "core/phone_link.h"
 #include "core/poll_policy.h"
 #include "core/poll_schedule.h"
 #include "core/spotify_limit.h"
@@ -75,6 +76,8 @@ PollSchedule gSchedule;  // when to check next while all is well
 SpotifyLimit gLimit;     // Spotify's holds, the ramp after them, and the hourly / daily caps
 uint32_t gApiCounted = 0;  // SpotifyService::apiRequests() already passed to gLimit
 bool gChecked = false;     // the last cycle got a currently-playing answer
+int64_t gCheckStartMs = -1;  // when the last cycle's currently-playing request went out
+PhoneRecheck gPhoneRecheck;  // one re-check when the phone's check still finds the old cover
 
 #if HOLD_SPOTIFY_CONNECTION
 std::atomic<bool> gShowRunning{false};  // set by the main loop; read on every pass (each at most 1 s apart)
@@ -403,6 +406,7 @@ void cycle() {
   }
   const int64_t start = nowMs64();
   gLastRequestMs = start;
+  gCheckStartMs = start;
   PollResult r = gSpotify->pollNowPlaying(millis());
   const int64_t end = nowMs64();
   countApi();
@@ -447,7 +451,7 @@ void applyRequests() {
 
 #ifdef DEV_LOG_KEY
   if (devHoldS > 0) {  // development builds: act as if Spotify had answered 429 with this Retry-After
-    gLimit.on429(nowMs64(), epochS(), false, devHoldS);
+    gLimit.devHold(nowMs64(), epochS(), devHoldS);
     saveLimit();
     Serial.printf("spotify: dev hold %u s\n", (unsigned)devHoldS);
   }
@@ -485,9 +489,15 @@ void waitMs(uint32_t ms) { ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(ms)); }
 
 // When a Spotify check could go out at the earliest, for the answer to the phone's messages and for a check the
 // phone asks for (which never shortens an error backoff or the limit keeper's floor). ready: the task may poll
-// (online, linked, panel on, no hold, no OTA upload). backoff: nextPollAt is an error backoff.
+// (online, linked, panel on, no hold, no OTA upload). heldMs: while not ready only, the hold left (0: not held, or
+// not ready for another reason: never). backoff: nextPollAt is an error backoff. During a hold the floor is read at
+// the hold's end (the ramp's one a minute), counted from the last request.
 int64_t spotifyFreeAt(int64_t now, bool ready, uint32_t heldMs, bool backoff, int64_t nextPollAt) {
-  if (!ready) return heldMs > 0 ? now + (int64_t)heldMs : INT64_MAX;
+  if (!ready) {
+    if (heldMs == 0) return INT64_MAX;
+    const int64_t end = now + (int64_t)heldMs;
+    return notBeforeFloor(end, gLastRequestMs, gLimit.floorMs(end));
+  }
   if (backoff) return nextPollAt;
   return notBeforeFloor(now, gLastRequestMs, gLimit.floorMs(now));
 }
@@ -523,6 +533,7 @@ void taskMain(void*) {
   int64_t nextPollAt = 0;
   bool inBackoff = false;     // nextPollAt came from errorBackoffMs
   bool phoneWasLive = false;  // the phone link was live on the last pass
+  bool recheckDue = false;    // the next check is the re-check after the phone's check (for the log)
 
   bool otaPaused = false;
   for (;;) {
@@ -587,6 +598,7 @@ void taskMain(void*) {
       const bool ready = online && linked && on && heldMs == 0;
       if (!ready) {
         publishFreeAt(spotifyFreeAt(nowMs64(), false, online && linked && on ? heldMs : 0, false, 0));
+        gPhoneRecheck = PhoneRecheck();  // like a pending phone check: becoming ready checks at once anyway
         phoneWasLive = phoneLive;
         gTransport.closeHeld();
         wasReady = false;
@@ -622,6 +634,7 @@ void taskMain(void*) {
       phoneWasLive = phoneLive;
       if (phoneCheck) {
         if (freeAt < nextPollAt) nextPollAt = freeAt;
+        gPhoneRecheck.asked();
         Serial.printf("spotify: the phone has a new album; next check in %u ms\n",
                       (unsigned)(nextPollAt > now ? nextPollAt - now : 0));
       }
@@ -632,6 +645,10 @@ void taskMain(void*) {
         continue;
       }
 
+      // While the cycle runs, the phone is answered as if its request had already gone out (the floor counts from
+      // it); the next pass publishes the real value.
+      publishFreeAt(notBeforeFloor(now, now, gLimit.floorMs(now)));
+      const std::string shownBefore = gShownId;
       cycle();
       publishLink();
       // A show or an upload that began during this poll: do not keep the session through the wait below.
@@ -669,6 +686,29 @@ void taskMain(void*) {
         nextPollAt = after + PollSchedule::PLAYING_MS;  // no answer and no error: an update began, or a hold
         why = "none";
       }
+      // The phone's check still found the old cover (Spotify had not caught up): one re-check 3 s after it went out.
+      const bool phoneAsked = gPhoneRecheck.pending();
+      const int64_t recheckAt = gPhoneRecheck.afterCheck(gCheckStartMs, gChecked, gShownId != shownBefore,
+                                                         gLimit.holdRemainingMs(after), gLastRequestMs,
+                                                         gLimit.floorMs(after));
+      if (recheckAt >= 0 && recheckAt < nextPollAt) {
+        nextPollAt = recheckAt;
+        why = "phone re-check";
+      }
+      if (recheckDue && gChecked) {
+        Serial.printf("spotify: the phone's re-check found %s %s\n",
+                      gShownId != shownBefore ? "the new cover" : "the old cover again", gShownId.c_str());
+      }
+      recheckDue = false;
+      if (phoneAsked && gChecked) {
+        if (gShownId != shownBefore) {
+          Serial.printf("spotify: the phone's check found the new cover %s\n", gShownId.c_str());
+        } else {
+          Serial.printf("spotify: the phone's check found the old cover %s; %s\n", gShownId.c_str(),
+                        recheckAt >= 0 ? "one re-check" : "no re-check during a hold");
+        }
+      }
+      if (recheckAt >= 0 && nextPollAt == recheckAt) recheckDue = true;
       nextPollAt = notBeforeFloor(nextPollAt, gLastRequestMs, gLimit.floorMs(after));
       if (nextPollAt < after + (int64_t)MIN_GAP_MS) nextPollAt = after + MIN_GAP_MS;
       Serial.printf("spotify: %s, errors %u, next check in %u ms (%s) | %s, %u last hour, %u last day | stack free "
