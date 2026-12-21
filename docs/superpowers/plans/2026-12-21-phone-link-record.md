@@ -71,3 +71,11 @@ Ruling: Spotify's album name is compared after all (the design avoids it, as spe
 Ruling: the app's follow-ups replace its single 503 retry; they never cause a Spotify request by themselves beyond what the display's limit keeper allows.
 Review (one commit, With fixes), fixed: a re-check no longer settles an album waiting for the phone's picture; going back to an album confirms it again; a Spotify cover that cannot be shown asks for the phone's picture; a late cover no longer replaces an unsent message; two stale answers in a row get one more check.
 Parked: `albumIs` compares album names only (Spotify's artist is not parsed), so two albums with the same name can be confused until the next backup check.
+
+## Release 12: covers from the phone while skipping (asked for by the owner)
+
+The owner: quick skips should take the cover from the phone; ordinary listening keeps using Spotify.
+Ruling: a skip is a song change within 15 s of the song change before. The first skip after a quiet spell looks like a song's end, so it still goes to Spotify. Decided on the display (the app is unchanged).
+Ruling (changed after the review): one Spotify check 20 s after the last skip. Spotify's app may still hold the previous album's art when it already names the new album; not seen, not ruled out. The check limits such a wrong cover to about 20 s for one request per burst of skips.
+Ruling (review): changes within 1.5 s of a song change are parts of it, so a title and an album arriving apart are not a skip.
+Ruling: for 15 s after a change whose cover comes from the phone, a Spotify answer for another album is not shown (a check that was already under way). Cost if wrong: none lasting, the next check shows it.

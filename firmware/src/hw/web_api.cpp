@@ -390,7 +390,7 @@ void handleUpdate() {
 }
 
 // The phone app reports Spotify's track. The web task only records it; the Spotify task acts on it. The answer says
-// whether the display wants the album picture from the phone (Spotify cannot be asked within 5 s).
+// whether the display wants the album picture from the phone (skipping, or Spotify cannot be asked within 5 s).
 void handleNowPlaying() {
   if (!authorized()) return;
   std::string body;
@@ -411,6 +411,7 @@ void handleNowPlaying() {
       gState->phone.pictureNotWanted();
     }
     if (action == PhoneAction::CheckNow) gState->phoneCheckPending = true;
+    if (action == PhoneAction::SendPicture) gState->phoneCheckPending = false;  // a check for the album before it
   }
   if (action == PhoneAction::CheckNow) wakeWorker(*gState);
   sendJson(200, action == PhoneAction::SendPicture ? "{\"cover\":\"send\"}" : "{\"cover\":\"no\"}");

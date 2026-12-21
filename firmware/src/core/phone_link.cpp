@@ -3,6 +3,8 @@
 #include <ArduinoJson.h>
 #include <stdio.h>
 
+#include <utility>
+
 #include "poll_policy.h"
 
 namespace {
@@ -64,25 +66,40 @@ PhoneAction PhoneLink::onMessage(int64_t nowMs, const PhoneMessage& m, int64_t s
   lastMsgMs_ = nowMs;
   if (m.state == PhoneState::Stopped || m.state == PhoneState::Gone) {
     linked_ = false;
+    skipCheck_ = false;
     cover_ = Cover::Settled;
     key_.clear();
     return PhoneAction::Nothing;
   }
   const bool wasLive = live(nowMs);
-  const std::string key = albumKey(m.album, m.artist);
+  std::string key = albumKey(m.album, m.artist);
   const bool same = wasLive && key == key_;
+  std::string song = key + "\n" + normalizeText(m.title);
+  if (song != song_) {
+    const bool first = song_.empty();
+    const int64_t gap = nowMs - songAtMs_;
+    song_ = std::move(song);
+    if (first || gap >= PARTS_MS) {
+      skip_ = !first && gap < SKIP_MS;
+      songAtMs_ = nowMs;
+    }
+  }
   linked_ = true;
   liveAtMs_ = nowMs;
   state_ = m.state;
-  key_ = key;
+  key_ = std::move(key);
   if (same && cover_ == Cover::Settled) return PhoneAction::Nothing;
   if (same && cover_ == Cover::Checking && nowMs - checkAtMs_ < CHECK_MS) return PhoneAction::Nothing;
   if (!same) {
     otherAnswers_ = 0;
     spotifyFailed_ = false;
+    albumAtMs_ = nowMs;
   }
   ask_++;
-  if (!spotifyFailed_ && spotifyFreeAtMs - nowMs <= SOON_MS) {
+  const bool skipping = skip_ && nowMs - songAtMs_ < SKIP_MS;
+  if (skipping) skipCheck_ = true;
+  fromPhone_ = skipping || spotifyFailed_ || spotifyFreeAtMs - nowMs > SOON_MS;
+  if (!fromPhone_) {
     cover_ = Cover::Checking;
     checkAtMs_ = nowMs;
     return PhoneAction::CheckNow;
@@ -126,13 +143,29 @@ bool PhoneLink::albumIs(std::string_view album) const {
 }
 
 void PhoneLink::albumShown(std::string_view album) {
-  if (albumIs(album)) cover_ = Cover::Settled;
+  if (!albumIs(album)) return;
+  cover_ = Cover::Settled;
+  skipCheck_ = false;
 }
 
 void PhoneLink::spotifyCoverFailed(std::string_view album) {
   if (!albumIs(album) || cover_ == Cover::Settled) return;
   cover_ = Cover::Picture;
   spotifyFailed_ = true;
+}
+
+bool PhoneLink::fromPhone(int64_t nowMs) const { return linked_ && fromPhone_ && nowMs - albumAtMs_ < SKIP_MS; }
+
+bool PhoneLink::lateAnswer(int64_t nowMs, std::string_view album) const {
+  return fromPhone(nowMs) && !albumIs(album);
+}
+
+int64_t PhoneLink::skipCheckAtMs() const { return linked_ && skipCheck_ ? songAtMs_ + SKIP_CHECK_MS : -1; }
+
+bool PhoneLink::checkStarted(int64_t nowMs) {
+  if (!skipCheck_ || nowMs < songAtMs_ + SKIP_CHECK_MS) return false;
+  skipCheck_ = false;
+  return true;
 }
 
 PhoneLinkReadout PhoneLink::readout(int64_t nowMs) const {

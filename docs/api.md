@@ -205,6 +205,12 @@ fields may be left out. Reply `200 {"cover":"send"}` when the display wants the 
   phone's picture even if Spotify could be asked.
   Once the link has ended (10 quiet minutes, `stopped` or `gone`), the next `playing` or `paused` message counts as
   a new album, even for the same album.
+- Skipping (release 12): a song change (album, artist or title) less than 15,000 ms after the song change before it.
+  A new album then gets `{"cover":"send"}` even when Spotify could be asked, so its cover comes from the phone. The
+  first change after a quieter spell is not a skip, and changes within 1,500 ms of a song change count as parts of it.
+  After those 15,000 ms a cover still missing falls to the rules below. One Spotify check 20,000 ms after the last
+  skip (within the limits, as always; with the same one re-check as below) puts Spotify's original up. For
+  15,000 ms after such a change, a Spotify answer for another album than the phone's is not shown.
 - A different album, and a Spotify check can go out within 5 s (the earliest allowed moment, counting a hold, an
   error backoff and the limit keeper's floor, is at most 5 s away): the display checks Spotify as soon as that is
   allowed, and answers `{"cover":"no"}`. The cover comes from Spotify as usual. Such a check is counted by the limit
