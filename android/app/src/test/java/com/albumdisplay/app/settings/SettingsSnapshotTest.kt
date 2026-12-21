@@ -62,10 +62,12 @@ class SettingsSnapshotTest {
         developer: Boolean = false,
         health: List<HealthLine> = emptyList(),
         phoneLink: PhoneLinkUi? = null,
+        clock: ClockUi? = null,
     ) = BackWithBar({}) {
         SettingsContent(
             ui, info, developer, health, updates, now, confirm, ui.busy, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
             phoneLink = phoneLink,
+            clock = clock,
         )
     }
 
@@ -90,6 +92,14 @@ class SettingsSnapshotTest {
         paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(screenHeight = 4200))
         paparazzi.snapshot {
             VinylTheme(dark = dark) { Screen(linked, info, upToDate, phoneLink = card) }
+        }
+    }
+
+    /** A tall screen, so the Clock card between the notice and the Re-link card is in the picture. */
+    private fun clockShot(dark: Boolean, card: ClockUi) {
+        paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(screenHeight = 4200))
+        paparazzi.snapshot {
+            VinylTheme(dark = dark) { Screen(linked, info, upToDate, clock = card) }
         }
     }
 
@@ -121,4 +131,10 @@ class SettingsSnapshotTest {
     @Test fun phoneLinkNeedsAccessLight() = phone(false, PhoneLinkUi(PhoneLinkStatus.NeedsAccess, batteryOptimised = true))
     @Test fun phoneLinkWorkingLight() = phone(false, PhoneLinkUi(PhoneLinkStatus.Working(now - 12_000), batteryOptimised = false))
     @Test fun phoneLinkWorkingBatteryDark() = phone(true, PhoneLinkUi(PhoneLinkStatus.Working(now - 12_000), batteryOptimised = true))
+
+    private val clockOn = ClockUi(true, "tape", 30, true)
+    @Test fun clockOffLight() = clockShot(false, ClockUi(false, "flip", 8, false))
+    @Test fun clockOnLight() = clockShot(false, clockOn)
+    @Test fun clockOnDark() = clockShot(true, clockOn)
+    @Test fun clockErrorLight() = clockShot(false, clockOn.copy(error = SettingsMessages.UNREACHABLE))
 }
