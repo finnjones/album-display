@@ -45,6 +45,8 @@
 <script>
 (function () {
   'use strict';
+  // FACES-BEGIN
+  // Everything down to FACES-END also runs under Node (tools/gen_clock_golden.js): keep document, window and Date out of it.
   var N = 64, S = 6, TAU = Math.PI * 2;
   var CREAM = [243, 230, 204], ORANGE = [217, 98, 43], MUSTARD = [224, 165, 38], TEAL = [111, 179, 170];
   var BROWN = [74, 44, 23], BROWN2 = [122, 74, 34];
@@ -173,18 +175,20 @@
   }
 
   // ---- time
-  var h12 = true, offset = 0;
-  function digitsOf(d) {
-    var h = d.getHours(), m = d.getMinutes();
-    if (h12) { h = h % 12; if (h === 0) h = 12; }
-    return [h12 && h < 10 ? -1 : Math.floor(h / 10), h % 10, Math.floor(m / 10), m % 10];
+  function digitsOf(hour, minute, hour24) {
+    var h = hour;
+    if (!hour24) { h = h % 12; if (h === 0) h = 12; }
+    return [!hour24 && h < 10 ? -1 : Math.floor(h / 10), h % 10, Math.floor(minute / 10), minute % 10];
   }
-  function makeCtx(vt) {
-    var d = new Date(vt), p = new Date(vt - 60000);
-    var sm = d.getSeconds() + d.getMilliseconds() / 1000;
-    var sh = d.getMinutes() * 60 + sm;
-    return { vt: vt, d: d, sm: sm, sh: sh, frac: sm % 1, digs: digitsOf(d), pdigs: digitsOf(p), pm: d.getHours() >= 12,
-             sideSec: (d.getHours() % 12) * 3600 + sh, day: DAYS[d.getDay()] + ' ' + d.getDate() };
+  // f = {hour, minute, second, ms, weekday (0 = Sunday), day}. A frame depends on these fields and hour24 alone.
+  function ctxFromFields(f, hour24) {
+    var sm = f.second + f.ms / 1000, sh = f.minute * 60 + sm;
+    var pmin = f.minute - 1, phour = f.hour;   // the minute before: wraps the hour, and the day's 24 hours
+    if (pmin < 0) { pmin = 59; phour = (f.hour + 23) % 24; }
+    return { hour: f.hour, minute: f.minute, h12: !hour24, sm: sm, sh: sh, frac: sm % 1,
+             dayMs: f.hour * 3600000 + f.minute * 60000 + f.second * 1000 + f.ms,
+             digs: digitsOf(f.hour, f.minute, hour24), pdigs: digitsOf(phour, pmin, hour24), pm: f.hour >= 12,
+             sideSec: (f.hour % 12) * 3600 + sh, day: DAYS[f.weekday] + ' ' + f.day };
   }
   // Pixels to shift left so a time whose first digit is blank sits in the middle (pitch = digit width + gap).
   // It eases across when the hour gains or loses its first digit.
@@ -240,7 +244,7 @@
   function faceFlip(fb, c) {
     var X = [1, 16, 34, 49], y0 = 17, i;
     text(fb, c.day, 2, 5, sc(CREAM, 0.55));
-    var tag = h12 ? (c.pm ? 'PM' : 'AM') : '';
+    var tag = c.h12 ? (c.pm ? 'PM' : 'AM') : '';
     text(fb, tag, 62 - textW(tag), 5, sc(MUSTARD, 0.85));
     for (i = 0; i < 4; i++) drawFlap(fb, X[i], y0, c.pdigs[i], c.digs[i], change(c, i, 0.5, 0.09));
     var blink = 0.3 + 0.7 * Math.exp(-3 * c.frac);
@@ -286,8 +290,8 @@
       if (h % 3 === 0) disc(fb, C + 30 * Math.sin(ah), C - 30 * Math.cos(ah), 1.0, MUSTARD);
       else disc(fb, C + 30 * Math.sin(ah), C - 30 * Math.cos(ah), 0.55, sc(CREAM, 0.6));
     }
-    var mEff = c.d.getMinutes() + (c.sm < 0.6 ? backOut(c.sm / 0.6) - 1 : 0);
-    var am = mEff / 60 * TAU - Math.PI / 2, ahr = ((c.d.getHours() % 12) + mEff / 60) / 12 * TAU - Math.PI / 2;
+    var mEff = c.minute + (c.sm < 0.6 ? backOut(c.sm / 0.6) - 1 : 0);
+    var am = mEff / 60 * TAU - Math.PI / 2, ahr = ((c.hour % 12) + mEff / 60) / 12 * TAU - Math.PI / 2;
     function hand(ang, r0, r1, w, col) {
       var ux = Math.cos(ang), uy = Math.sin(ang);
       line(fb, C + ux * (r0 - 0.5), C + uy * (r0 - 0.5), C + ux * (r1 + 0.7), C + uy * (r1 + 0.7), w + 2, [0, 0, 0], 0.8);
@@ -360,7 +364,7 @@
       rect(fb, 2 + i, tall ? 12 : 13, 1, tall ? 4 : 3, sc(MUSTARD, tall ? 0.95 : 0.55));
     }
     text(fb, '0', 1, 5, MUSTARD); text(fb, '15', 14, 5, MUSTARD); text(fb, '30', 29, 5, MUSTARD);
-    if (h12) { text(fb, '45', 43, 5, MUSTARD); text(fb, c.pm ? 'PM' : 'AM', 55, 5, ORANGE); }
+    if (c.h12) { text(fb, '45', 43, 5, MUSTARD); text(fb, c.pm ? 'PM' : 'AM', 55, 5, ORANGE); }
     else text(fb, '45', 44, 5, MUSTARD);
     for (y = 3; y <= 16; y++) for (x = Math.floor(nx) - 3; x <= Math.ceil(nx) + 3; x++) {
       var dxn = Math.abs(x - nx);
@@ -384,7 +388,7 @@
     rect(fb, 31, 27, 2, 2, VFD, cb); rect(fb, 31, 33, 2, 2, VFD, cb);
     // two meters, kicking on alternate half seconds
     function kick(f) { return Math.exp(-4 * f) * (1 - Math.exp(-40 * f)); }
-    var lv = [0.3 + 0.45 * kick(c.frac) + 0.04 * Math.sin(c.vt / 700), 0.26 + 0.36 * kick((c.frac + 0.5) % 1) + 0.04 * Math.sin(c.vt / 900)];
+    var lv = [0.3 + 0.45 * kick(c.frac) + 0.04 * Math.sin(c.dayMs / 700), 0.26 + 0.36 * kick((c.frac + 0.5) % 1) + 0.04 * Math.sin(c.dayMs / 900)];
     for (var m = 0; m < 2; m++) {
       var x0 = m ? 34 : 3, cx = x0 + 13, cy = 62;
       rrect(fb, x0, 43, 27, 18, sc(MUSTARD, 0.07), sc(BROWN2, 0.7));
@@ -402,7 +406,7 @@
   // 5. SUNSET: seventies stripes rolling out from the horizon
   function faceSunset(fb, c) {
     var C = 31.5, CY = 67, x, y, cols = [ORANGE, MUSTARD, TEAL, BROWN2];
-    var flow = c.vt / 1000 * 1.2, lift = 1 + 0.5 * Math.exp(-3 * c.sm);
+    var flow = c.dayMs / 1000 * 1.2, lift = 1 + 0.5 * Math.exp(-3 * c.sm);
     for (y = 28; y < N; y++) for (x = 0; x < N; x++) {
       var r = Math.hypot(x - C, y - CY);
       if (r < 8 || r > 37.5) continue;
@@ -435,6 +439,9 @@
     { name: 'Hi-fi', draw: faceHifi, text: 'A receiver. The red needle crosses the tuner dial once an hour and sweeps back; the band label reads AM or PM; the two meters tick the seconds.' },
     { name: 'Sunset', draw: faceSunset, text: 'Seventies stripes roll out from the horizon and swell on the minute; a spark crosses the sky once a minute; the digits roll over.' }
   ];
+  // FACES-END
+
+  var h12 = true, offset = 0;
 
   // ---- screen: LED dots with a little glow
   var maskCv = document.createElement('canvas');
@@ -463,7 +470,9 @@
   });
 
   function frame() {
-    var vt = frozen !== null ? frozen : Date.now() + offset, c = makeCtx(vt), gain = bri.value / 100;
+    var vt = frozen !== null ? frozen : Date.now() + offset, d = new Date(vt), gain = bri.value / 100;
+    var c = ctxFromFields({ hour: d.getHours(), minute: d.getMinutes(), second: d.getSeconds(), ms: d.getMilliseconds(),
+                            weekday: d.getDay(), day: d.getDate() }, !h12);
     FACES.forEach(function (f) {
       f.fb.fill(0);
       f.draw(f.fb, c);
@@ -481,7 +490,7 @@
       g.imageSmoothingEnabled = true;
       g.drawImage(f.small, 0, 0, W, W);
     });
-    document.getElementById('vt').textContent = c.d.toLocaleTimeString();
+    document.getElementById('vt').textContent = d.toLocaleTimeString();
     requestAnimationFrame(frame);
   }
 
