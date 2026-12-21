@@ -77,8 +77,12 @@ PhoneAction PhoneLink::onMessage(int64_t nowMs, const PhoneMessage& m, int64_t s
   key_ = key;
   if (same && cover_ == Cover::Settled) return PhoneAction::Nothing;
   if (same && cover_ == Cover::Checking && nowMs - checkAtMs_ < CHECK_MS) return PhoneAction::Nothing;
+  if (!same) {
+    otherAnswers_ = 0;
+    spotifyFailed_ = false;
+  }
   ask_++;
-  if (spotifyFreeAtMs - nowMs <= SOON_MS) {
+  if (!spotifyFailed_ && spotifyFreeAtMs - nowMs <= SOON_MS) {
     cover_ = Cover::Checking;
     checkAtMs_ = nowMs;
     return PhoneAction::CheckNow;
@@ -113,7 +117,8 @@ void PhoneLink::pictureNotWanted() {
 }
 
 void PhoneLink::checkAnswered(uint32_t ask) {
-  if (ask == ask_) cover_ = Cover::Settled;
+  if (ask != ask_ || cover_ != Cover::Checking) return;
+  cover_ = ++otherAnswers_ >= 2 ? Cover::Settled : Cover::Open;
 }
 
 bool PhoneLink::albumIs(std::string_view album) const {
@@ -122,6 +127,12 @@ bool PhoneLink::albumIs(std::string_view album) const {
 
 void PhoneLink::albumShown(std::string_view album) {
   if (albumIs(album)) cover_ = Cover::Settled;
+}
+
+void PhoneLink::spotifyCoverFailed(std::string_view album) {
+  if (!albumIs(album) || cover_ == Cover::Settled) return;
+  cover_ = Cover::Picture;
+  spotifyFailed_ = true;
 }
 
 PhoneLinkReadout PhoneLink::readout(int64_t nowMs) const {

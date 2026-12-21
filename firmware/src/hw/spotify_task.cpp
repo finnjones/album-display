@@ -673,6 +673,7 @@ void taskMain(void*) {
         backupMs = gS->phone.backupMs(after);
         current = gChecked && gS->phone.albumIs(gAnswerAlbum);
         if (current && gAnswerShown) gS->phone.albumShown(gAnswerAlbum);
+        if (current && !gAnswerShown) gS->phone.spotifyCoverFailed(gAnswerAlbum);
       }
       const char* why;
       inBackoff = false;
@@ -713,7 +714,7 @@ void taskMain(void*) {
       if (recheckDue && gChecked) {
         Serial.printf("spotify: the phone's re-check found %s %s\n",
                       current ? "the new cover" : "another album again", gShownId.c_str());
-        // Two answers are enough: the names may simply differ. The backup checks go on.
+        // At most one more check for this album: the names may simply differ. The backup checks go on.
         if (!phoneAsked) {
           StateLock lock(*gS);
           gS->phone.checkAnswered(ask);

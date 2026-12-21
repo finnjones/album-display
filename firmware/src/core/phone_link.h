@@ -52,9 +52,12 @@ class PhoneLink {
   // Which ask is the latest; read before a check and handed to checkAnswered, so an answer never settles an album the
   // phone reported after that check began.
   uint32_t ask() const { return ask_; }
-  void checkAnswered(uint32_t ask);            // Spotify answered the check (and its re-check): the album is settled
+  // Spotify answered the check and its re-check for another album: ask once more at the next message; the second time
+  // the names simply differ and the album is settled. An album waiting for the phone's picture goes on waiting.
+  void checkAnswered(uint32_t ask);
   bool albumIs(std::string_view album) const;  // the phone's latest album, by name, while linked
   void albumShown(std::string_view album);     // Spotify's answer for this album is on the panel: settled if the phone's
+  void spotifyCoverFailed(std::string_view album);  // it is not (download, decode): the phone's picture from now on
   PhoneLinkReadout readout(int64_t nowMs) const;
 
  private:
@@ -70,6 +73,8 @@ class PhoneLink {
   Cover cover_ = Cover::Settled;
   int64_t checkAtMs_ = 0;  // when Checking began
   uint32_t ask_ = 0;
+  uint8_t otherAnswers_ = 0;    // checkAnswered calls for this album
+  bool spotifyFailed_ = false;  // Spotify's cover for this album could not be shown
   uint32_t messages_ = 0, pictures_ = 0;
 };
 

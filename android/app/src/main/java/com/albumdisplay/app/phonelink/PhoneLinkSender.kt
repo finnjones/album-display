@@ -72,7 +72,8 @@ class PhoneLinkSender(
     private enum class Outcome { Dropped, MessageFailed, PictureFailed, Through }
 
     private val pending = Channel<Item>(Channel.CONFLATED)
-    private var throughKey: String? = null  // the album whose message went through and was confirmed
+    private val lateCovers = Channel<CoverOnly>(Channel.CONFLATED)  // apart, so a cover never replaces a message
+    @Volatile private var throughKey: String? = null  // the album whose message went through and was confirmed
     private var lastLookupMs: Long? = null
     @Volatile private var sentSinceOn = false  // the display took a message since the switch went on
 
@@ -81,9 +82,10 @@ class PhoneLinkSender(
             var next: FollowUp? = null
             while (true) {
                 val waiting = next
-                val item = if (waiting == null) pending.receive() else select<Item> {
+                val item = select<Item> {
                     pending.onReceive { it }
-                    onTimeout(waiting.afterMs) { waiting.item }
+                    lateCovers.onReceive { it }
+                    if (waiting != null) onTimeout(waiting.afterMs) { waiting.item }
                 }
                 next = try {
                     process(item, waiting)
@@ -101,11 +103,14 @@ class PhoneLinkSender(
     fun send(m: PhoneMessage, cover: () -> ByteArray?) = enqueue(Message(m, cover))
 
     /** The picture for [album] / [artist] alone, for a display that asked before the phone had it ([LateCover]). */
-    fun sendCover(album: String, artist: String, cover: () -> ByteArray?) = enqueue(CoverOnly(album, artist, cover))
+    fun sendCover(album: String, artist: String, cover: () -> ByteArray?) {
+        lateCovers.trySend(CoverOnly(album, artist, cover))
+    }
 
     /** The switch went on: from now on, switching off says "gone" only if a message has been taken since. */
     fun switchedOn() {
         sentSinceOn = false
+        throughKey = null
     }
 
     /**
@@ -146,6 +151,7 @@ class PhoneLinkSender(
 
     private fun followUp(m: Message, outcome: Outcome): FollowUp? {
         val playing = m.message.state == "playing"
+        if (m.key != throughKey) throughKey = null
         return when (outcome) {
             Outcome.Dropped -> null
             Outcome.MessageFailed, Outcome.PictureFailed -> {

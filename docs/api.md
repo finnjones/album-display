@@ -196,11 +196,13 @@ fields may be left out. Reply `200 {"cover":"send"}` when the display wants the 
 - An album change is judged against the phone's previous message only (not Spotify's text), comparing album and
   artist with case ignored and leading, trailing and repeated spaces collapsed. While the link is live, the same
   album again, including a skip within it or the same metadata sent twice, is nothing once its cover is settled: no
-  check, `{"cover":"no"}`. Settled means Spotify's answer was for that album and its cover is up, a check the phone
-  asked for and its re-check were both answered, or the phone's picture was taken. Until then every message for the
+  check, `{"cover":"no"}`. Settled means Spotify's answer was for that album and its cover is up, the checks the
+  phone asked for were answered with another album's name four times (two checks, each with its re-check: the names
+  simply differ), or the phone's picture was taken. Until then every message for the
   album is decided afresh by the two rules below (release 12), so a refused or lost picture, or a check that ended in
   a 429, is asked for again. A check under way gets 14,000 ms to answer first. A taken picture that could not be shown
-  opens the album again.
+  opens the album again. When Spotify's own cover for the album does not download or decode, the display asks for the
+  phone's picture even if Spotify could be asked.
   Once the link has ended (10 quiet minutes, `stopped` or `gone`), the next `playing` or `paused` message counts as
   a new album, even for the same album.
 - A different album, and a Spotify check can go out within 5 s (the earliest allowed moment, counting a hold, an
@@ -244,13 +246,13 @@ message for another album, when the phone link is switched off, or after 10 minu
 | `400` | `invalid body` | `Content-Length` missing, not a number or 0 |
 | `401` | `unauthorized` | Wrong or missing `X-Device-Key` |
 | `408` | `too slow` | The whole upload took longer than 5,000 ms |
-| `409` | `not wanted` | The link is not live, or the display did not ask for this album (it is not the one last answered with `send`, the phone has moved on, or its picture was already taken). A second upload for the same album gets this |
+| `409` | `not wanted` | The link is not live, or the display did not ask for this album (it is not the one last answered with `send`, the phone has moved on, its picture was already taken, or Spotify's cover came first). A second upload for the same album gets this |
 | `413` | `too large` | `Content-Length` over 20,480 bytes |
 | `415` | `not a baseline jpeg` | Not a baseline JPEG: the width is read from the file's own header (SOF0 only; progressive and anything else is refused), or the body is not the declared length |
 | `503` | `busy` | The largest free 8-bit block is smaller than the body plus 8,192 bytes, or the buffer could not be reserved |
 
 A refused upload is still read to its declared length before the answer goes out, and a refusal changes nothing on
-the display. If the phone stops sending for 5 s or goes away, there is no answer to read. 
+the display. If the phone stops sending for 5 s or goes away, there is no answer to read.
 
 The app follows up its newest message by sending it again (and the picture, if the answer is `send`), until something
 newer replaces it or the phone link is switched off:

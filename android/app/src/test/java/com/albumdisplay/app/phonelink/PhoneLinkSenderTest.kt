@@ -191,6 +191,24 @@ class PhoneLinkSenderTest {
         assertEquals(4, r.log.size)
     }
 
+    @Test fun coming_back_to_an_album_confirms_it_again() = test { r ->
+        r.sender.send(msg) { jpeg }
+        pass(3_600_000)
+        r.sender.send(msg.copy(album = "B", title = "B")) { jpeg }
+        runCurrent()
+        r.log.clear()
+        r.sender.send(msg) { jpeg }
+        pass(3_600_000)
+        assertEquals(List(3) { "old nowPlaying Song" }, r.log)
+    }
+
+    @Test fun a_late_cover_never_replaces_a_message_not_yet_started() = test { r ->
+        r.sender.send(msg.copy(state = "stopped")) { jpeg }
+        r.sender.sendCover("Album", "Artist") { jpeg }
+        runCurrent()
+        assertEquals(listOf("old nowPlaying Song", "old cover 3"), r.log)
+    }
+
     @Test fun a_no_that_becomes_send_brings_the_picture_without_a_new_song() = test { r ->
         // The display was about to ask Spotify, then was told to wait.
         r.script.nowPlaying = { ApiResult.Ok(r.script.messages.size == 2) }
