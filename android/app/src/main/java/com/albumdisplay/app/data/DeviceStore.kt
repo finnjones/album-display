@@ -24,6 +24,14 @@ interface DeviceStore {
     /** Whether Settings shows the developer lines. Off until switched on; forgetting the display switches it off. */
     val developer: Flow<Boolean> get() = flowOf(false)
     suspend fun saveDeveloper(on: Boolean) {}
+
+    /** Whether the phone tells the display about Spotify changes. Off until switched on; forgetting the display switches it off. */
+    val phoneLinkOn: Flow<Boolean> get() = flowOf(false)
+    suspend fun savePhoneLink(on: Boolean) {}
+
+    /** When the phone last got a message through to the display, in epoch milliseconds; null if never. */
+    val phoneLinkLastSentMs: Flow<Long?> get() = flowOf(null)
+    suspend fun savePhoneLinkSent(ms: Long) {}
     suspend fun save(d: SavedDisplay)
     suspend fun clear()
 }
@@ -58,6 +66,17 @@ class DataStoreDeviceStore(context: Context) : DeviceStore {
     override val developer: Flow<Boolean> = ds.data.map { it[kDeveloper] ?: false }
 
     override suspend fun saveDeveloper(on: Boolean) { ds.edit { it[kDeveloper] = on } }
+
+    private val kPhoneLink = booleanPreferencesKey("phone_link")
+    private val kPhoneLinkSent = longPreferencesKey("phone_link_sent")
+
+    override val phoneLinkOn: Flow<Boolean> = ds.data.map { it[kPhoneLink] ?: false }
+
+    override suspend fun savePhoneLink(on: Boolean) { ds.edit { it[kPhoneLink] = on } }
+
+    override val phoneLinkLastSentMs: Flow<Long?> = ds.data.map { it[kPhoneLinkSent] }
+
+    override suspend fun savePhoneLinkSent(ms: Long) { ds.edit { it[kPhoneLinkSent] = ms } }
 
     override suspend fun save(d: SavedDisplay) {
         ds.edit { it[kName] = d.name; it[kHost] = d.host; it[kKey] = d.deviceKey }

@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -81,6 +82,39 @@ class SettingsViewModel(
 
     /** The developer switch, as saved on this phone. The [health] lines are fetched and shown only while it is on. */
     val developer: StateFlow<Boolean> = store.developer.stateIn(scope, SharingStarted.Eagerly, false)
+    private val accessGranted = MutableStateFlow(false)
+    private val batteryOptimised = MutableStateFlow(false)
+
+    /** The Phone link card: the saved switch, the last send, and what the system says about access and battery. */
+    val phoneLink: StateFlow<PhoneLinkUi> = combine(
+        store.phoneLinkOn, store.phoneLinkLastSentMs, accessGranted, batteryOptimised,
+    ) { on, sent, access, battery ->
+        val status = when {
+            !on -> PhoneLinkStatus.Off
+            !access -> PhoneLinkStatus.NeedsAccess
+            else -> PhoneLinkStatus.Working(sent)
+        }
+        PhoneLinkUi(status, battery)
+    }.stateIn(scope, SharingStarted.Eagerly, PhoneLinkUi(PhoneLinkStatus.Off, false))
+
+    /** The screen reads these from the system each time it resumes: they change in system settings, not here. */
+    fun setSystemChecks(accessGranted: Boolean, batteryOptimised: Boolean) {
+        this.accessGranted.value = accessGranted
+        this.batteryOptimised.value = batteryOptimised
+    }
+
+    /** Saves the phone link switch; the listener service follows the saved value. */
+    fun setPhoneLink(on: Boolean): Job =
+        scope.launch {
+            try {
+                store.savePhoneLink(on)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _ui.update { it.copy(error = SetupMessages.UNEXPECTED) }
+            }
+        }
+
     private val _ui = MutableStateFlow(SettingsUi())
     val ui: StateFlow<SettingsUi> = _ui.asStateFlow()
     private val _events = Channel<SettingsEvent>(Channel.BUFFERED)

@@ -61,8 +61,12 @@ class SettingsSnapshotTest {
         confirm: Boolean = false,
         developer: Boolean = false,
         health: List<HealthLine> = emptyList(),
+        phoneLink: PhoneLinkUi? = null,
     ) = BackWithBar({}) {
-        SettingsContent(ui, info, developer, health, updates, now, confirm, ui.busy, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
+        SettingsContent(
+            ui, info, developer, health, updates, now, confirm, ui.busy, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
+            phoneLink = phoneLink,
+        )
     }
 
     private fun shot(
@@ -78,6 +82,14 @@ class SettingsSnapshotTest {
         paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(screenHeight = 4200))
         paparazzi.snapshot {
             VinylTheme(dark = dark) { Screen(linked, info, upToDate, developer = developer, health = health) }
+        }
+    }
+
+    /** A tall screen, so the Phone link card above the developer card is in the picture. */
+    private fun phone(dark: Boolean, card: PhoneLinkUi) {
+        paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(screenHeight = 4200))
+        paparazzi.snapshot {
+            VinylTheme(dark = dark) { Screen(linked, info, upToDate, phoneLink = card) }
         }
     }
 
@@ -104,4 +116,9 @@ class SettingsSnapshotTest {
     @Test fun developerOnDark() = tall(true, developer = true, healthLines)
     @Test fun developerBrownoutLight() = tall(false, developer = true, brownoutLines)
     @Test fun developerNothingYetLight() = tall(false, developer = true, emptyList())
+
+    @Test fun phoneLinkOffLight() = phone(false, PhoneLinkUi(PhoneLinkStatus.Off, batteryOptimised = false))
+    @Test fun phoneLinkNeedsAccessLight() = phone(false, PhoneLinkUi(PhoneLinkStatus.NeedsAccess, batteryOptimised = true))
+    @Test fun phoneLinkWorkingLight() = phone(false, PhoneLinkUi(PhoneLinkStatus.Working(now - 12_000), batteryOptimised = false))
+    @Test fun phoneLinkWorkingBatteryDark() = phone(true, PhoneLinkUi(PhoneLinkStatus.Working(now - 12_000), batteryOptimised = true))
 }

@@ -38,6 +38,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Follows Spotify's media session so the display hears about song changes (needs notification access). -->
+        <service
+            android:name=".phonelink.PhoneLinkService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
         <!-- Hands a downloaded update APK to the system installer. -->
         <provider
             android:name="androidx.core.content.FileProvider"

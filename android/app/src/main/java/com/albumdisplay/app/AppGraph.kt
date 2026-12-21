@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import com.albumdisplay.app.api.DisplayApi
 import com.albumdisplay.app.data.DataStoreDeviceStore
@@ -11,6 +13,8 @@ import com.albumdisplay.app.data.DeviceStore
 import com.albumdisplay.app.data.DisplayFinder
 import com.albumdisplay.app.data.DisplayRepository
 import com.albumdisplay.app.data.NsdDisplayFinder
+import com.albumdisplay.app.phonelink.PhoneLinkSender
+import com.albumdisplay.app.phonelink.asPhoneLinkApi
 import com.albumdisplay.app.setup.EspProvisioner
 import com.albumdisplay.app.setup.Provisioner
 import com.albumdisplay.app.spotify.AppAuthSpotifySignIn
@@ -26,6 +30,7 @@ import com.albumdisplay.app.update.Downloader
 import com.albumdisplay.app.update.UpdateChecker
 import com.albumdisplay.app.update.appUpdate
 import com.albumdisplay.app.update.displayUpdate
+import kotlinx.coroutines.CoroutineScope
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -39,6 +44,18 @@ class AppGraph(context: Context) {
     val store: DeviceStore = DataStoreDeviceStore(app)
     val finder: DisplayFinder by lazy { NsdDisplayFinder(app) }
     val apiFactory: (HttpUrl, String?) -> DisplayApi = { url, key -> DisplayApi(url, key, client) }
+    /** The phone link's sender, living as long as [scope]. Sends only while the switch is on and the phone is on Wi-Fi. */
+    fun phoneLinkSender(scope: CoroutineScope): PhoneLinkSender {
+        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val onWifi = {
+            cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        }
+        return PhoneLinkSender(
+            store, finder, { url, key -> apiFactory(url, key).asPhoneLinkApi() },
+            wifiOnly = onWifi, clock = System::currentTimeMillis, scope = scope,
+        )
+    }
+
     val repository: DisplayRepository by lazy { DisplayRepository(store, finder, apiFactory) }
     val signIn: SpotifySignIn by lazy { AppAuthSpotifySignIn(app) }
     val provisioner: Provisioner by lazy { EspProvisioner(app) }

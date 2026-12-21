@@ -1,9 +1,17 @@
 package com.albumdisplay.app.settings
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
 import android.view.WindowManager
+import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -59,6 +67,7 @@ fun SettingsScreen(
     val info by vm.info.collectAsStateWithLifecycle()
     val developer by vm.developer.collectAsStateWithLifecycle()
     val health by vm.health.collectAsStateWithLifecycle()
+    val phoneLink by vm.phoneLink.collectAsStateWithLifecycle()
     val updatesUi by updates.ui.collectAsStateWithLifecycle()
     val nowMs by produceState(System.currentTimeMillis()) {
         while (true) {
@@ -73,6 +82,15 @@ fun SettingsScreen(
     LaunchedEffect(vm) { vm.refresh() }
     LaunchedEffect(updates) { updates.refresh() }
     KeepScreenOn(updatesUi.busy)
+    val context = LocalContext.current
+    // Both are changed in system settings, so read them again each time the user comes back here.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        vm.setSystemChecks(
+            accessGranted = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName),
+            batteryOptimised = !power.isIgnoringBatteryOptimizations(context.packageName),
+        )
+    }
     LaunchedEffect(vm) {
         vm.events.collect {
             when (it) {
@@ -108,7 +126,22 @@ fun SettingsScreen(
         onCancelReset = { confirmReset = false },
         onConfirmReset = { confirmReset = false; vm.resetDisplay() },
         onDeveloper = { vm.setDeveloper(it) },
+        phoneLink = phoneLink,
+        onPhoneLink = { vm.setPhoneLink(it) },
+        onAllowAccess = { context.openSettings(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
+        onBattery = {
+            context.openSettings(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
+            )
+        },
     )
+}
+
+private fun Context.openSettings(intent: Intent) {
+    try {
+        startActivity(intent)
+    } catch (_: ActivityNotFoundException) {
+    }
 }
 
 @Composable
@@ -132,6 +165,11 @@ fun SettingsContent(
     onCancelReset: () -> Unit,
     onConfirmReset: () -> Unit,
     onDeveloper: (Boolean) -> Unit,
+    /** The Phone link card is shown only when this is given. */
+    phoneLink: PhoneLinkUi? = null,
+    onPhoneLink: (Boolean) -> Unit = {},
+    onAllowAccess: () -> Unit = {},
+    onBattery: () -> Unit = {},
 ) {
     val enabled = !busyDisabled
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -174,6 +212,7 @@ fun SettingsContent(
                     DestructivePill("Reset display", onAskReset, enabled)
                     DestructivePill("Forget this display", onForget, enabled)
                 }
+                phoneLink?.let { PhoneLinkCard(it, nowMs, onPhoneLink, onAllowAccess, onBattery) }
                 DeveloperCard(developer, health, onDeveloper)
             }
         }

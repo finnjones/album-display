@@ -57,8 +57,13 @@ class SettingsViewModelTest {
             if (devSaveFails) throw IOException("disk full")
             dev.value = on
         }
+        val phone = MutableStateFlow(false)
+        val phoneSent = MutableStateFlow<Long?>(null)
+        override val phoneLinkOn: Flow<Boolean> = phone
+        override suspend fun savePhoneLink(on: Boolean) { phone.value = on }
+        override val phoneLinkLastSentMs: Flow<Long?> = phoneSent
         override suspend fun save(d: SavedDisplay) { flow.value = d }
-        override suspend fun clear() { events += "clear"; flow.value = null }
+        override suspend fun clear() { events += "clear"; flow.value = null; phone.value = false; phoneSent.value = null }
     }
 
     private class FakeSignIn(var result: SignInResult) : SpotifySignIn {
@@ -298,5 +303,76 @@ class SettingsViewModelTest {
         assertEquals(SetupMessages.UNEXPECTED, v.ui.value.error)
         assertFalse(v.developer.value)
         assertTrue(requests.isEmpty())
+    }
+
+    private fun SettingsViewModel.awaitPhone(pred: (PhoneLinkUi) -> Boolean): PhoneLinkUi =
+        runBlocking { withTimeout(5000) { phoneLink.first(pred) } }
+
+    @Test fun phone_link_is_off_by_default() {
+        val v = vm()
+        v.setSystemChecks(accessGranted = true, batteryOptimised = false)
+        assertEquals(PhoneLinkUi(PhoneLinkStatus.Off, batteryOptimised = false), v.awaitPhone { true })
+    }
+
+    @Test fun phone_link_on_without_access_needs_access() {
+        val v = vm()
+        v.setSystemChecks(accessGranted = false, batteryOptimised = true)
+        v.setPhoneLink(true)
+        assertEquals(
+            PhoneLinkUi(PhoneLinkStatus.NeedsAccess, batteryOptimised = true),
+            v.awaitPhone { it.status == PhoneLinkStatus.NeedsAccess },
+        )
+        assertTrue(store.phone.value)
+    }
+
+    @Test fun phone_link_off_ignores_missing_access() {
+        val v = vm()
+        v.setSystemChecks(accessGranted = false, batteryOptimised = false)
+        assertEquals(PhoneLinkStatus.Off, v.awaitPhone { true }.status)
+    }
+
+    @Test fun phone_link_working_carries_the_last_sent_time() {
+        val v = vm()
+        v.setSystemChecks(accessGranted = true, batteryOptimised = false)
+        v.setPhoneLink(true)
+        assertEquals(PhoneLinkStatus.Working(null), v.awaitPhone { it.status is PhoneLinkStatus.Working }.status)
+        store.phoneSent.value = 12_345L
+        assertEquals(PhoneLinkStatus.Working(12_345L), v.awaitPhone { it.status == PhoneLinkStatus.Working(12_345L) }.status)
+    }
+
+    @Test fun granting_access_while_on_moves_to_working() {
+        val v = vm()
+        v.setSystemChecks(accessGranted = false, batteryOptimised = false)
+        v.setPhoneLink(true)
+        v.awaitPhone { it.status == PhoneLinkStatus.NeedsAccess }
+        v.setSystemChecks(accessGranted = true, batteryOptimised = false)
+        assertEquals(PhoneLinkStatus.Working(null), v.awaitPhone { it.status is PhoneLinkStatus.Working }.status)
+    }
+
+    @Test fun forgetting_the_display_turns_the_phone_link_off() {
+        val v = vm()
+        v.setSystemChecks(accessGranted = true, batteryOptimised = false)
+        v.setPhoneLink(true)
+        v.awaitPhone { it.status is PhoneLinkStatus.Working }
+        v.forgetDisplay()
+        assertEquals(SettingsEvent.DisplayGone, v.nextEvent())
+        assertEquals(PhoneLinkStatus.Off, v.awaitPhone { it.status == PhoneLinkStatus.Off }.status)
+    }
+
+    @Test fun status_text_for_each_state() {
+        val now = 10_000_000L
+        assertEquals("Off", phoneLinkStatusText(PhoneLinkStatus.Off, now))
+        assertEquals("Needs notification access", phoneLinkStatusText(PhoneLinkStatus.NeedsAccess, now))
+        assertEquals("Working, nothing sent yet", phoneLinkStatusText(PhoneLinkStatus.Working(null), now))
+        assertEquals("Working, last sent 0 s ago", phoneLinkStatusText(PhoneLinkStatus.Working(now), now))
+        assertEquals("Working, last sent 12 s ago", phoneLinkStatusText(PhoneLinkStatus.Working(now - 12_999), now))
+        assertEquals("Working, last sent 59 s ago", phoneLinkStatusText(PhoneLinkStatus.Working(now - 59_999), now))
+        assertEquals("Working, last sent 1 min ago", phoneLinkStatusText(PhoneLinkStatus.Working(now - 60_000), now))
+        assertEquals("Working, last sent 3 min ago", phoneLinkStatusText(PhoneLinkStatus.Working(now - 200_000), now))
+        assertEquals("Working, last sent 59 min ago", phoneLinkStatusText(PhoneLinkStatus.Working(now - 3_599_000), now))
+        assertEquals("Working, last sent 1 h ago", phoneLinkStatusText(PhoneLinkStatus.Working(now - 3_600_000), now))
+        assertEquals("Working, last sent 5 h ago", phoneLinkStatusText(PhoneLinkStatus.Working(now - 5 * 3_600_000L - 1), now))
+        // A clock that went backwards never shows a negative age.
+        assertEquals("Working, last sent 0 s ago", phoneLinkStatusText(PhoneLinkStatus.Working(now + 5_000), now))
     }
 }
