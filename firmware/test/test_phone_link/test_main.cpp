@@ -291,7 +291,7 @@ void test_a_skip_picture_that_does_not_come_falls_back_to_spotify() {
   TEST_ASSERT_TRUE(l.onMessage(T0 + 8000, playing("B"), T0 + 8000) == PhoneAction::SendPicture);
   TEST_ASSERT_TRUE(l.pictureWanted("B", "Artist"));
   TEST_ASSERT_TRUE(l.onMessage(T0 + 18000, playing("B"), T0 + 18000) == PhoneAction::CheckNow);
-  TEST_ASSERT_FALSE(l.fromPhone());
+  TEST_ASSERT_FALSE(l.fromPhone(T0 + 18000));
 }
 
 void test_one_song_change_arriving_in_two_parts_is_not_a_skip() {
@@ -315,10 +315,19 @@ void test_one_check_20_s_after_the_last_skip() {
   l.onMessage(T0 + 6000, playing("C"), T0 + 6000);
   l.pictureTaken();
   TEST_ASSERT_EQUAL_INT64(T0 + 26000, l.skipCheckAtMs());  // moves on with every skip
-  l.checkStarted(T0 + 7000);  // a check already under way does not count
+  TEST_ASSERT_FALSE(l.checkStarted(T0 + 7000));  // a check already under way does not count
   TEST_ASSERT_EQUAL_INT64(T0 + 26000, l.skipCheckAtMs());
-  l.checkStarted(T0 + 26000);
+  TEST_ASSERT_TRUE(l.checkStarted(T0 + 26000));
   TEST_ASSERT_EQUAL_INT64(-1, l.skipCheckAtMs());
+  TEST_ASSERT_FALSE(l.checkStarted(T0 + 29000));  // once
+}
+
+void test_asking_again_for_the_picture_keeps_the_check_after_skipping() {
+  PhoneLink l;
+  l.onMessage(T0, playing("A"), T0);
+  l.onMessage(T0 + 3000, playing("B"), T0 + 3000);
+  TEST_ASSERT_TRUE(l.onMessage(T0 + 19000, playing("B"), NEVER) == PhoneAction::SendPicture);
+  TEST_ASSERT_EQUAL_INT64(T0 + 23000, l.skipCheckAtMs());
 }
 
 void test_no_skip_check_once_spotify_has_answered_or_the_link_ended() {
@@ -335,17 +344,16 @@ void test_no_skip_check_once_spotify_has_answered_or_the_link_ended() {
 void test_a_late_answer_does_not_replace_the_skipped_to_cover() {
   PhoneLink l;
   l.onMessage(T0, playing("A"), T0);
-  TEST_ASSERT_FALSE(l.fromPhone());
+  TEST_ASSERT_FALSE(l.fromPhone(T0));
   TEST_ASSERT_FALSE(l.lateAnswer(T0 + 1000, "Z"));  // Spotify is the source: its answer is shown whatever its name
   l.onMessage(T0 + 3000, playing("B"), T0 + 3000);
-  TEST_ASSERT_TRUE(l.fromPhone());
+  TEST_ASSERT_TRUE(l.fromPhone(T0 + 3000));
   TEST_ASSERT_TRUE(l.lateAnswer(T0 + 4000, "A"));   // A's check answers now
   TEST_ASSERT_FALSE(l.lateAnswer(T0 + 4000, "b"));  // the right album: Spotify's original may replace the picture
   l.pictureTaken();
   TEST_ASSERT_TRUE(l.lateAnswer(T0 + 17999, "A"));
   TEST_ASSERT_FALSE(l.lateAnswer(T0 + 18000, "A"));  // 15 s after the change Spotify's word counts again
-  l.onMessage(T0 + 18500, msg(PhoneState::Gone, "B"), T0 + 18500);
-  TEST_ASSERT_FALSE(l.fromPhone());
+  TEST_ASSERT_FALSE(l.fromPhone(T0 + 18000));  // so the check after skipping may get its re-check
 }
 
 void test_album_shown_settles_the_phones_album_only() {
@@ -435,6 +443,7 @@ int main(int, char**) {
   RUN_TEST(test_one_song_change_arriving_in_two_parts_is_not_a_skip);
   RUN_TEST(test_one_check_20_s_after_the_last_skip);
   RUN_TEST(test_no_skip_check_once_spotify_has_answered_or_the_link_ended);
+  RUN_TEST(test_asking_again_for_the_picture_keeps_the_check_after_skipping);
   RUN_TEST(test_readout);
   return UNITY_END();
 }

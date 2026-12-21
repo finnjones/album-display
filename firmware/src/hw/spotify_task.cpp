@@ -673,7 +673,7 @@ void taskMain(void*) {
       {
         StateLock lock(*gS);
         ask = gS->phone.ask();
-        gS->phone.checkStarted(now);
+        if (gS->phone.checkStarted(now)) gPhoneRecheck.asked();  // Spotify may still be behind
       }
       cycle();
       publishLink();
@@ -687,7 +687,7 @@ void taskMain(void*) {
         StateLock lock(*gS);
         backupMs = gS->phone.backupMs(after);
         current = gChecked && gS->phone.albumIs(gAnswerAlbum);
-        fromPhone = gS->phone.fromPhone();
+        fromPhone = gS->phone.fromPhone(after);
         if (current && gAnswerShown) gS->phone.albumShown(gAnswerAlbum);
         if (current && !gAnswerShown) gS->phone.spotifyCoverFailed(gAnswerAlbum);
       }

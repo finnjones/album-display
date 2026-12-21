@@ -97,7 +97,7 @@ PhoneAction PhoneLink::onMessage(int64_t nowMs, const PhoneMessage& m, int64_t s
   }
   ask_++;
   const bool skipping = skip_ && nowMs - songAtMs_ < SKIP_MS;
-  skipCheck_ = skipping;
+  if (skipping) skipCheck_ = true;
   fromPhone_ = skipping || spotifyFailed_ || spotifyFreeAtMs - nowMs > SOON_MS;
   if (!fromPhone_) {
     cover_ = Cover::Checking;
@@ -154,14 +154,18 @@ void PhoneLink::spotifyCoverFailed(std::string_view album) {
   spotifyFailed_ = true;
 }
 
+bool PhoneLink::fromPhone(int64_t nowMs) const { return linked_ && fromPhone_ && nowMs - albumAtMs_ < SKIP_MS; }
+
 bool PhoneLink::lateAnswer(int64_t nowMs, std::string_view album) const {
-  return fromPhone() && nowMs - albumAtMs_ < SKIP_MS && !albumIs(album);
+  return fromPhone(nowMs) && !albumIs(album);
 }
 
 int64_t PhoneLink::skipCheckAtMs() const { return linked_ && skipCheck_ ? songAtMs_ + SKIP_CHECK_MS : -1; }
 
-void PhoneLink::checkStarted(int64_t nowMs) {
-  if (nowMs >= songAtMs_ + SKIP_CHECK_MS) skipCheck_ = false;
+bool PhoneLink::checkStarted(int64_t nowMs) {
+  if (!skipCheck_ || nowMs < songAtMs_ + SKIP_CHECK_MS) return false;
+  skipCheck_ = false;
+  return true;
 }
 
 PhoneLinkReadout PhoneLink::readout(int64_t nowMs) const {

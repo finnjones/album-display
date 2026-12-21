@@ -65,12 +65,12 @@ class PhoneLink {
   bool albumIs(std::string_view album) const;  // the phone's latest album, by name, while linked
   void albumShown(std::string_view album);     // Spotify's answer for this album is on the panel: settled if the phone's
   void spotifyCoverFailed(std::string_view album);  // it is not (download, decode): the phone's picture from now on
-  bool fromPhone() const { return linked_ && fromPhone_; }  // the latest album was last asked of the phone
+  bool fromPhone(int64_t nowMs) const;  // the latest album came less than SKIP_MS ago and was last asked of the phone
   // Spotify's answer for [album] comes from before the phone's latest change, less than SKIP_MS ago, and that album's
   // cover comes from the phone: leave the panel alone.
   bool lateAnswer(int64_t nowMs, std::string_view album) const;
   int64_t skipCheckAtMs() const;            // when the check after skipping is due; -1: none
-  void checkStarted(int64_t nowMs);         // a check goes out: it is the check after skipping if that was due
+  bool checkStarted(int64_t nowMs);         // a check goes out; true: it is the check after skipping (once)
   PhoneLinkReadout readout(int64_t nowMs) const;
 
  private:
