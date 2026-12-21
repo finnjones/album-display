@@ -80,6 +80,15 @@ std::string stateToJson(const DisplayState& st) {
   poll["failed"] = st.poll.failed;
   poll["opened"] = st.poll.opened;
   poll["reused"] = st.poll.reused;
+  JsonObject limit = doc["spotifyLimit"].to<JsonObject>();
+  limit["mode"] = limitModeName(st.limit.mode);
+  limit["holdS"] = st.limit.holdS;
+  limit["lastReason"] = limitKindName(st.limit.lastKind);
+  limit["lastRetryAfterS"] = st.limit.lastRetryAfterS;
+  if (st.limit.hasLastAgo) limit["lastAgoS"] = st.limit.lastAgoS; else limit["lastAgoS"] = nullptr;
+  limit["hits"] = st.limit.hits;
+  limit["lastHour"] = st.limit.lastHour;
+  limit["lastDay"] = st.limit.lastDay;
   std::string out;
   serializeJson(doc, out);
   return out;

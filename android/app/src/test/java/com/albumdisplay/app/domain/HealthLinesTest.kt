@@ -4,6 +4,7 @@ import com.albumdisplay.app.api.DisplayState
 import com.albumdisplay.app.api.HeapState
 import com.albumdisplay.app.api.PollStats
 import com.albumdisplay.app.api.PowerState
+import com.albumdisplay.app.api.SpotifyLimit
 import com.albumdisplay.app.api.WifiHistory
 import com.albumdisplay.app.api.WifiState
 import org.junit.Assert.assertEquals
@@ -47,6 +48,49 @@ class HealthLinesTest {
             HealthLine("Memory free 41 KB, largest block 30 KB, lowest 21 KB · " +
                 "Spotify checks 5123 ok, 17 failed, 5140 new connections, 0 reused"),
         ), healthLines(state(wifi = full), history(ok, rssi)))
+    }
+
+    @Test fun spotifyLineAtNormalPace() {
+        val lines = healthLines(state().copy(spotifyLimit = SpotifyLimit(lastHour = 120, lastDay = 2400)), null)
+        assertEquals(
+            HealthLine("Spotify requests 120 in the last hour, 2400 in the last day · normal pace"),
+            lines.starting("Spotify requests"),
+        )
+        assertEquals(lines.last(), lines.starting("Spotify requests"))
+    }
+
+    @Test fun spotifyLineWhileWaitingIsFlaggedAndNamesTheLastLimit() {
+        val limit = SpotifyLimit(
+            mode = "held", holdS = 17866, lastReason = "quota", lastRetryAfterS = 17867, lastAgoS = 1,
+            hits = 1, lastHour = 3, lastDay = 980,
+        )
+        assertEquals(
+            HealthLine(
+                "Spotify requests 3 in the last hour, 980 in the last day · waiting for Spotify, 4 h 57 min left · " +
+                    "last limit: daily limit, asked to wait 4 h 57 min, under a minute ago",
+                error = true,
+            ),
+            healthLines(state().copy(spotifyLimit = limit), null).starting("Spotify requests"),
+        )
+    }
+
+    @Test fun spotifyLineOtherPaces() {
+        fun line(l: SpotifyLimit) = healthLines(state().copy(spotifyLimit = l), null).starting("Spotify requests").text
+        assertEquals(
+            "Spotify requests 0 in the last hour, 0 in the last day · slower for 30 min after a wait · " +
+                "last limit: short-term limit, asked to wait under a minute, 2 h 0 min ago",
+            line(SpotifyLimit(mode = "ramp", lastReason = "rate", lastRetryAfterS = 5, lastAgoS = 7200)),
+        )
+        assertEquals(
+            "Spotify requests 0 in the last hour, 0 in the last day · one check a minute for a day after a repeat limit · " +
+                "last limit: daily limit",
+            line(SpotifyLimit(mode = "slow", lastReason = "quota")),
+        )
+        assertEquals(
+            "Spotify requests 450 in the last hour, 3000 in the last day · one check a minute, hourly or daily cap reached",
+            line(SpotifyLimit(mode = "capped", lastHour = 450, lastDay = 3000)),
+        )
+        assertEquals("Spotify requests 0 in the last hour, 0 in the last day · future_mode", line(SpotifyLimit(mode = "future_mode")))
     }
 
     @Test fun accessPointAndDropReasonLeftOutWhenBlank() {

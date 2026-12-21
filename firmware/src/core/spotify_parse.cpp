@@ -64,8 +64,11 @@ NowPlaying parseCurrentlyPlaying(int httpStatus, std::string_view body) {
   JsonDocument filter;
   filter["is_playing"] = true;
   filter["timestamp"] = true;
+  filter["progress_ms"] = true;
   JsonObject item = filter["item"].to<JsonObject>();
   item["type"] = true;
+  item["id"] = true;
+  item["duration_ms"] = true;
   addImagesFilter(item);  // episodes carry their own images
   addCoverFilter(item["album"].to<JsonObject>());
   addCoverFilter(item["show"].to<JsonObject>());
@@ -79,9 +82,12 @@ NowPlaying parseCurrentlyPlaying(int httpStatus, std::string_view body) {
 
   np.state = (doc["is_playing"] | false) ? PlayState::Playing : PlayState::Paused;
   np.spotifyAtMs = doc["timestamp"] | (int64_t)0;
+  np.progressMs = doc["progress_ms"] | (int64_t)-1;
 
   JsonObjectConst it = doc["item"];
   if (it.isNull()) return np;  // ad or nothing loaded: state only
+  np.itemId = it["id"] | "";
+  np.durationMs = it["duration_ms"] | (int64_t)-1;
   const char* type = it["type"] | "";
   if (strcmp(type, "episode") == 0) {
     readCover(it["show"], it["images"], np);
@@ -141,4 +147,16 @@ TokenResult parseTokenResponse(int httpStatus, std::string_view body) {
   r.expiresInS = doc["expires_in"] | 3600u;
   r.newRefreshToken = doc["refresh_token"] | "";
   return r;
+}
+
+std::string parseErrorReason(std::string_view body) {
+  if (body.empty()) return std::string();
+  JsonDocument filter;
+  filter["error"]["reason"] = true;
+  JsonDocument doc;
+  if (deserializeJson(doc, body.data(), body.size(), DeserializationOption::Filter(filter),
+                      DeserializationOption::NestingLimit(4))) {
+    return std::string();
+  }
+  return doc["error"]["reason"] | "";
 }

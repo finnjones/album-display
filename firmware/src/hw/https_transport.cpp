@@ -32,6 +32,13 @@ namespace {
 
 constexpr size_t kMaxBodyBytes = 16384;  // API replies are ~2.6 KB; refuse anything absurd
 
+// Retry-After in seconds; 0 for a date, a negative number or anything else unusable (the caller's default
+// applies then).
+uint32_t retryAfterSeconds(const String& v) {
+  const long s = v.toInt();
+  return s > 0 ? (uint32_t)s : 0;
+}
+
 struct Heap8 {
   uint32_t free, largest;
 };
@@ -114,6 +121,7 @@ Exchange exchange(Method method, const std::string& url, const std::string& extr
   int code = 0;
   int32_t clen = -1;
   const char* failure = nullptr;
+  bool keep429 = false;  // a 429 whose body could not be read whole: still a 429 (its Retry-After counts)
   String errText;
   bool ran = false;  // the request was sent (not refused, begin() worked)
 
@@ -161,11 +169,14 @@ Exchange exchange(Method method, const std::string& url, const std::string& extr
         failure = "not 200";
       } else {
         clen = expectedBodyLength(code, http.getSize());  // -1: no Content-Length, read to close
-        if (http.hasHeader("Retry-After")) ex.retryAfterS = (uint32_t)http.header("Retry-After").toInt();
+        if (http.hasHeader("Retry-After")) ex.retryAfterS = retryAfterSeconds(http.header("Retry-After"));
         TlsBodySource src(tls);
         BodyStatus bs = readBody(src, clen, cap, limitMs, body);
         full = heap8();  // body held, TLS still open: the low point of the request
-        if (bs != BodyStatus::Ok) failure = bodyStatusName(bs);
+        if (bs != BodyStatus::Ok) {
+          failure = bodyStatusName(bs);
+          keep429 = code == 429;
+        }
       }
     }
     http.end();
@@ -180,7 +191,7 @@ Exchange exchange(Method method, const std::string& url, const std::string& extr
     sys_stats::noteHeapLow((uint32_t)minFree);
   }
   if (ran) wifi_link::noteOutbound(code > 0);
-  if (!failure) ex.status = code;
+  if (!failure || keep429) ex.status = code;  // a cut-short 429 arrives with an empty body
   DEV_LOGF("%s: connect%s+headers %u ms, status %d, body %u ms\n", scheme, plain ? "" : "+TLS", (unsigned)(tOpen - t0), code,
            (unsigned)(millis() - tOpen));
   // stack = this task's lowest free stack so far, in bytes (sizing aid for a separate Spotify task).
@@ -271,6 +282,7 @@ HttpResponse HttpsTransport::heldGet(const std::string& url, const std::string& 
     int code = 0;
     Framing framing = Framing::None;
     const char* failure = nullptr;
+    bool keep429 = false;  // a 429 whose body could not be read whole: still a 429 (its Retry-After counts)
     String errText;
     bool ran = false;  // the request was sent (begin() worked)
     retryAfterS = 0;
@@ -286,7 +298,7 @@ HttpResponse HttpsTransport::heldGet(const std::string& url, const std::string& 
         errText = HTTPClient::errorToString(code);
         failure = errText.c_str();
       } else {
-        if (http.hasHeader("Retry-After")) retryAfterS = (uint32_t)http.header("Retry-After").toInt();
+        if (http.hasHeader("Retry-After")) retryAfterS = retryAfterSeconds(http.header("Retry-After"));
         const int32_t clen = http.getSize();  // -1: no Content-Length
         framing = framingFor(code, clen, transferIsChunked(http.header("Transfer-Encoding").c_str()));
         TlsBodySource src(tls);
@@ -302,6 +314,7 @@ HttpResponse HttpsTransport::heldGet(const std::string& url, const std::string& 
         }
         full = heap8();
         if (bs != BodyStatus::Ok) failure = bodyStatusName(bs);
+        if (failure && code == 429) keep429 = true;
       }
     }
     http.end();  // leaves the connection open only if both sides kept it alive
@@ -320,7 +333,7 @@ HttpResponse HttpsTransport::heldGet(const std::string& url, const std::string& 
       continue;  // not reported, not counted, not passed to wifi_link
     }
     if (ran) wifi_link::noteOutbound(code > 0);
-    if (!failure) status = code;
+    if (!failure || keep429) status = code;  // a cut-short 429 arrives with an empty body
     const Heap8 after = heap8();
     Serial.printf("https: GET %s -> %d%s%s, %d B, %u ms, %s connection%s | heap8 free/largest pre %u/%u open %u/%u "
                   "body %u/%u after %u/%u min %ld | stack %u\n",

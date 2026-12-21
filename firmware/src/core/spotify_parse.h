@@ -15,6 +15,11 @@ struct NowPlaying {
   // ms since 1970, 0 when not given. currently-playing: Spotify's "timestamp" (the last change of play state);
   // recently-played: "played_at".
   int64_t spotifyAtMs = 0;
+  // currently-playing only: the track or episode id ("" for an ad or nothing), and where in it playback is and how
+  // long it is, in ms (-1 when not given). Used to time the next check for the end of the song.
+  std::string itemId;
+  int64_t progressMs = -1;
+  int64_t durationMs = -1;
 };
 
 // 204, non-200 or unparseable body -> Nothing. Items without a usable image
@@ -32,3 +37,6 @@ struct TokenResult {
 };
 
 TokenResult parseTokenResponse(int httpStatus, std::string_view body);
+
+// error.reason from a Web API error body, e.g. "QUOTA_EXCEEDED" on a 429 for a spent quota; "" when absent.
+std::string parseErrorReason(std::string_view body);

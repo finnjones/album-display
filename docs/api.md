@@ -32,7 +32,9 @@ answers `401 {"error":"unauthorized"}`. Bad input gives `400 {"error":"<reason>"
     flash, so the display is not linked (`spotify` is `not_linked`); send it again.
   - `spotify_unreachable`: the last Spotify call failed (network, TLS or a 5xx); retrying with
     back-off (30 s doubling to 5 min).
-  - `spotify_rate_limited`: Spotify answered 429; waiting for its `Retry-After`.
+  - `spotify_rate_limited`: Spotify answered 429. Nothing is sent to Spotify until its wait is over (release 10 on:
+    the wait survives a restart; `spotifyLimit` below says which limit and how long is left). It clears at the next
+    successful check.
   - `cover_download_failed`, `cover_decode_failed`: the new album's image could not be fetched or
     decoded; the previous cover stays. A decode failure is not retried for that album.
   - `cover_save_failed`: the cover is showing but could not be saved to flash (it will not come
@@ -41,6 +43,10 @@ answers `401 {"error":"unauthorized"}`. Bad input gives `400 {"error":"<reason>"
 - `cover.title` is `""` for a cover restored from flash at boot until the first Spotify poll.
 - While the panel is off (schedule or manual), the display does not poll Spotify; it polls once
   as soon as it is on again.
+- How often it checks (release 10 on, `firmware/src/core/poll_schedule.h`): every 15 s while music plays, plus a
+  check 1 s after the song should end; every 30 s for the first 10 min paused, then every 60 s; every 30 s for the
+  first 5 min with nothing playing, every 60 s until 30 min, then every 120 s. Spotify's limits slow this further
+  (`spotifyLimit` below).
 
 ## Wi-Fi and health fields
 
@@ -51,8 +57,12 @@ Newer firmware adds these to `GET /state` (all always present there; older firmw
          "drops": 2, "rejoins": 1, "lastDrop": "beacon_timeout", "sinceOkS": 3, "probeOk": true},
 "uptimeS": 11520, "lastReset": "power_on",
 "heap": {"free": 41000, "largest": 30000, "minFree": 21000},
-"poll": {"ok": 5123, "failed": 17, "opened": 5140, "reused": 0}
+"poll": {"ok": 5123, "failed": 17, "opened": 5140, "reused": 0},
+"spotifyLimit": {"mode": "held", "holdS": 17866, "lastReason": "quota", "lastRetryAfterS": 17867, "lastAgoS": 1,
+                 "hits": 1, "lastHour": 3, "lastDay": 980}
 ```
+
+(`spotifyLimit` from release 10 on; older firmware leaves it out.)
 
 - `wifi.rssi`: the Wi-Fi signal in dBm, the median of the last five samples taken every 5 s while joined;
   `null` while not joined.
@@ -83,6 +93,23 @@ Newer firmware adds these to `GET /state` (all always present there; older firmw
   connection opened for it, counted even when opening that connection failed; `reused`: it went out on one kept
   open from the request before (only with the kept-open connection switched on). So `ok + failed` and
   `opened + reused` are the same total.
+- `spotifyLimit` (release 10 on, `firmware/src/core/spotify_limit.h`): how the display keeps inside Spotify's
+  limits, which Spotify does not publish.
+  - `mode`: `normal`; `held` (Spotify answered 429 and nothing may be sent until `holdS` seconds have passed);
+    `ramp` (the 30 minutes after a hold: at most one check a minute for 10 minutes, then every 30 s); `slow` (a 429
+    came within 2 h after an earlier hold ended: one check a minute for 24 h after that hold); `capped` (450
+    requests in the last hour or 4,000 in the last day: one check a minute until the count falls). The one-a-minute
+    pace also holds for the checks made at once when the panel wakes or Wi-Fi comes back.
+  - `lastReason`: `quota` (Spotify's body said `QUOTA_EXCEEDED`: the developer account's quota is spent; the wait
+    is exactly its `Retry-After`, 1 h if none), `rate` (a short-term rate limit: `Retry-After` + 1 s, 30 s if none),
+    or `""` before any 429. A 429 within 2 h after an earlier hold ended waits at least 1 h. No wait is longer
+    than 48 h.
+  - `lastRetryAfterS`: the wait Spotify asked for at the last 429, as sent. `lastAgoS`: seconds since it, `null`
+    when not known (before the clock is set after a restart).
+  - `hits`: 429s since start. `lastHour`, `lastDay`: requests to the Spotify API (as for `poll`) in the last hour
+    and day, counted in 10-minute steps since start.
+  - A hold, a slow spell and the last 429 are saved in flash and survive a restart. Before the clock is set
+    after a restart, a saved hold runs for its full length from the restart.
 
 `GET /wifi/history` (needs `X-Device-Key`) returns the last two hours, one entry per minute, oldest first:
 

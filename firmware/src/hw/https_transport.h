@@ -8,7 +8,7 @@
 // its own), verified against the ESP-IDF certificate bundle; 10 s timeout. Status 0 means
 // the request failed before an HTTP status arrived.
 //
-// HOLD_SPOTIFY_CONNECTION (config.h; on for the check 7 measurement): get() keeps its HTTPS connection open for the
+// HOLD_SPOTIFY_CONNECTION (config.h; off from release 10): get() keeps its HTTPS connection open for the
 // next get() to the same host. It is closed at the start of postForm() and download() (so there are
 // never two connections), after any failure, by closeHeld(), and by closeHeldIfIdle() once
 // HELD_IDLE_MS have passed since the last get(). All of these are called from the Spotify task only.

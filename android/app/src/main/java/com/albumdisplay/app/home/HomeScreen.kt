@@ -160,9 +160,9 @@ fun HomeContent(
                 Sleeve(ui.coverPixels, spinning = ui.on)
                 NowPlaying(ui, onUseSchedule)
                 Controls(ui, onSetOn, onBrightnessDrag, onBrightnessRelease)
-                if (ui.lastError.isNotEmpty()) {
+                if (ui.errorText.isNotEmpty()) {
                     NoticeCard(
-                        text = "Display error: ${ui.lastError}",
+                        text = ui.errorText,
                         tone = MaterialTheme.colorScheme.onSurfaceVariant,
                         small = true,
                     )

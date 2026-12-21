@@ -16,7 +16,8 @@ struct PollResult {
   NowPlaying np;
   LinkStatus link = LinkStatus::NotLinked;
   bool rateLimited = false;
-  uint32_t retryAfterS = 0;  // set when rateLimited
+  bool quotaExceeded = false;  // rateLimited, and the body said "reason":"QUOTA_EXCEEDED"
+  uint32_t retryAfterS = 0;    // set when rateLimited
   bool networkError = false;
 };
 
@@ -35,6 +36,9 @@ class SpotifyService {
   PollResult pollNowPlaying(uint32_t nowMs);
   PollResult pollRecentlyPlayed(uint32_t nowMs);
 
+  // Requests sent to the Web API (api.spotify.com) so far, answered or not; token refreshes are not counted.
+  uint32_t apiRequests() const { return apiRequests_; }
+
  private:
   enum class Endpoint { NowPlaying, RecentlyPlayed };
   PollResult poll(Endpoint endpoint, uint32_t nowMs);
@@ -51,4 +55,5 @@ class SpotifyService {
   std::string accessToken_;
   uint32_t accessObtainedMs_ = 0;
   uint32_t accessLifetimeMs_ = 0;
+  uint32_t apiRequests_ = 0;
 };

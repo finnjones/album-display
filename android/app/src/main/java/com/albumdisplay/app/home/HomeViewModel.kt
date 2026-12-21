@@ -10,6 +10,7 @@ import com.albumdisplay.app.data.DisplayRepository
 import com.albumdisplay.app.data.SeenSignal
 import com.albumdisplay.app.domain.SignalMessages
 import com.albumdisplay.app.domain.bandLabel
+import com.albumdisplay.app.domain.displayErrorText
 import com.albumdisplay.app.domain.showWeakNotice
 import com.albumdisplay.app.domain.statusText
 import com.albumdisplay.app.domain.unreachableText
@@ -64,6 +65,8 @@ class HomeUi(
     val overrideActive: Boolean = false,
     val spotify: String = "",
     val lastError: String = "",
+    /** What the Home screen says about lastError ("" when there is none). */
+    val errorText: String = "",
     val updateAvailable: Boolean = false,
     val reconnecting: Boolean = false,
     /** The display's Wi-Fi band (good, fair, weak, very_weak) or "" when unknown. */
@@ -83,6 +86,7 @@ class HomeUi(
         overrideActive: Boolean = this.overrideActive,
         spotify: String = this.spotify,
         lastError: String = this.lastError,
+        errorText: String = this.errorText,
         updateAvailable: Boolean = this.updateAvailable,
         reconnecting: Boolean = this.reconnecting,
         signal: String = this.signal,
@@ -90,12 +94,13 @@ class HomeUi(
         unreachableText: String = this.unreachableText,
     ) = HomeUi(
         loading, unreachable, status, on, brightness, coverPixels, coverTitle,
-        needsRelink, overrideActive, spotify, lastError, updateAvailable,
+        needsRelink, overrideActive, spotify, lastError, errorText, updateAvailable,
         reconnecting, signal, weakNotice, unreachableText,
     )
 
     private fun fields(): List<Any?> = listOf(
-        loading, unreachable, status, on, brightness, coverTitle, needsRelink, overrideActive, spotify, lastError, updateAvailable,
+        loading, unreachable, status, on, brightness, coverTitle, needsRelink, overrideActive, spotify, lastError, errorText,
+        updateAvailable,
         reconnecting, signal, weakNotice, unreachableText,
     )
 
@@ -321,6 +326,8 @@ class HomeViewModel(
                 overrideActive = s.power.reason == "manual_on" || s.power.reason == "manual_off",
                 spotify = s.spotify,
                 lastError = s.lastError,
+                errorText = if (s.lastError.isEmpty()) "" else
+                    displayErrorText(s.lastError, s.spotifyLimit, clock(), ZoneId.systemDefault()),
                 signal = band,
                 weakNotice = showWeakNotice(band, s.lastError),
             )

@@ -90,9 +90,10 @@ constexpr int PIN_CLK = 16;
 // 1: keep the Spotify API connection (TLS session) open between polls, closed after 10 s without a
 // poll, before any other request, after any failure and while the panel is off or the setup show
 // runs. It saves a TLS handshake per poll on a weak link but holds the session's heap (~45 KB of
-// 8-bit heap, see above) for as long as it is open. On for the measurement on the display (check 7 in
-// docs/acceptance-wifi-resilience.md); it stays on only if every pass mark there holds. To switch it off, change
-// the 1 below to 0 and release again (tools/release.sh refuses extra build flags).
+// 8-bit heap, see above) for as long as it is open. Off from release 10: checks are now at least 15 s apart
+// (core/poll_schedule.h), longer than the 10 s idle close, and check 7's lowest-memory mark in
+// docs/acceptance-wifi-resilience.md failed with it on in release 9 (9 KB against 20 KB). To switch it on, change
+// the 0 below to 1 and release again (tools/release.sh refuses extra build flags).
 #ifndef HOLD_SPOTIFY_CONNECTION
-#define HOLD_SPOTIFY_CONNECTION 1
+#define HOLD_SPOTIFY_CONNECTION 0
 #endif

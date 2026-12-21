@@ -8,6 +8,7 @@
 
 #include "../core/power.h"
 #include "../core/settings.h"
+#include "../core/spotify_limit.h"
 #include "../core/spotify_service.h"
 
 // State shared between the web task, the main loop and the Spotify task. Every read or write
@@ -34,6 +35,7 @@ struct SharedState {
 
   LinkStatus link = LinkStatus::NotLinked;  // kept current by the Spotify task
   std::string lastError;
+  LimitReadout limit;  // Spotify's holds and the request counts; republished by the Spotify task every pass
 
   // Requests from web_api to the Spotify task (the only code that touches SpotifyService).
   // pendingRefresh is a secret: never log it or put it in a response. The Spotify task

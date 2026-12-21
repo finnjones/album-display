@@ -155,6 +155,41 @@ void test_recently_played_time() {
   TEST_ASSERT_EQUAL_INT64(1796264799595LL, parseRecentlyPlayed(fixture("recently_played.json")).spotifyAtMs);
 }
 
+void test_song_position_and_length() {
+  NowPlaying np = parseCurrentlyPlaying(200, fixture("track_playing.json"));
+  TEST_ASSERT_EQUAL_STRING("08FjONQVdAlGYOPKGWCzGs", np.itemId.c_str());
+  TEST_ASSERT_EQUAL_INT64(62268, np.progressMs);
+  TEST_ASSERT_EQUAL_INT64(118938, np.durationMs);
+  NowPlaying ep = parseCurrentlyPlaying(200, fixture("episode.json"));
+  TEST_ASSERT_EQUAL_STRING("3ZfakeEpisodeId0000000", ep.itemId.c_str());
+  TEST_ASSERT_EQUAL_INT64(5000, ep.progressMs);
+  TEST_ASSERT_EQUAL_INT64(1800000, ep.durationMs);
+}
+
+void test_song_position_unknown() {
+  NowPlaying ad = parseCurrentlyPlaying(200, fixture("ad.json"));  // item null: no id, no length
+  TEST_ASSERT_TRUE(ad.itemId.empty());
+  TEST_ASSERT_EQUAL_INT64(1200, ad.progressMs);
+  TEST_ASSERT_EQUAL_INT64(-1, ad.durationMs);
+  NowPlaying none = parseCurrentlyPlaying(204, "");
+  TEST_ASSERT_TRUE(none.itemId.empty());
+  TEST_ASSERT_EQUAL_INT64(-1, none.progressMs);
+  TEST_ASSERT_EQUAL_INT64(-1, none.durationMs);
+  NowPlaying nul = parseCurrentlyPlaying(200, R"({"is_playing":true,"progress_ms":null,"item":{"type":"track","id":"x","duration_ms":null}})");
+  TEST_ASSERT_EQUAL_STRING("x", nul.itemId.c_str());
+  TEST_ASSERT_EQUAL_INT64(-1, nul.progressMs);
+  TEST_ASSERT_EQUAL_INT64(-1, nul.durationMs);
+}
+
+void test_error_reason() {
+  TEST_ASSERT_EQUAL_STRING("QUOTA_EXCEEDED",
+      parseErrorReason(R"({"error":{"status":429,"message":"Too many requests","reason":"QUOTA_EXCEEDED"}})").c_str());
+  TEST_ASSERT_EQUAL_STRING("", parseErrorReason(R"({"error":{"status":429,"message":"API rate limit exceeded"}})").c_str());
+  TEST_ASSERT_EQUAL_STRING("", parseErrorReason("").c_str());
+  TEST_ASSERT_EQUAL_STRING("", parseErrorReason("Too Many Requests").c_str());
+  TEST_ASSERT_EQUAL_STRING("", parseErrorReason(R"({"error":"rate"})").c_str());
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_track_playing_picks_64);
@@ -175,5 +210,8 @@ int main() {
   RUN_TEST(test_token_other_failures_are_retry);
   RUN_TEST(test_currently_playing_time);
   RUN_TEST(test_recently_played_time);
+  RUN_TEST(test_song_position_and_length);
+  RUN_TEST(test_song_position_unknown);
+  RUN_TEST(test_error_reason);
   return UNITY_END();
 }

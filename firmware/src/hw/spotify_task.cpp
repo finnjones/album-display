@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <esp_heap_caps.h>
+#include <esp_timer.h>
 
 #include <atomic>
 #include <exception>
@@ -14,6 +15,8 @@
 #include "core/display_policy.h"
 #include "core/image.h"
 #include "core/poll_policy.h"
+#include "core/poll_schedule.h"
+#include "core/spotify_limit.h"
 #include "core/spotify_service.h"
 #include "hw/cover_store.h"
 #include "hw/dev_log.h"
@@ -38,6 +41,7 @@ constexpr UBaseType_t PRIORITY = 1;  // same as the Arduino loop task; Wi-Fi/lwI
 constexpr BaseType_t CORE = 0;
 constexpr size_t MAX_JPEG_BYTES = 32768;
 constexpr const char* KEY_COVER_SEEN = "cover_seen";  // CoverRecency::storedForm() of the saved cover
+constexpr const char* KEY_LIMIT = "sp_limit";  // SpotifyLimit::storedForm(): a Spotify hold survives restarts
 constexpr uint32_t IDLE_CHECK_MS = 1000;  // longest sleep before re-checking state
 
 // lastError codes (docs/api.md).
@@ -64,11 +68,13 @@ uint32_t gFailedFetchAtMs = 0;
 std::string gHeldLoggedId;      // id for which the holding-back line was already printed
 PlayState gLastState = PlayState::Nothing;
 uint8_t gErrors = 0;
-uint32_t gRetryAfterS = 0;
+int64_t gLastRequestMs = -1;  // when the last request to api.spotify.com went out (nowMs64); -1: none yet
 LinkStatus gPublishedLink = LinkStatus::NotLinked;
-uint32_t gPollEndMs = 0;      // when the last currently-playing request finished (0: none this cycle)
-uint32_t gPollElapsedMs = 0;  // how long that request took, cover download not included
 bool gPollNow = false;  // a new link: poll at once even if a poll is already scheduled
+PollSchedule gSchedule;  // when to check next while all is well
+SpotifyLimit gLimit;     // Spotify's holds, the ramp after them, and the hourly / daily caps
+uint32_t gApiCounted = 0;  // SpotifyService::apiRequests() already passed to gLimit
+bool gChecked = false;     // the last cycle got a currently-playing answer
 
 #if HOLD_SPOTIFY_CONNECTION
 std::atomic<bool> gShowRunning{false};  // set by the main loop; read on every pass (each at most 1 s apart)
@@ -78,6 +84,10 @@ bool showRunning() { return false; }
 #endif
 
 uint32_t heap8() { return (uint32_t)heap_caps_get_free_size(MALLOC_CAP_8BIT); }
+
+// Monotonic ms that do not wrap (millis() wraps after 49.7 days; holds and slow spells can last a day).
+int64_t nowMs64() { return esp_timer_get_time() / 1000; }
+int64_t epochS() { return wallclock::epochMs() / 1000; }  // 0 while the clock is not set
 
 const char* playName(PlayState s) {
   switch (s) {
@@ -98,6 +108,23 @@ const char* linkName(LinkStatus s) {
 void setError(const char* code) {
   StateLock lock(*gS);
   gS->lastError = code;
+}
+
+void saveLimit() {
+  if (!gStore.putString(KEY_LIMIT, gLimit.storedForm())) Serial.println("spotify: saving the Spotify hold FAILED");
+}
+
+void publishLimit(int64_t now) {
+  const LimitReadout r = gLimit.readout(now);
+  StateLock lock(*gS);
+  gS->limit = r;
+}
+
+// Passes the Web API requests made since the last call to the hourly / daily counts.
+void countApi() {
+  const uint32_t n = gSpotify->apiRequests();
+  gLimit.count(nowMs64(), n - gApiCounted);
+  gApiCounted = n;
 }
 
 // Clears lastError only if it is `code` (a later success undoes only its own failure).
@@ -273,13 +300,18 @@ void applyCover(const NowPlaying& np, bool fromHistory) {
   fetchCover(np, fromHistory);
 }
 
-// Handles one poll result. Returns false when the cycle should stop here (failure or no link).
+// Handles one poll result. Returns false when the cycle should stop here (failure, a Spotify hold or no link).
 bool handle(const PollResult& r, bool nowPlaying) {
   publishLink();
   if (r.link != LinkStatus::Linked) return false;
   if (r.rateLimited) {
-    gRetryAfterS = r.retryAfterS;
-    if (r.retryAfterS == 0 && gErrors < 255) gErrors++;  // 429 without Retry-After: back off
+    const uint32_t holdS = gLimit.on429(nowMs64(), epochS(), r.quotaExceeded, r.retryAfterS);
+    saveLimit();
+    Serial.printf("spotify: 429 on %s, reason %s, Retry-After %u s -> no requests to Spotify for %u s | %u last hour, "
+                  "%u last day\n",
+                  nowPlaying ? "currently-playing" : "recently-played", r.quotaExceeded ? "QUOTA_EXCEEDED" : "none",
+                  (unsigned)r.retryAfterS, (unsigned)holdS, (unsigned)gLimit.lastHour(nowMs64()),
+                  (unsigned)gLimit.lastDay(nowMs64()));
     setError(ERR_RATE_LIMITED);
     return false;
   }
@@ -302,7 +334,9 @@ bool handle(const PollResult& r, bool nowPlaying) {
 
 void callRecent() {
   if (ota::uploading()) return;
+  gLastRequestMs = nowMs64();
   PollResult rr = gSpotify->pollRecentlyPlayed(millis());
+  countApi();
   if (ota::uploading()) return;  // the transport refused it: drop the result, change no state
   gRecent.onRecent(rr);
   Serial.printf("spotify: recently-played -> %s%s%s\n", rr.np.hasCover ? rr.np.coverId.c_str() : "no cover",
@@ -313,22 +347,23 @@ void callRecent() {
 // One poll cycle: recently-played if due (boot / new link), currently-playing, then
 // recently-played again if currently-playing just went to Nothing.
 void cycle() {
-  gRetryAfterS = 0;
-  gPollEndMs = 0;
-  gPollElapsedMs = 0;
+  gChecked = false;
   if (ota::uploading()) return;
   if (gRecent.due()) {
     callRecent();
     if (ota::uploading()) return;
-    if (gRecent.due()) return;  // still due: it failed; back off before trying again
+    if (gRecent.due()) return;  // still due: it failed (or Spotify asked for a wait); back off first
   }
-  const uint32_t pollStart = millis();
-  PollResult r = gSpotify->pollNowPlaying(pollStart);
-  gPollEndMs = millis();
-  gPollElapsedMs = gPollEndMs - pollStart;
+  const int64_t start = nowMs64();
+  gLastRequestMs = start;
+  PollResult r = gSpotify->pollNowPlaying(millis());
+  const int64_t end = nowMs64();
+  countApi();
   if (ota::uploading()) return;  // the transport refused it: drop the result, change no state
   gRecent.onNowPlaying(r);
   if (!handle(r, true)) return;
+  gSchedule.onReply(start, end, r.np);
+  gChecked = true;
   if (gRecent.due()) callRecent();
 }
 
@@ -370,8 +405,7 @@ void applyRequests() {
       clearError(ERR_LINK_SAVE);
       gRecent.reset();
       gErrors = 0;
-      gRetryAfterS = 0;
-      gPollNow = true;
+      gPollNow = true;  // at once, unless Spotify asked for a wait: that belongs to the developer account
     } else {
       Serial.println("spotify: link NOT saved to flash");
       setError(ERR_LINK_SAVE);
@@ -398,13 +432,28 @@ void taskMain(void*) {
                   (unsigned)heap8());
   }
 
+  {
+    std::string saved;
+    if (!gStore.getString(KEY_LIMIT, saved)) saved.clear();
+    gLimit.restore(saved, nowMs64());
+    const uint32_t heldMs = gLimit.holdRemainingMs(nowMs64());
+    if (heldMs > 0) {
+      Serial.printf("spotify: a saved Spotify hold has up to %u s left; no requests until then\n",
+                    (unsigned)((heldMs + 999) / 1000));
+    }
+  }
+
   bool wasReady = false;
-  uint32_t nextPollAt = 0;
-  bool rateHold = false;  // nextPollAt honours a Retry-After: keep it even on waking
+  int64_t nextPollAt = 0;
 
   bool otaPaused = false;
   for (;;) {
     try {
+      {
+        const int64_t t = nowMs64();
+        if (gLimit.update(t, epochS())) saveLimit();
+        publishLimit(t);
+      }
       // The held connection (HOLD_SPOTIFY_CONNECTION; no-ops otherwise) is closed 10 s after the last
       // poll, and at once while an update is received, the setup show runs or no poll is due.
       gTransport.closeHeldIfIdle(millis());
@@ -433,31 +482,41 @@ void taskMain(void*) {
         on = gS->lastPower.on || setup_show_hw::forcesOn();
       }
       const bool linked = gSpotify->status() == LinkStatus::Linked;
-      // Panel off -> NO_POLL (spec: no polling while the schedule has the panel off).
-      const bool ready = online && linked &&
-                         nextPollDelayMs({on, gLastState, 0, 0}) != NO_POLL;
+      // While Spotify has asked for a wait nothing at all goes to it: no check, no recently-played, no token
+      // refresh. Not even a new link cuts the wait (the limit belongs to the developer account).
+      const uint32_t heldMs = gLimit.holdRemainingMs(nowMs64());
+      if (heldMs > 0 && linked) {
+        StateLock lock(*gS);
+        if (gS->lastError != ERR_RATE_LIMITED) gS->lastError = ERR_RATE_LIMITED;
+      }
+      // Panel off: no polling (spec: no polling while the schedule has the panel off).
+      const bool ready = online && linked && on && heldMs == 0;
       if (!ready) {
         gTransport.closeHeld();
         wasReady = false;
         waitMs(IDLE_CHECK_MS);
         continue;
       }
-      const uint32_t now = millis();
+      const int64_t now = nowMs64();
       if (gPollNow) {  // a new link starts afresh
         gPollNow = false;
-        rateHold = false;
         wasReady = false;
       }
-      if (!wasReady) {  // panel woke, Wi-Fi came back, or a link was made: poll at once
+      // "At once" below still keeps one check a minute while Spotify's limits ask for it (slow, capped, or the
+      // first 10 min after a hold), counted from the last request, so flapping Wi-Fi cannot add checks.
+      if (!wasReady) {  // panel woke, Wi-Fi came back, a wait ended or a link was made: poll at once
         wasReady = true;
-        if (!rateHold || (int32_t)(now - nextPollAt) >= 0) nextPollAt = now;
+        gSchedule.restart(now);
+        nextPollAt = notBeforeFloor(now, gLastRequestMs, gLimit.floorMs(now));
       }
-      // The link just came back: poll at once. Taken on every pass so a stale wake is never kept;
-      // a Retry-After hold is never cut.
-      if (wifi_link::takeWakePoll() && wakeCutsWait(gErrors, rateHold)) nextPollAt = now;
-      const int32_t remaining = (int32_t)(nextPollAt - now);
+      // The link just came back: poll at once if the wait is an error backoff. Taken on every pass so a stale
+      // wake is never kept.
+      if (wifi_link::takeWakePoll() && wakeCutsWait(gErrors)) {
+        nextPollAt = notBeforeFloor(now, gLastRequestMs, gLimit.floorMs(now));
+      }
+      const int64_t remaining = nextPollAt - now;
       if (remaining > 0) {
-        waitMs((uint32_t)remaining < IDLE_CHECK_MS ? (uint32_t)remaining : IDLE_CHECK_MS);
+        waitMs(remaining < (int64_t)IDLE_CHECK_MS ? (uint32_t)remaining : IDLE_CHECK_MS);
         continue;
       }
 
@@ -465,23 +524,41 @@ void taskMain(void*) {
       publishLink();
       // A show or an upload that began during this poll: do not keep the session through the wait below.
       if (showRunning() || ota::uploading()) gTransport.closeHeld();
-      // Steady polls are 1 s / 2 s apart start to start: count from when the currently-playing
-      // request ended, so a cover download after it does not push the next poll out (floor only).
-      const uint32_t delayMs = nextPollDelayAfterMs({true, gLastState, gErrors, gRetryAfterS}, gPollElapsedMs);
-      rateHold = gRetryAfterS > 0;
-      const uint32_t after = millis();
-      const uint32_t base = (gPollEndMs != 0 && gErrors == 0 && gRetryAfterS == 0) ? gPollEndMs : after;
-      nextPollAt = base + delayMs;
-      if ((int32_t)(nextPollAt - after) < (int32_t)MIN_GAP_MS) nextPollAt = after + MIN_GAP_MS;
-      Serial.printf("spotify: %s, errors %u, next poll in %u ms | stack free %u B | heap8 %u\n", playName(gLastState),
-                    gErrors, (unsigned)(nextPollAt - after), (unsigned)uxTaskGetStackHighWaterMark(nullptr), (unsigned)heap8());
+      const int64_t after = nowMs64();
+      const char* why;
+      if (gChecked) {
+        // Currently-playing answered this cycle; a recently-played after it may have failed (gErrors > 0). Keep
+        // the schedule (a song-end check stays); the next cycle tries recently-played first.
+        // Start to start, from when the currently-playing request went out: a cover download after it does not
+        // push the next check out.
+        nextPollAt = gSchedule.plan(gLimit.floorMs(after), gLimit.extrasAllowed(after));
+        switch (gSchedule.plannedKind()) {
+          case PollSchedule::Kind::SongEnd: why = "song end"; break;
+          case PollSchedule::Kind::Recheck: why = "re-check"; break;
+          case PollSchedule::Kind::FollowUp: why = "follow-up"; break;
+          default: why = "rhythm"; break;
+        }
+      } else if (gErrors > 0) {
+        nextPollAt = after + errorBackoffMs(gErrors);
+        why = "backoff";
+      } else {
+        nextPollAt = after + PollSchedule::PLAYING_MS;  // no answer and no error: an update began, or a hold
+        why = "none";
+      }
+      nextPollAt = notBeforeFloor(nextPollAt, gLastRequestMs, gLimit.floorMs(after));
+      if (nextPollAt < after + (int64_t)MIN_GAP_MS) nextPollAt = after + MIN_GAP_MS;
+      Serial.printf("spotify: %s, errors %u, next check in %u ms (%s) | %s, %u last hour, %u last day | stack free "
+                    "%u B | heap8 %u\n",
+                    playName(gLastState), gErrors, (unsigned)(nextPollAt - after), why,
+                    limitModeName(gLimit.mode(after)), (unsigned)gLimit.lastHour(after),
+                    (unsigned)gLimit.lastDay(after), (unsigned)uxTaskGetStackHighWaterMark(nullptr), (unsigned)heap8());
     } catch (const std::exception& e) {
       // Allocation failure somewhere in the cycle: keep the cover, back off, carry on.
       Serial.printf("spotify: exception (%s); backing off | heap8 %u\n", e.what(), (unsigned)heap8());
       setError(ERR_NO_MEMORY);
       if (gErrors < 255) gErrors++;
-      nextPollAt = millis() + nextPollDelayMs({true, gLastState, gErrors, 0});
-      rateHold = false;
+      const int64_t t = nowMs64();
+      nextPollAt = notBeforeFloor(t + errorBackoffMs(gErrors), gLastRequestMs, gLimit.floorMs(t));
       waitMs(IDLE_CHECK_MS);
     }
   }

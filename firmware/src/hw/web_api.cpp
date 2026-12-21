@@ -117,6 +117,7 @@ void handleState() {
     ds.link = gState->link;
     ds.clockSynced = clock.synced;
     ds.lastError = gState->lastError;
+    ds.limit = gState->limit;
     ds.nextChangeMinute = -1;
     if (clock.synced && gState->settings.schedule.enabled) {
       uint16_t m = nextChangeMinute(gState->settings.schedule, clock.weekday, clock.minuteOfDay);
