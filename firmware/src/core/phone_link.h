@@ -18,7 +18,7 @@
 //   keeps its full schedule, as if there were no phone; the phone's pictures are used as when trusted.
 // - Overruled: Spotify named another album, and that answer was allowed to stand. Full schedule, Spotify's covers only:
 //   a new message gets a check OVERRULED_CHECK_MS later instead of a picture, until Spotify agrees again or cannot be
-//   asked. The message Spotify contradicted never gets its picture.
+//   asked. The message Spotify contradicted never gets its picture, unless Spotify comes round to it.
 //
 // Trusted or watched, the phone comes first: a new album (album and artist, case ignored, spaces collapsed) is always
 // asked of the phone, and later messages for the same album ask again until its cover is settled: the phone's picture
@@ -35,7 +35,7 @@
 // while the phone is overruled.
 //
 // The song-end watch: the end comes from the phone (leftMs) or else from an agreeing answer. SONG_END_WAIT_MS after it
-// without a new message, the end counts as missed.
+// without a new message, the end counts as missed. The album's check is dropped then, as the full schedule runs.
 enum class PhoneState : uint8_t { Playing, Paused, Stopped, Gone };
 
 struct PhoneMessage {
@@ -96,8 +96,8 @@ class PhoneLink {
   // The album's check may bring a missing cover. Not while overruled: Spotify's own checks bring the cover then, and
   // the check after a new message is only an extra.
   bool coverMissing() const { return linked_ && cover_ != Cover::Settled && verdict_ != Verdict::AlbumDiffers; }
-  // The answer is for the phone's latest album: the album's name or the song's title is the same. Missing names never
-  // match. False when not linked.
+  // The answer is for the phone's latest album: the album's name is the same, or the song's title, unless the answer's
+  // album is the one the phone just left. Missing names never match. False when not linked.
   bool matches(const SpotifyAnswer& a) const;
 
   // The album's Spotify check. checkStarted: a check goes out; true: it is that one (again, if the last got no answer).
@@ -133,7 +133,8 @@ class PhoneLink {
   // What Spotify's last counted answer said about the phone. A new message does not change it.
   enum class Verdict : uint8_t { Unknown, Agrees, StateDiffers, AlbumDiffers };
   Verdict verdict_ = Verdict::Unknown;
-  bool contradicted_ = false;  // Spotify named another album for the last message itself: it never gets its picture
+  // Spotify named another album for the last message itself. cover_ is Settled as long as this is set: no picture.
+  bool contradicted_ = false;
   bool missedEnd_ = false;     // a song end passed without a word from the phone
   int64_t songEndMs_ = -1;     // when the phone's song should end; -1: not known
   bool endFromPhone_ = false;  // the phone gave it: Spotify's answers do not move it

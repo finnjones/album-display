@@ -464,6 +464,22 @@ void test_missing_names_never_match() {
   TEST_ASSERT_TRUE(l.matches(plays("", "One")));
 }
 
+void test_the_title_does_not_match_on_the_album_just_left() {
+  PhoneLink l;
+  trust(l, T0, playing("A", "Artist", "Intro"));
+  l.onMessage(T1, playing("B", "Artist", "Intro"), true);
+  l.pictureTaken(T1 + 500);
+  TEST_ASSERT_FALSE(l.matches(plays("a", "Intro")));
+  TEST_ASSERT_TRUE(l.matches(plays("B", "Intro")));
+  TEST_ASSERT_TRUE(l.matches(plays("B (Deluxe)", "Intro")));
+  TEST_ASSERT_TRUE(l.lateAnswer(T1 + 1000, plays("A", "Intro")));  // Spotify is behind: B's picture stays
+  l.spotifyAnswered(T1 + 1000, plays("A", "Intro"), false);
+  TEST_ASSERT_EQUAL_INT64(T1 + 20500, l.checkDueAtMs(T1 + 1000));
+  TEST_ASSERT_FALSE(l.matches(plays("A", "Intro")));  // no time limit
+  l.onMessage(T1 + 60000, playing("A", "Artist", "Intro"), true);  // back again: the album's name comes first
+  TEST_ASSERT_TRUE(l.matches(plays("A", "Intro")));
+}
+
 void test_answer_of_a_parsed_answer() {
   NowPlaying np;
   np.state = PlayState::Paused;
@@ -635,6 +651,63 @@ void test_a_song_end_missed_while_watched_asks_for_no_check() {
   l.spotifyAnswered(T0 + 6000, plays("A"), true);
   assertStanding(Standing::Watched, l, T0 + 6000);  // but it was missed all the same
   TEST_ASSERT_EQUAL_UINT32(1, l.readout(T0 + 6000).missedEnds);
+}
+
+// The phone is trusted and tells of B when B's song is over; at T1 + 5000 the end counts as missed.
+void missTheEndOfALateMessage(PhoneLink& l) {
+  trust(l, T0, "A");
+  PhoneMessage late = playing("B");
+  late.leftMs = 0;
+  l.onMessage(T1, late, true);
+  l.pictureTaken(T1 + 500);
+  TEST_ASSERT_EQUAL_INT64(T1 + 20500, l.checkDueAtMs(T1 + 500));
+  TEST_ASSERT_TRUE(l.takeMissedEnd(T1 + 5000));
+}
+
+void test_a_missed_song_end_replaces_the_albums_waiting_check() {
+  PhoneLink l;
+  missTheEndOfALateMessage(l);
+  TEST_ASSERT_EQUAL_INT64(-1, l.checkDueAtMs(T1 + 5000));
+  TEST_ASSERT_FALSE(l.checkStarted(T1 + 5000));
+  TEST_ASSERT_FALSE(l.lateAnswer(T1 + 5300, plays("C")));  // Spotify has moved on: shown at once
+  l.spotifyAnswered(T1 + 5300, plays("C"), true);
+  assertStanding(Standing::Overruled, l, T1 + 5300);
+
+  PhoneLink b;  // Spotify is behind: the album just left stays hidden
+  missTheEndOfALateMessage(b);
+  TEST_ASSERT_TRUE(b.lateAnswer(T1 + 5300, plays("A")));
+  b.spotifyAnswered(T1 + 5300, plays("A"), false);
+  assertStanding(Standing::Watched, b, T1 + 5300);
+}
+
+void test_a_missed_song_end_drops_the_check_whatever_the_standing_but_not_one_under_way() {
+  PhoneMessage late = playing("A");
+  late.leftMs = 0;
+  PhoneLink l;
+  l.onMessage(T0, late, true);  // watched
+  l.pictureTaken(T0 + 500);
+  TEST_ASSERT_FALSE(l.takeMissedEnd(T0 + 5000));
+  TEST_ASSERT_EQUAL_INT64(-1, l.checkDueAtMs(T0 + 5000));
+
+  PhoneLink u;
+  u.onMessage(T0, late, true);
+  TEST_ASSERT_TRUE(u.checkStarted(T0 + 4900));
+  u.takeMissedEnd(T0 + 5000);
+  TEST_ASSERT_TRUE(u.lateAnswer(T0 + 5300, plays("Z")));
+  TEST_ASSERT_TRUE(u.checkDone());
+}
+
+void test_a_picture_after_a_missed_song_end_hides_no_answers() {
+  PhoneLink l;
+  PhoneMessage late = playing("B");
+  late.leftMs = 0;
+  trust(l, T0, "A");
+  l.onMessage(T1, late, true);
+  l.takeMissedEnd(T1 + 5000);
+  TEST_ASSERT_TRUE(l.onMessage(T1 + 5100, late, true));  // the app's follow-up brings the picture only now
+  l.pictureTaken(T1 + 6000);
+  TEST_ASSERT_EQUAL_INT64(-1, l.checkDueAtMs(T1 + 6000));  // the full schedule confirms it
+  TEST_ASSERT_FALSE(l.lateAnswer(T1 + 8300, plays("C")));
 }
 
 void test_song_end_from_spotify_when_the_phone_gives_none() {
@@ -884,6 +957,7 @@ void test_a_picture_of_a_contradicted_message_that_fails_is_not_asked_for_again(
   overrule(l);
   l.resetTrust();
   l.pictureFailed(T1 + 1000, phoneCoverId("Old", "Artist"));
+  TEST_ASSERT_FALSE(l.coverMissing());
   TEST_ASSERT_FALSE(l.onMessage(T1 + 2000, playing("Old"), true));
 }
 
@@ -892,8 +966,22 @@ void test_a_contradicted_album_that_spotify_has_shown_since_needs_nothing() {
   overrule(l);
   l.spotifyAnswered(T1 + 15000, plays("Old"), true);
   assertStanding(Standing::Trusted, l, T1 + 15000);
+  l.spotifyAnswered(T1 + 18000, answer(PlayState::Nothing, ""), false);  // an ad: the cover stays on the panel
   TEST_ASSERT_FALSE(l.onMessage(T1 + 20000, playing("Old", "Artist", "Next"), true));
   TEST_ASSERT_EQUAL_INT64(-1, l.checkDueAtMs(T1 + 20000));
+}
+
+void test_agreement_after_a_contradiction_without_its_cover_asks_the_phone() {
+  PhoneLink l;
+  overrule(l);
+  TEST_ASSERT_FALSE(l.onMessage(T1 + 1000, playing("Old"), true));
+  l.spotifyAnswered(T1 + 15000, plays("Old"), false);  // agrees, but its cover did not download: "Hub" is still up
+  assertStanding(Standing::Trusted, l, T1 + 15000);
+  TEST_ASSERT_TRUE(l.coverMissing());
+  TEST_ASSERT_TRUE(l.onMessage(T1 + 16000, playing("Old"), true));  // no longer contradicted
+  l.spotifyAnswered(T1 + 30000, plays("Hub"), true);  // contradicted once more
+  TEST_ASSERT_FALSE(l.coverMissing());
+  TEST_ASSERT_FALSE(l.onMessage(T1 + 31000, playing("Old"), true));
 }
 
 void test_overruled_and_spotify_cannot_be_asked() {
@@ -1027,6 +1115,7 @@ int main(int, char**) {
   RUN_TEST(test_a_new_link_is_watched_until_spotify_agrees);
   RUN_TEST(test_the_title_alone_agrees);
   RUN_TEST(test_missing_names_never_match);
+  RUN_TEST(test_the_title_does_not_match_on_the_album_just_left);
   RUN_TEST(test_answer_of_a_parsed_answer);
   RUN_TEST(test_skips_keep_trust);
   RUN_TEST(test_paused_backup_is_2_min);
@@ -1036,6 +1125,9 @@ int main(int, char**) {
   RUN_TEST(test_leaving_the_link_is_off);
   RUN_TEST(test_missed_song_end);
   RUN_TEST(test_a_song_end_missed_while_watched_asks_for_no_check);
+  RUN_TEST(test_a_missed_song_end_replaces_the_albums_waiting_check);
+  RUN_TEST(test_a_missed_song_end_drops_the_check_whatever_the_standing_but_not_one_under_way);
+  RUN_TEST(test_a_picture_after_a_missed_song_end_hides_no_answers);
   RUN_TEST(test_song_end_from_spotify_when_the_phone_gives_none);
   RUN_TEST(test_spotify_never_moves_the_phones_song_end);
   RUN_TEST(test_answers_that_tell_no_song_end);
@@ -1052,6 +1144,7 @@ int main(int, char**) {
   RUN_TEST(test_contradicted_after_a_new_message_and_its_recheck);
   RUN_TEST(test_a_picture_of_a_contradicted_message_that_fails_is_not_asked_for_again);
   RUN_TEST(test_a_contradicted_album_that_spotify_has_shown_since_needs_nothing);
+  RUN_TEST(test_agreement_after_a_contradiction_without_its_cover_asks_the_phone);
   RUN_TEST(test_overruled_and_spotify_cannot_be_asked);
   RUN_TEST(test_a_failed_check_changes_nothing_otherwise);
   RUN_TEST(test_a_recheck_that_finds_the_album_left_makes_it_watched);

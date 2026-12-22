@@ -123,9 +123,8 @@ bool PhoneLink::onMessage(int64_t nowMs, const PhoneMessage& m, bool spotifyFree
   if (wasOverruled && !spotifyFree && !contradicted_) verdict_ = Verdict::Unknown;
   if (!repeat) {
     std::string key = albumKey(m.album, m.artist);
-    // After a contradiction the panel shows Spotify's album, so the phone's counts as new even with the same name,
-    // unless Spotify's cover for it has come up since.
-    const bool newAlbum = !wasLive || key != key_ || wasOverruled || (wasContradicted && key != onPanel_);
+    // After a contradiction the panel shows Spotify's album, so the phone's counts as new even with the same name.
+    const bool newAlbum = !wasLive || key != key_ || wasOverruled || wasContradicted;
     if (newAlbum) left_ = nameOfKey(key_);  // the same album again: then none was left just now
     linked_ = true;
     liveAtMs_ = nowMs;
@@ -148,7 +147,7 @@ bool PhoneLink::onMessage(int64_t nowMs, const PhoneMessage& m, bool spotifyFree
       checkAtMs_ = nowMs + PAUSE_CHECK_MS;
     }
   }
-  if (cover_ == Cover::Settled || contradicted_ || verdict_ == Verdict::AlbumDiffers) return false;
+  if (cover_ == Cover::Settled || verdict_ == Verdict::AlbumDiffers) return false;
   cover_ = Cover::Picture;
   return true;
 }
@@ -179,15 +178,16 @@ bool PhoneLink::pictureWanted(std::string_view album, std::string_view artist) c
 void PhoneLink::pictureTaken(int64_t nowMs) {
   if (cover_ != Cover::Picture) return;
   cover_ = Cover::Settled;
+  onPanel_.clear();
+  pictures_++;
+  if (missedEnd_) return;  // the full schedule confirms it; a check of its own would hide those answers
   check_ = Check::Due;
   pauseCheck_ = false;
   checkAtMs_ = nowMs + CONFIRM_MS;
-  onPanel_.clear();
-  pictures_++;
 }
 
 void PhoneLink::pictureFailed(int64_t nowMs, std::string_view id) {
-  if (!linked_ || cover_ != Cover::Settled || idOfKey(key_) != id) return;
+  if (!linked_ || contradicted_ || cover_ != Cover::Settled || idOfKey(key_) != id) return;
   cover_ = Cover::Open;
   if (check_ == Check::Due) checkAtMs_ = nowMs;
 }
@@ -197,7 +197,10 @@ void PhoneLink::pictureNotWanted() {
 }
 
 bool PhoneLink::matches(const SpotifyAnswer& a) const {
-  return linked_ && (sameName(a.album, last_.album) || sameName(a.song, last_.title));
+  if (!linked_) return false;
+  if (sameName(a.album, last_.album)) return true;
+  // Albums in a row can share a song title ("Intro"): on the album just left it is Spotify being behind.
+  return !sameName(a.album, left_) && sameName(a.song, last_.title);
 }
 
 int64_t PhoneLink::checkDueAtMs(int64_t nowMs) const {
@@ -252,6 +255,8 @@ void PhoneLink::spotifyAnswered(int64_t nowMs, const SpotifyAnswer& a, bool show
   }
   const bool coverUp = shown && current;
   if (coverUp) cover_ = Cover::Settled;
+  else if (current && contradicted_) cover_ = Cover::Open;  // the album that contradicted the phone is still up
+  if (current) contradicted_ = false;  // Spotify has come round to the phone's message
   // The check that is due has nothing left to find out.
   if (check_ == Check::Due && (pauseCheck_ ? agrees : coverUp)) check_ = Check::None;
 }
@@ -267,6 +272,8 @@ bool PhoneLink::takeMissedEnd(int64_t nowMs) {
   songEndMs_ = -1;
   missedEnd_ = true;
   missedEnds_++;
+  // The song-end check or the full schedule does for the album's check. Left waiting, it would make their answers late.
+  if (check_ == Check::Due) check_ = Check::None;
   return wasTrusted;
 }
 
