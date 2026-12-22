@@ -8,8 +8,9 @@
 // When the next currently-playing check goes out: PollSchedule's rhythm, the phone link's wishes, Spotify's limits and
 // error backoffs in one place. Pure logic, no Arduino. Times: monotonic ms from the device's own clock.
 //
-// - A trusted phone: every PhoneLink::BACKUP_MS, counted from the last request. Otherwise PollSchedule, which is fed
-//   every answer in every standing, so it is current when trust is lost.
+// - A trusted phone: every PhoneLink::BACKUP_PLAYING_MS (BACKUP_PAUSED_MS after a paused message), counted from the
+//   last request. Otherwise PollSchedule, which is fed every answer in every standing, so it is current when trust is
+//   lost.
 // - The phone's album gets its own check when that is due (see PhoneLink) and one re-check (PhoneRecheck).
 // - A song end missed while the phone was trusted is checked at once, as PollSchedule's own song-end check: Spotify
 //   still on the old song is asked again 3 s and then 6 s later.

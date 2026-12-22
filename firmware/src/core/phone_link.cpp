@@ -172,7 +172,10 @@ const char* PhoneLink::why() const {
   return verdict_ == Verdict::Agrees ? "agrees" : "not confirmed";
 }
 
-uint32_t PhoneLink::backupMs(int64_t nowMs) const { return standing(nowMs) == Standing::Trusted ? BACKUP_MS : 0; }
+uint32_t PhoneLink::backupMs(int64_t nowMs) const {
+  if (standing(nowMs) != Standing::Trusted) return 0;
+  return last_.state == PhoneState::Paused ? BACKUP_PAUSED_MS : BACKUP_PLAYING_MS;
+}
 
 bool PhoneLink::pictureWanted(std::string_view album, std::string_view artist) const {
   return cover_ == Cover::Picture && linked_ && albumKey(album, artist) == key_;

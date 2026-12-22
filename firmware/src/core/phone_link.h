@@ -13,7 +13,9 @@
 // may only make changes faster: while the link is live it has one of three standings, and only a trusted phone makes
 // the display check Spotify less.
 // - Trusted: Spotify's last answer agreed with the phone (album or song title, and play state), the phone plays on
-//   itself, and no song end was missed. Spotify is checked every BACKUP_MS.
+//   itself, and no song end was missed. Spotify is checked every BACKUP_PLAYING_MS, or every BACKUP_PAUSED_MS while the
+//   phone's last message is paused: a hub that starts slowly, or a phone that goes quiet right after, must not leave the
+//   wrong cover up for minutes.
 // - Watched: everything between (a new link, another device, a missed song end, a play state that differs). The display
 //   keeps its full schedule, as if there were no phone; the phone's pictures are used as when trusted.
 // - Overruled: Spotify named another album, and that answer was allowed to stand. Full schedule, Spotify's covers only:
@@ -75,7 +77,7 @@ struct PhoneLinkReadout {
 class PhoneLink {
  public:
   static constexpr int64_t LIVE_MS = 600000;
-  static constexpr uint32_t BACKUP_MS = 120000;
+  static constexpr uint32_t BACKUP_PLAYING_MS = 120000, BACKUP_PAUSED_MS = 30000;
   static constexpr int64_t NO_PICTURE_MS = 4000;  // before the app's first follow-up (5 s)
   static constexpr int64_t CONFIRM_MS = 20000;
   static constexpr int64_t LEFT_HIDE_MS = 45000;  // the album just left is not shown for this long
@@ -87,7 +89,7 @@ class PhoneLink {
   bool live(int64_t nowMs) const;
   Standing standing(int64_t nowMs) const;
   const char* why() const;                 // the reason for the standing, for the log; of no use when it is Off
-  uint32_t backupMs(int64_t nowMs) const;  // BACKUP_MS while trusted, else 0: the full schedule
+  uint32_t backupMs(int64_t nowMs) const;  // the backup interval while trusted, else 0: the full schedule
   // A picture is acceptable only for the phone's latest album, and only while it is asked for.
   bool pictureWanted(std::string_view album, std::string_view artist) const;
   void pictureTaken(int64_t nowMs);  // counts it; the album is settled

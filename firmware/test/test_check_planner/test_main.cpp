@@ -58,6 +58,7 @@ class Replay {
   int64_t heldFromMs = -1, heldUntilMs = -1;      // Spotify's hold, then SpotifyLimit's first 10 minutes after it
   int64_t errorsFromMs = -1, errorsUntilMs = -1;  // requests get a network error
   int64_t wifiBackMs = -1;
+  int64_t pausedFromMs = -1, pausedUntilMs = -1;  // Spotify says paused, with the song it had when it began
 
   void phone(int64_t atMs, const PhoneMessage& m) { messages_.push_back({atMs, m}); }
   // The phone sends songs[index] delayMs after it began.
@@ -131,6 +132,11 @@ class Replay {
   }
 
   NowPlaying spotifyAt(int64_t atMs) const {
+    if (atMs >= pausedFromMs && atMs < pausedUntilMs) {
+      NowPlaying np = spotifyAt(pausedFromMs - 1);
+      if (np.hasCover) np.state = PlayState::Paused;
+      return np;
+    }
     const Song* on = nullptr;
     for (const Song& s : songs) {
       if (s.startMs <= atMs) on = &s;
@@ -347,6 +353,45 @@ void test_replay_paused_right_after_a_new_album() {
     assertBetween(paused + 8000, paused + 9000, r.shownAt("Poison"));
     TEST_ASSERT_EQUAL_INT(2, r.requestsIn(paused, r.shownAt("Poison")));
   }
+}
+
+// The phone says paused and goes quiet; Spotify still says paused while the hub starts (7 s), then the hub plays
+// another album.
+void test_replay_paused_then_the_hub_starts_late() {
+  for (int64_t hubAt = 67000; hubAt <= 70000; hubAt += 250) {
+    Replay r;
+    r.songs = {{0, "Phone", "Song", 900000}, {hubAt, "Hub", "Other", 900000}};
+    r.pausedFromMs = 60000;
+    r.pausedUntilMs = hubAt;
+    r.phoneSends(0, 500);
+    r.phone(60500, message(PhoneState::Paused, "Phone", "Song"));
+    r.run(300000);
+    assertStood(Standing::Trusted, r.standingAt(hubAt - 1));
+    assertPanel({"Phone", "Hub"}, r);
+    assertBetween(hubAt, hubAt + 32000, r.shownAt("Hub"));
+  }
+}
+
+// Paused on the phone, nothing else playing: 30 s checks while trusted, then the usual paused rhythm.
+void test_replay_a_long_pause_on_the_phone_alone() {
+  Replay r;
+  r.songs = {{0, "Phone", "Song", 900000}};
+  r.pausedFromMs = 60000;
+  r.pausedUntilMs = 2000000;
+  r.phoneSends(0, 500);
+  r.phone(60500, message(PhoneState::Paused, "Phone", "Song"));
+  r.run(60500 + 600000 + 120000);
+  assertPanel({"Phone"}, r);
+  assertStood(Standing::Trusted, r.standingAt(100000));
+  assertStood(Standing::Off, r.standingAt(60500 + 600000 + 1000));
+  TEST_ASSERT_LESS_OR_EQUAL_INT(22, r.requestsIn(60500, 60500 + 600000));
+  int64_t prev = -1;
+  for (int64_t t : r.requests) {
+    if (t < 60500 + 600000 + 1000) continue;
+    if (prev >= 0) assertBetween(29000, 61000, t - prev);
+    prev = t;
+  }
+  TEST_ASSERT_TRUE(prev >= 0);
 }
 
 void test_replay_phone_repeats_old_news() {
@@ -913,6 +958,8 @@ int main() {
   RUN_TEST(test_replay_quiet_old_app);
   RUN_TEST(test_replay_phone_says_paused);
   RUN_TEST(test_replay_paused_right_after_a_new_album);
+  RUN_TEST(test_replay_paused_then_the_hub_starts_late);
+  RUN_TEST(test_replay_a_long_pause_on_the_phone_alone);
   RUN_TEST(test_replay_phone_repeats_old_news);
   RUN_TEST(test_replay_another_device_phone_silent);
   RUN_TEST(test_song_end_with_spotify_behind);

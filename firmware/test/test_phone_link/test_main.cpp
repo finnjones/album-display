@@ -517,11 +517,18 @@ void test_skips_keep_trust() {
   assertStanding(Standing::Trusted, l, t + 20500);
 }
 
-void test_paused_backup_is_2_min() {
+void test_paused_backup_is_30_s() {
   PhoneLink l;
   trust(l, T0, paused("A"));
   assertStanding(Standing::Trusted, l, T0 + TRUST_MS);
-  TEST_ASSERT_EQUAL_UINT32(120000, l.backupMs(T0 + TRUST_MS));
+  TEST_ASSERT_EQUAL_UINT32(30000, l.backupMs(T0 + TRUST_MS));
+  TEST_ASSERT_EQUAL_UINT32(30000, PhoneLink::BACKUP_PAUSED_MS);
+  TEST_ASSERT_EQUAL_UINT32(120000, PhoneLink::BACKUP_PLAYING_MS);
+  // Playing again: the long backup is back (a new state is a new message, and Spotify's answer must agree).
+  l.onMessage(T0 + 50000, playing("A", "Artist", "Song"), true);
+  l.spotifyAnswered(T0 + 55000, plays("A", "Song"), true);
+  assertStanding(Standing::Trusted, l, T0 + 55000);
+  TEST_ASSERT_EQUAL_UINT32(120000, l.backupMs(T0 + 55000));
 }
 
 void test_another_device_is_watched() {
@@ -1191,7 +1198,7 @@ int main(int, char**) {
   RUN_TEST(test_the_title_does_not_match_on_the_album_just_left);
   RUN_TEST(test_answer_of_a_parsed_answer);
   RUN_TEST(test_skips_keep_trust);
-  RUN_TEST(test_paused_backup_is_2_min);
+  RUN_TEST(test_paused_backup_is_30_s);
   RUN_TEST(test_another_device_is_watched);
   RUN_TEST(test_nothing_playing_or_no_cover_is_not_agreement);
   RUN_TEST(test_reset_trust);
