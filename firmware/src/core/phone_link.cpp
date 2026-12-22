@@ -3,6 +3,7 @@
 #include <ArduinoJson.h>
 #include <stdio.h>
 
+#include <algorithm>
 #include <utility>
 
 #include "poll_policy.h"
@@ -145,6 +146,8 @@ bool PhoneLink::onMessage(int64_t nowMs, const PhoneMessage& m, bool spotifyFree
       check_ = Check::Due;
       pauseCheck_ = true;
       checkAtMs_ = nowMs + PAUSE_CHECK_MS;
+    } else if (m.state == PhoneState::Paused && check_ == Check::Due) {
+      checkAtMs_ = std::min(checkAtMs_, nowMs + PAUSE_CHECK_MS);  // the album's own check does for the pause
     }
   }
   if (cover_ == Cover::Settled || verdict_ == Verdict::AlbumDiffers) return false;

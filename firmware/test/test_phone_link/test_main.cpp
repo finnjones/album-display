@@ -823,10 +823,9 @@ void test_pause_with_a_new_album_keeps_the_albums_check() {
   TEST_ASSERT_TRUE(l.onMessage(T1, paused("B"), true));
   TEST_ASSERT_EQUAL_INT64(T1 + 4000, l.checkDueAtMs(T1));
   l.pictureTaken(T1 + 500);
-  l.onMessage(T1 + 1000, playing("B"), true);  // neither a play nor a pause of the album touches it
+  TEST_ASSERT_EQUAL_INT64(T1 + 20500, l.checkDueAtMs(T1 + 500));
+  l.onMessage(T1 + 1000, playing("B"), true);  // the play does not touch it
   TEST_ASSERT_EQUAL_INT64(T1 + 20500, l.checkDueAtMs(T1 + 1000));
-  l.onMessage(T1 + 2000, paused("B"), true);
-  TEST_ASSERT_EQUAL_INT64(T1 + 20500, l.checkDueAtMs(T1 + 2000));
 
   PhoneLink n;  // a new album right after a pause: its check is not a pause check
   trust(n, T0, "A");
@@ -834,6 +833,31 @@ void test_pause_with_a_new_album_keeps_the_albums_check() {
   n.onMessage(T1 + 1000, playing("B"), true);
   n.onMessage(T1 + 2000, playing("B", "Artist", "Next"), true);
   TEST_ASSERT_EQUAL_INT64(T1 + 5000, n.checkDueAtMs(T1 + 2000));
+}
+
+void test_a_pause_brings_the_albums_waiting_check_forward() {
+  PhoneLink l;
+  trust(l, T0, "A");
+  l.onMessage(T1, playing("B"), true);
+  l.pictureTaken(T1 + 1000);
+  l.onMessage(T1 + 2000, paused("B"), true);
+  TEST_ASSERT_EQUAL_INT64(T1 + 7000, l.checkDueAtMs(T1 + 2000));
+  l.onMessage(T1 + 3000, paused("B"), true);  // a repeat does not move it
+  TEST_ASSERT_EQUAL_INT64(T1 + 7000, l.checkDueAtMs(T1 + 3000));
+  l.onMessage(T1 + 4000, playing("B"), true);  // still the album's check: the play does not cancel it
+  TEST_ASSERT_EQUAL_INT64(T1 + 7000, l.checkDueAtMs(T1 + 4000));
+  l.onMessage(T1 + 5000, paused("B"), true);  // nor does the next pause put it off
+  TEST_ASSERT_EQUAL_INT64(T1 + 7000, l.checkDueAtMs(T1 + 5000));
+  TEST_ASSERT_TRUE(l.checkStarted(T1 + 7000));
+  l.onMessage(T1 + 7100, playing("B"), true);
+  l.onMessage(T1 + 7200, paused("B"), true);  // under way: left alone
+  TEST_ASSERT_EQUAL_INT64(-1, l.checkDueAtMs(T1 + 7200));
+  TEST_ASSERT_TRUE(l.checkDone());
+
+  PhoneLink soon;  // no picture yet: the check is due sooner than the pause would have it
+  soon.onMessage(T0, playing("B"), true);
+  soon.onMessage(T0 + 1000, paused("B"), true);
+  TEST_ASSERT_EQUAL_INT64(T0 + 4000, soon.checkDueAtMs(T0 + 1000));
 }
 
 void test_a_picture_taken_during_a_pause_check_gets_its_confirmation() {
@@ -1136,6 +1160,7 @@ int main(int, char**) {
   RUN_TEST(test_pause_check_after_5_s);
   RUN_TEST(test_an_earlier_answer_does_for_the_pause_check_only_when_it_agrees);
   RUN_TEST(test_pause_with_a_new_album_keeps_the_albums_check);
+  RUN_TEST(test_a_pause_brings_the_albums_waiting_check_forward);
   RUN_TEST(test_a_picture_taken_during_a_pause_check_gets_its_confirmation);
   RUN_TEST(test_another_album_overrules_after_the_recheck);
   RUN_TEST(test_while_overruled_spotify_comes_first);

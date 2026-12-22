@@ -319,6 +319,24 @@ void test_replay_phone_says_paused() {
   assertBetween(POISON_MS, POISON_MS + 3000, r.shownAt("Poison"));
 }
 
+// The music moves to another device right after the phone's new album: the phone says paused, another album plays there.
+void test_replay_paused_right_after_a_new_album() {
+  for (int64_t after = 1250; after <= 5000; after += 250) {  // from when the picture is up
+    const int64_t paused = LOVELY_MS + 500 + after;
+    Replay r;
+    r.songs = thatMorning();
+    r.songs[2].startMs = paused;
+    r.phoneSends(0, 500);
+    r.phoneSends(1, 500);
+    r.phone(paused, message(PhoneState::Paused, "Menagerie", "Lovely Day"));
+    r.run(400000);
+    assertPanel({"Rain", "Menagerie", "Poison"}, r);
+    // The check 5 s after the pause is still hidden (Spotify could be behind), the re-check 3 s later is not.
+    assertBetween(paused + 8000, paused + 9000, r.shownAt("Poison"));
+    TEST_ASSERT_EQUAL_INT(2, r.requestsIn(paused, r.shownAt("Poison")));
+  }
+}
+
 void test_replay_phone_repeats_old_news() {
   for (int64_t delay = 0; delay <= 3000; delay += 250) {
     Replay r;
@@ -873,6 +891,7 @@ int main() {
   RUN_TEST(test_replay_phone_goes_quiet);
   RUN_TEST(test_replay_quiet_old_app);
   RUN_TEST(test_replay_phone_says_paused);
+  RUN_TEST(test_replay_paused_right_after_a_new_album);
   RUN_TEST(test_replay_phone_repeats_old_news);
   RUN_TEST(test_replay_another_device_phone_silent);
   RUN_TEST(test_song_end_with_spotify_behind);

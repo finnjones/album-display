@@ -27,7 +27,8 @@
 // The album's check: one per album, CONFIRM_MS after the phone's picture (it puts Spotify's original up, and corrects a
 // phone that sent the previous album's art), or NO_PICTURE_MS after the album came when there is no picture yet. A new
 // album replaces the check of the one before, so a burst of skips gets one. A pause without a new album gets a check
-// PAUSE_CHECK_MS later in the same place: the music may have moved to another device.
+// PAUSE_CHECK_MS later in the same place, or brings the album's waiting check forward to then: the music may have moved
+// to another device.
 //
 // Late answers: until that check has answered, an answer for another album than the phone's is not shown and changes
 // nothing: Spotify's Web API is often behind the phone. The answers after it (the re-check, see PhoneRecheck, and the
