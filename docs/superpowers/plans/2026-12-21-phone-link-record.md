@@ -126,6 +126,18 @@ Rulings (made on the owner's behalf; each with what it costs if wrong):
   is the old song's only while its time stamp is the one already seen with the song before, in the same session; a
   new session starts afresh; blank metadata is not a song. The bookkeeping is a small pure class, `SongClock`, with
   tests. Cost if the old rule had stayed: a song end minutes late when moving between devices.
+- Final review rulings:
+  - While trusted and the phone's last message is `paused`, the backup check comes every 30 s instead of every 2
+    minutes (the approved design says 2 minutes in both states). A hub that takes more than 5 s to start would
+    otherwise show a wrong cover for 2 minutes, one of the owner's three suspected causes. Cost if wrong: about 15
+    more requests per long pause (the link lapses after 10 minutes), far below the caps.
+  - The time left in a song is divided by the playback speed (podcasts), and the followed session is compared by its
+    token, not by controller object. Both are small and in this change's own code.
+  - `remote` or play state flapping while overruled may add checks (195 in 10 minutes if it flipped every 3 s). Left
+    as it is and the design's sentence corrected: unlikely, and the caps, floors and holds still bind; the tidy fix
+    would refuse the phone's picture during a hold. Cost if wrong: extra checks up to the 450 cap.
+  - A restarted display may take an old picture for about 15 s from an app still retrying one. Left as it is: it
+    corrects itself. Cost if wrong: 15 s of an old cover after a restart.
 - Models: Opus for the state machine and the planner (tasks 2 and 3), Sonnet for the rest.
 
 Left open (found in review, judged small, not fixed):
@@ -136,12 +148,10 @@ Left open (found in review, judged small, not fixed):
 - An exception or an OTA return after a check started leaves the album's check under way with no `spotifyFailed()`;
   the next answer settles it (as in release 13).
 - Log lines "one re-check" and "re-check found" follow `why()` and can be mislabelled (log only).
-- `check_planner.h`: the comment on `nextAtMs()` should say it is read right after `finished()`/`failed()`.
+- Do not ask for a picture when `leftMs` is 0 (final review, minor, deferred).
 - Android: buffering at the start of a song can give a song end too early (a false missed end costs some checks for
   one song); a seek is not reported (by design).
 - `PhoneLinkService.stop()` off the main thread posts "unfollow", which could run after a new follow (older code).
-- `graph.store` is evaluated outside `check()`'s try, so a failing graph could crash the process from the start check;
-  pass a function or catch at the call sites (wants fixing).
 - `connected` is one flag for possibly two service instances; harmless as read today.
 
 What no test covers (only the device and the owner's phone can show it):

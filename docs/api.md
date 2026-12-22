@@ -50,7 +50,7 @@ answers `401 {"error":"unauthorized"}`. Bad input gives `400 {"error":"<reason>"
   check 1 s after the song should end; every 30 s for the first 10 min paused, then every 60 s; every 30 s for the
   first 5 min with nothing playing, every 60 s until 30 min, then every 120 s. Spotify's limits slow this further
   (`spotifyLimit` below). While the phone link is live and trusted (see "Phone link" below) these checks are only a
-  backup, one every 2 minutes; a watched or overruled phone leaves the full schedule as it is.
+  backup, one every 2 minutes (every 30 s while the phone's last message is `paused`); a watched or overruled phone leaves the full schedule as it is.
 
 ## Wi-Fi and health fields
 
@@ -207,7 +207,9 @@ has another `state`, gets `400 {"error":"invalid body"}`.
 - A repeated message (state, album, artist, title and `remote` all equal to the last message's) renews nothing: not the
   10 minutes, not the song end, and once the link has ended it starts nothing. While the link is live and the cover is
   missing it still gets `{"cover":"send"}`, so the app's follow-ups keep working, unless Spotify has contradicted that
-  very message: then it gets `{"cover":"no"}`, and only a new message can ask again.
+  very message: then it gets `{"cover":"no"}`, and only a new message can ask again, except that when Spotify itself
+  then agrees with that message but its cover could not be shown, the message is no longer contradicted and the
+  phone's picture is wanted again.
 - An album change is judged against the phone's previous message only (not Spotify's text), comparing album and
   artist with case ignored and leading, trailing and repeated spaces collapsed. Once the link has ended (10 quiet
   minutes, `stopped` or `gone`), the next `playing` or `paused` message counts as a new album, even for the same one.
@@ -281,7 +283,8 @@ check Spotify less. The design is `docs/superpowers/specs/2026-12-22-self-checki
 
 - `trusted`: Spotify's last answer agreed with the phone (the same album or song title, and the same play state), the
   phone plays on itself (`remote` false) and no song end was missed. Release 10's checks become a backup: one every
-  120,000 ms, playing or paused, counted from the last Spotify request, besides the one check per album (see `POST
+  120,000 ms while the phone's last message is `playing`, 30,000 ms while it is `paused`, counted from the last
+  Spotify request, besides the one check per album (see `POST
   /nowplaying`) and the checks below. No song-end checks, re-checks or follow-ups of the usual schedule.
 - `watched`: everything between: a new link, playing on another device, a missed song end, a play state that differs.
   The display keeps release 10's full schedule as if there were no phone; the phone's pictures are used as when trusted.

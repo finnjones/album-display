@@ -73,7 +73,7 @@ While the link is live the phone has one standing. With no live link the display
 
 | Standing | When | Whose cover comes first | Display's own checks |
 |---|---|---|---|
-| **Trusted** | Spotify's last answer agreed with the phone, the phone plays on itself, no song end was missed | The phone's picture, confirmed 20 s later (release 13) | Backup only: every 2 min, playing or paused, plus the song-end watch below |
+| **Trusted** | Spotify's last answer agreed with the phone, the phone plays on itself, no song end was missed | The phone's picture, confirmed 20 s later (release 13) | Backup only: every 2 min while the phone says playing, every 30 s while it says paused (changed in building), plus the song-end watch below |
 | **Watched** | Everything between: a new link, playing on another device, a missed song end, or play/pause differs | The phone's picture, as when trusted | The full schedule (`PollSchedule`), as if there were no phone |
 | **Overruled** | An answer from Spotify that was allowed to stand named another album | Spotify. No picture is asked for or taken | The full schedule, and a new message from the phone triggers a check |
 
@@ -91,6 +91,12 @@ display can check again after a break: it checks at once then, and the phone ear
 
 The paused backup becomes 2 minutes (it was 5). The link lapses after 10 quiet minutes anyway, so this is about three
 more requests per long pause, and music started elsewhere during a pause is found in 2 minutes.
+*Changed in building:* the paused backup is 30 s, not 2 minutes (`BACKUP_PAUSED_MS`; the playing backup stays 2
+minutes, `BACKUP_PLAYING_MS`), counted from the last request as before. The 5 s pause check finds Spotify still paused
+when the hub is slow to start (7 s in the review's walk), so the phone is trusted, the hub then plays another album and
+the next 2-minute backup would be 118 s late. With 30 s the right cover is within 32 s of the hub's start. The cost is
+at most about 20 requests in a 10-minute pause (the link lapses after 10 quiet minutes, then the usual paused rhythm,
+which is also 30 s), far below the caps. Floors, holds and the backoff are unchanged.
 
 ### What counts as an answer
 
@@ -172,7 +178,8 @@ album check is brought forward, and a picture that comes later keeps that deadli
 
 - When trust is lost because of an answer, the full schedule is planned from that answer; no extra check.
 - When `remote` turns on, the full schedule counts from the last request, so the next check is at least 15 s after it.
-  A phone whose output flips back and forth cannot add checks.
+  A phone whose output flips back and forth cannot add checks while it is trusted; while overruled it can, within the
+  caps, floors and holds (in the review's walk, 195 checks in 10 minutes if it flipped every 3 s).
 - A missed song end checks at once, as above.
 - The new checks (song end, pause, overruled) are extra checks like today's song-end checks: they go out only while the
   limits allow extras. In a slow spell, at a cap or in the ramp after a hold they are not sent; the full schedule at
@@ -230,6 +237,7 @@ every 30 s, slowing to 2 minutes, as today.
 | Listening | Now | This design |
 |---|---|---|
 | On the phone, trusted | about 30 an hour, plus one per album | the same, plus one per pause |
+| Paused on the phone, trusted | about 12 an hour | about 120 an hour while the link lives (10 minutes: at most 22) |
 | On another device | about 30 an hour | about 240, plus about one per song |
 | Six hours casting in a day | - | about 1,600 |
 
@@ -241,7 +249,8 @@ At a cap, or in a slow spell, checks drop to one a minute and the song-end check
 - Native tests for every rule above, in `core/`: each standing and each way in and out of it, repeated messages, the
   song-end watch with and without `leftMs`, the pause check, hidden answers, a hold while overruled,
   a contradicted message repeated after an error, an album spelled two ways, a burst of skips in every
-  standing, and the number of requests in each.
+  standing, and the number of requests in each. The paused backup: the value in `test_phone_link`, a replay of a slow
+  hub (right cover within 32 s of its start) and a 10-minute pause with nothing else playing (at most 22 requests).
 - **A replay of 2026-12-22's timeline** for each of the three cases, with a simulated Spotify, asserting when the
   right album is known. The choice of the next check has to move out of `spotify_task.cpp` into `core/` far enough to
   make this possible.
@@ -259,6 +268,6 @@ the change.
 
 ## Calls made without the owner (theirs to overrule)
 
-5 s of patience after a song end and after a pause; a paused backup every 2 minutes instead of 5; 45 s instead of 120 s for hiding the album just left; full 15 s
+5 s of patience after a song end and after a pause; a paused backup every 30 s instead of 5 minutes (2 minutes in the first design, changed in building); 45 s instead of 120 s for hiding the album just left; full 15 s
 checks for as long as another device is playing, even when the phone is keeping up; Spotify first after the
 phone was contradicted, until they agree; app and display updates both needed for the full effect.

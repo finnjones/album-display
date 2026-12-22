@@ -550,27 +550,36 @@ key, and can be skipped):
    figure by only one or two. The last cover stays right and is swapped for Spotify's own about 20 s later.
 4. The casting check (self-checking release). It shows whether the display stays right when the music moves to
    another device, here the Nest Hub, and whether it gets back to normal afterwards. You need the phone, the hub and a
-   clock or stopwatch. Switch Developer on in the app, so that Developer settings shows the `Phone link live` line. It
-   now ends with the display's standing (trusted, watched or overruled) and, when the phone says so, "playing on
-   another device". Open Developer settings before each part and read that line again after each one. For each part
+   clock or stopwatch. Switch Developer on in the app, so that Developer settings shows the `Phone link live` line. Right
+   after "live" it now says the display's standing (trusted, watched or overruled) and, when the phone says so,
+   "playing on another device", for example `Phone link live, trusted, last message 12 s ago`. Open Developer settings before each part and read that line again after each one. For each part
    below, start the stopwatch at the moment you act and stop it when the cover on the display is right. Write the
    seconds and the standing in the results table.
-   a. Play an album on the phone itself and wait until the cover is up. The line should say trusted. Not a result, just
-      the starting point.
+   a. Play a playlist whose songs come from different albums, on the phone itself, and wait until the cover is up. Use
+      such a playlist for the whole check: the songs of one album share one cover, so when a song ends nothing on the
+      display would change and there would be nothing to time. The line should say trusted. Not a result, just the
+      starting point.
    b. In Spotify on the phone tap the "devices" button (the speaker icon at the bottom of the playing screen) and
       choose the hub. The music now plays on the hub. Read the line: it should say "playing on another device" and
       watched. If it does not, note that: Android may not report the hub as another device (not verified before this
       check), and the next parts then take a little longer.
    c. Let two songs end by themselves on the hub, without touching anything. For each, note the seconds from the end
-      of the song (the hub moves on) until the display shows the right cover. Expected: 5 to 15 seconds.
+      of the song (the hub moves on) until the display shows the right cover. Expected: within 15 seconds, often faster.
    d. Skip a song on the phone (the next button in Spotify on the phone). Expected: the right cover within a few
       seconds; note the seconds.
    e. Skip a song on the hub itself (tap its screen, or say so to it), not on the phone. Expected: the right cover
       within about 20 seconds once the display is watching (the line said watched in part b). Up to about 2 minutes
       is normal for the very first one, if the line still said trusted before it.
-   f. Pause on the phone or the hub for a minute. Expected: if the pause covers an album change (you changed album just
-      before), the cover is right within about 10 seconds of pausing; otherwise nothing changes. Then press play again.
-   g. Move the music back to the phone (the devices button, then "This phone"). The line should return to trusted
+   f. The silent phone, the case this release is for. With the music playing on the hub, turn the phone's Wi-Fi off
+      (swipe down from the top of the screen and tap Wi-Fi). The hub plays on, but the app cannot send anything. Let
+      two songs end by themselves. For each, note the seconds from the end of the song until the display shows the
+      right cover. Expected: the right cover within about 15 seconds each time. Then turn the phone's Wi-Fi on again,
+      wait for the next song change and read the line: it should say live again, with a standing, and the covers should
+      stay right.
+   g. Pause on the phone or the hub for a minute. Expected: if the pause covers an album change (you changed album just
+      before), the cover is right within about 10 seconds of pausing; if the hub took a while to start, up to about 35
+      seconds; otherwise nothing changes. Then press play again.
+   h. Move the music back to the phone (the devices button, then "This phone"). The line should return to trusted
       after a minute or two of the cover being right, no longer "playing on another device".
 5. Pause for 12 minutes, then press play. After the 10 minutes the line should read "not live"; after play it
    should read live again within a few seconds.
@@ -596,12 +605,15 @@ key, and can be skipped):
    recent apps. Do not use "Force stop" in Android's app settings: after a force stop Android keeps the app off until
    it is opened by hand, which is normal and not what this step tests. Then, without opening the app, play music and
    change song. Expected: the Developer settings line
-   is live again after the next song change, without opening the app first or switching Phone link off and on. If it
-   stays "not live", open the app once and note that it was needed.
+   is live again after the next song change, without opening the app first or switching Phone link off and on. Judge
+   it by the display: its cover should change at the next song, without you opening the app. Do not look at the
+   Developer settings line to decide, because opening the app can itself bring the listener back. If the cover does not
+   follow, open the app once and note that it was needed.
 
-Expected: step 2 within about 2 s; step 3 no extra requests; step 4 song end 5 to 15 s, skip on the hub about 20 s
-(up to about 2 minutes for the very first), a pause that hides another album about 10 s; step 8 no Spotify request
-during the hold; step 10 live again after the next song change.
+Expected: step 2 within about 2 s; step 3 no extra requests; step 4 song end within 15 s, often faster, silent phone
+about 15 s, skip on the hub about 20 s (up to about 2 minutes for the very first), a pause that hides another album
+about 10 s (up to about 35 s if the hub was slow to start); step 8 no Spotify request
+during the hold; step 10 the cover changes at the next song.
 
 | | Result |
 |---|---|
@@ -615,14 +627,17 @@ during the hold; step 10 live again after the next song change.
 | Step 4c: second song end on the hub: seconds until the cover was right; standing shown | |
 | Step 4d: skip on the phone: seconds until the cover was right; standing shown | |
 | Step 4e: skip on the hub: seconds until the cover was right; standing shown | |
-| Step 4f: pause for a minute: cover right (yes / no), seconds if it changed; standing shown | |
-| Step 4g: moved back to the phone: seconds until the cover was right; line back to trusted (yes / no) | |
+| Step 4f: Wi-Fi off, first song end on the hub: seconds until the cover was right; standing shown | |
+| Step 4f: Wi-Fi off, second song end on the hub: seconds until the cover was right; standing shown | |
+| Step 4f: Wi-Fi back on: line live again after the next song change, with a standing (yes / no); standing shown | |
+| Step 4g: pause for a minute: cover right (yes / no), seconds if it changed; standing shown | |
+| Step 4h: moved back to the phone: seconds until the cover was right; line back to trusted (yes / no) | |
 | Step 5: "not live" after 10 min paused (yes / no); live again after play (yes / no) | |
 | Step 6: after Wi-Fi came back, the next change sent (yes / no) | |
 | Step 7: one "gone", then the count stopped rising when switched off (yes / no); "not live" at once (yes / no) | |
 | Step 8 (developer): phone pictures shown during the hold (yes / no); `lastHour` unchanged (yes / no); Spotify's original back after the hold (yes / no); any change with no picture (art missing) | |
 | Step 9 (developer): `heap.minFree` before / after | |
-| Step 10: line live again after the next song change, with no help (yes / no) | |
+| Step 10: the display's cover changed at the next song, with no help (yes / no) | |
 
 ## Calls to check
 
@@ -650,7 +665,7 @@ Each was a proposal, not discussed. Fill in "keep / change" after you have seen 
 | What the display does after a 429 (release 10) | Nothing is sent until the wait is over, across restarts. `QUOTA_EXCEEDED`: exactly `Retry-After` (1 h if missing). Otherwise `Retry-After` + 1 s (30 s if missing). A 429 within 2 h after an earlier wait ended: at least 1 h, then one check a minute for 24 h. After every wait: one check a minute for 10 min, every 30 s for 20 min, also for checks made at once after a wake or Wi-Fi coming back. No wait longer than 48 h. Re-linking Spotify does not end a wait | Check 10; `spotifyLimit` in `/state` | |
 | Request caps (release 10) | 450 in the last hour or 4,000 in the last day: one check a minute until the count falls. Counted in 10-minute steps, from start (not kept across restarts) | Check 10 | |
 | The two-hour history with its new `/wifi/history` route, and the restart reason and running time in `/state` and on the Settings screen. These were added after the owner reported that the display recovered without being moved; they were not in the proposal the owner approved | `/wifi/history`: 120 one-minute entries, kept in RAM, empty at every start; `lastReset` and `uptimeS`; the Settings lines `Last 2 hours` and `Running for … last start: …` | `GET /wifi/history`; Settings; checks 1 and 5 | |
-| The phone link's live window and backup checks (phone link release) | Live 10 min after the last `playing` or `paused` message; `stopped`, `gone` or 10 quiet minutes end it. While live and the phone is trusted (self-checking release): a backup check every 2 min, playing or paused, plus song-end and pause checks; watched or overruled: the full schedule of release 10; not live: release 10's schedule | Check 11; `phoneLink` in `/state` | |
+| The phone link's live window and backup checks (phone link release) | Live 10 min after the last `playing` or `paused` message; `stopped`, `gone` or 10 quiet minutes end it. While live and the phone is trusted (self-checking release): a backup check every 2 min while the phone's last message is playing and every 30 s while it is paused, plus song-end and pause checks; watched or overruled: the full schedule of release 10; not live: release 10's schedule | Check 11; `phoneLink` in `/state` | |
 | When the display asks the phone for the picture, and when Spotify (release 13) | The phone for every new album, until its cover is up. Spotify once per album: 20 s after the phone's picture, or 4 s after the album came if there is no picture. Until that check has answered, an answer for another album is not shown | Check 11, steps 2, 3 and 8 | |
 | The phone picture's size and the display's limits | Longer side at most 128 px, never scaled up; JPEG quality 92 stepping down by 6 to 74 until 8,192 bytes, then 64 px; else nothing (release 11: 300 px and 20,480 bytes). The display refuses over 20,480 bytes (413), a picture not asked for (409), too little free memory (503), an upload over 5 s (408) and a non-baseline JPEG (415) | Check 11, step 8 (the pictures the phone sends); `docs/api.md` | |
 | Phone picture replaced by Spotify's original | By the album's check about 20 s later, in one clean swap (at a hold's end, by the first check) | Check 11, steps 2 and 8 | |
