@@ -31,6 +31,13 @@ bool sameMessage(const PhoneMessage& a, const PhoneMessage& b) {
   return a.state == b.state && a.album == b.album && a.artist == b.artist && a.title == b.title &&
          a.remote == b.remote;
 }
+
+bool sameName(std::string_view a, std::string_view b) {
+  const std::string name = normalizeText(a);
+  return !name.empty() && name == normalizeText(b);  // two missing names are not the same name
+}
+
+bool hasItem(const SpotifyAnswer& a) { return a.state != PlayState::Nothing && a.hasCover; }
 }  // namespace
 
 bool parsePhoneMessage(std::string_view json, PhoneMessage& out) {
@@ -72,8 +79,29 @@ std::string phoneCoverId(std::string_view album, std::string_view artist) {
   return idOfKey(albumKey(album, artist));
 }
 
-bool PhoneLink::onMessage(int64_t nowMs, const PhoneMessage& m, bool /*spotifyFree: used later*/) {
+const char* standingName(Standing s) {
+  switch (s) {
+    case Standing::Trusted: return "trusted";
+    case Standing::Watched: return "watched";
+    case Standing::Overruled: return "overruled";
+    default: return "off";
+  }
+}
+
+SpotifyAnswer answerOf(const NowPlaying& np) {
+  SpotifyAnswer a;
+  a.state = np.state;
+  a.hasCover = np.hasCover;
+  a.album = np.title;
+  a.song = np.song;
+  a.progressMs = np.progressMs;
+  a.durationMs = np.durationMs;
+  return a;
+}
+
+bool PhoneLink::onMessage(int64_t nowMs, const PhoneMessage& m, bool spotifyFree) {
   messages_++;
+  const bool wasLive = live(nowMs);
   const bool repeat = hasLastMsg_ && sameMessage(m, last_);
   hasLastMsg_ = true;
   lastMsgMs_ = nowMs;
@@ -86,33 +114,63 @@ bool PhoneLink::onMessage(int64_t nowMs, const PhoneMessage& m, bool /*spotifyFr
     return false;
   }
   // A repeat renews nothing; once the link has ended it is not asked for either.
-  if (repeat && !live(nowMs)) return false;
-  std::string key = albumKey(m.album, m.artist);
-  const bool same = live(nowMs) && key == key_;
-  if (key != key_) left_ = nameOfKey(key_);
-  linked_ = true;
-  if (!repeat) liveAtMs_ = nowMs;
-  state_ = m.state;
-  key_ = std::move(key);
-  if (!same) {
-    // Spotify's original may be up already (play after a long pause): no picture then, only the check.
-    const bool up = key_ == onPanel_;
-    albumAtMs_ = nowMs;
-    cover_ = up ? Cover::Settled : Cover::Open;
-    check_ = Check::Due;
-    checkAtMs_ = nowMs + (up ? CONFIRM_MS : NO_PICTURE_MS);
+  if (repeat && !wasLive) return false;
+  if (!wasLive) resetTrust();  // however the last link ended
+  const bool wasOverruled = verdict_ == Verdict::AlbumDiffers;
+  const bool wasContradicted = contradicted_;
+  if (!repeat) contradicted_ = false;
+  // Spotify cannot be asked, so it cannot come first: back to the phone's picture, but not for old news.
+  if (wasOverruled && !spotifyFree && !contradicted_) verdict_ = Verdict::Unknown;
+  if (!repeat) {
+    std::string key = albumKey(m.album, m.artist);
+    // After a contradiction the panel shows Spotify's album, so the phone's counts as new even with the same name,
+    // unless Spotify's cover for it has come up since.
+    const bool newAlbum = !wasLive || key != key_ || wasOverruled || (wasContradicted && key != onPanel_);
+    if (newAlbum) left_ = nameOfKey(key_);  // the same album again: then none was left just now
+    linked_ = true;
+    liveAtMs_ = nowMs;
+    key_ = std::move(key);
+    missedEnd_ = false;
+    endFromPhone_ = m.state == PhoneState::Playing && m.leftMs >= 0;
+    songEndMs_ = endFromPhone_ ? nowMs + m.leftMs : -1;
+    if (check_ == Check::Due && pauseCheck_) check_ = Check::None;  // the pause is over, or starts again
+    if (newAlbum) {
+      // Spotify's original may be up already (play after a long pause): no picture then, only the check.
+      const bool up = key_ == onPanel_;
+      albumAtMs_ = nowMs;
+      cover_ = up ? Cover::Settled : Cover::Open;
+      check_ = Check::Due;
+      pauseCheck_ = false;
+      checkAtMs_ = nowMs + (verdict_ == Verdict::AlbumDiffers ? OVERRULED_CHECK_MS : up ? CONFIRM_MS : NO_PICTURE_MS);
+    } else if (m.state == PhoneState::Paused && check_ == Check::None) {
+      check_ = Check::Due;
+      pauseCheck_ = true;
+      checkAtMs_ = nowMs + PAUSE_CHECK_MS;
+    }
   }
-  if (cover_ == Cover::Settled) return false;
+  if (cover_ == Cover::Settled || contradicted_ || verdict_ == Verdict::AlbumDiffers) return false;
   cover_ = Cover::Picture;
   return true;
 }
 
 bool PhoneLink::live(int64_t nowMs) const { return linked_ && nowMs - liveAtMs_ < LIVE_MS; }
 
-uint32_t PhoneLink::backupMs(int64_t nowMs) const {
-  if (!live(nowMs)) return 0;
-  return state_ == PhoneState::Playing ? BACKUP_PLAYING_MS : BACKUP_PAUSED_MS;
+Standing PhoneLink::standing(int64_t nowMs) const {
+  if (!live(nowMs)) return Standing::Off;
+  if (verdict_ == Verdict::AlbumDiffers) return Standing::Overruled;
+  return verdict_ == Verdict::Agrees && !last_.remote && !missedEnd_ ? Standing::Trusted : Standing::Watched;
 }
+
+const char* PhoneLink::why() const {
+  if (!linked_) return "no phone";
+  if (verdict_ == Verdict::AlbumDiffers) return "another album";
+  if (missedEnd_) return "song end missed";
+  if (last_.remote) return "another device";
+  if (verdict_ == Verdict::StateDiffers) return "play state differs";
+  return verdict_ == Verdict::Agrees ? "agrees" : "not confirmed";
+}
+
+uint32_t PhoneLink::backupMs(int64_t nowMs) const { return standing(nowMs) == Standing::Trusted ? BACKUP_MS : 0; }
 
 bool PhoneLink::pictureWanted(std::string_view album, std::string_view artist) const {
   return cover_ == Cover::Picture && linked_ && albumKey(album, artist) == key_;
@@ -122,6 +180,7 @@ void PhoneLink::pictureTaken(int64_t nowMs) {
   if (cover_ != Cover::Picture) return;
   cover_ = Cover::Settled;
   check_ = Check::Due;
+  pauseCheck_ = false;
   checkAtMs_ = nowMs + CONFIRM_MS;
   onPanel_.clear();
   pictures_++;
@@ -137,8 +196,8 @@ void PhoneLink::pictureNotWanted() {
   if (cover_ != Cover::Settled) cover_ = Cover::Open;
 }
 
-bool PhoneLink::albumIs(std::string_view album) const {
-  return linked_ && nameOfKey(key_) == normalizeText(album);
+bool PhoneLink::matches(const SpotifyAnswer& a) const {
+  return linked_ && (sameName(a.album, last_.album) || sameName(a.song, last_.title));
 }
 
 int64_t PhoneLink::checkDueAtMs(int64_t nowMs) const {
@@ -156,21 +215,66 @@ bool PhoneLink::checkDone() {
   return true;
 }
 
-bool PhoneLink::lateAnswer(int64_t nowMs, std::string_view album) const {
-  if (!live(nowMs) || albumIs(album)) return false;
+bool PhoneLink::lateAnswer(int64_t nowMs, const SpotifyAnswer& a) const {
+  // An ad or nothing playing is not another album: there is nothing to hide.
+  if (!live(nowMs) || verdict_ == Verdict::AlbumDiffers || !hasItem(a) || matches(a)) return false;
   if (check_ != Check::None) return true;
-  return !left_.empty() && nowMs - albumAtMs_ < LEFT_HIDE_MS && normalizeText(album) == left_;
+  return !left_.empty() && nowMs - albumAtMs_ < LEFT_HIDE_MS && normalizeText(a.album) == left_;
 }
 
-void PhoneLink::spotifyAnswered(std::string_view album, bool shown) {
-  const bool current = albumIs(album);
+void PhoneLink::spotifyAnswered(int64_t nowMs, const SpotifyAnswer& a, bool shown) {
+  const bool current = matches(a);
   // Spotify's artist is not known here, so only the phone's album is remembered, and kept while the display's own checks
   // go on showing it. An answer from before the phone's change is not: the new album's picture may be waiting.
   if (shown && current) onPanel_ = key_;
-  else if (!shown || linked_ || nameOfKey(onPanel_) != normalizeText(album)) onPanel_.clear();
-  if (!shown || !current) return;
-  cover_ = Cover::Settled;
-  if (check_ == Check::Due) check_ = Check::None;
+  else if (!shown || linked_ || nameOfKey(onPanel_) != normalizeText(a.album)) onPanel_.clear();
+  if (!live(nowMs)) return;
+  if (lateAnswer(nowMs, a)) {
+    // No check of the album's own is left to settle it: the ordinary checks do, so the phone is watched.
+    if (check_ == Check::None) verdict_ = Verdict::Unknown;
+    return;
+  }
+  if (hasItem(a) && !current) {
+    if (verdict_ != Verdict::AlbumDiffers) overruled_++;
+    verdict_ = Verdict::AlbumDiffers;
+    if (check_ != Check::None) return;  // a newer message has its own check to come
+    contradicted_ = true;
+    cover_ = Cover::Settled;
+    return;
+  }
+  const PlayState phoneState = last_.state == PhoneState::Playing ? PlayState::Playing : PlayState::Paused;
+  const bool agrees = hasItem(a) && a.state == phoneState;
+  verdict_ = agrees ? Verdict::Agrees : Verdict::StateDiffers;
+  // Once missed, an end is not looked for again before the phone speaks: Spotify may still be on the old song.
+  if (agrees && a.state == PlayState::Playing && !endFromPhone_ && !missedEnd_ && sameName(a.song, last_.title) &&
+      a.progressMs >= 0 && a.progressMs <= a.durationMs) {
+    songEndMs_ = nowMs + a.durationMs - a.progressMs;
+  }
+  const bool coverUp = shown && current;
+  if (coverUp) cover_ = Cover::Settled;
+  // The check that is due has nothing left to find out.
+  if (check_ == Check::Due && (pauseCheck_ ? agrees : coverUp)) check_ = Check::None;
+}
+
+void PhoneLink::spotifyFailed() {
+  // The cover is open already since the new message; the app's next follow-up gets "send".
+  if (verdict_ == Verdict::AlbumDiffers && !contradicted_) verdict_ = Verdict::Unknown;
+}
+
+bool PhoneLink::takeMissedEnd(int64_t nowMs) {
+  if (!live(nowMs) || songEndMs_ < 0 || nowMs < songEndMs_ + SONG_END_WAIT_MS) return false;
+  const bool wasTrusted = standing(nowMs) == Standing::Trusted;
+  songEndMs_ = -1;
+  missedEnd_ = true;
+  missedEnds_++;
+  return wasTrusted;
+}
+
+void PhoneLink::resetTrust() {
+  verdict_ = Verdict::Unknown;
+  missedEnd_ = false;
+  songEndMs_ = -1;
+  endFromPhone_ = false;
 }
 
 PhoneLinkReadout PhoneLink::readout(int64_t nowMs) const {
@@ -180,6 +284,10 @@ PhoneLinkReadout PhoneLink::readout(int64_t nowMs) const {
   if (hasLastMsg_ && nowMs > lastMsgMs_) r.lastS = static_cast<uint32_t>((nowMs - lastMsgMs_) / 1000);
   r.messages = messages_;
   r.pictures = pictures_;
+  r.standing = standing(nowMs);
+  r.remote = r.live && last_.remote;
+  r.missedEnds = missedEnds_;
+  r.overruled = overruled_;
   return r;
 }
 
