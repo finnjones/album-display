@@ -2,8 +2,8 @@
 
 // Shared constants. No Arduino includes: core code and native tests include this header.
 
-constexpr const char* FIRMWARE_VERSION = "0.7.0";
-constexpr int FIRMWARE_BUILD = 14;  // integer that rises with every firmware release
+constexpr const char* FIRMWARE_VERSION = "0.7.1";
+constexpr int FIRMWARE_BUILD = 15;  // integer that rises with every firmware release
 constexpr int API_VERSION = 1;
 
 constexpr int PANEL_W = 64;
