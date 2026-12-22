@@ -106,7 +106,8 @@ fun AppNav(graph: AppGraph, onExit: () -> Unit) {
                     BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME, openReleasePage = graph::openReleasePage,
                 )
             }
-            BackWithBar(onBack = dropUnlessResumed { nav.popBackStack() }) {
+            // With the own-app guide open, the bar's arrow goes back to the settings, as the system's back does.
+            BackWithBar(onBack = dropUnlessResumed { if (vm.ownAppOpen.value) vm.closeOwnApp() else nav.popBackStack() }) {
                 SettingsScreen(
                     vm,
                     updates,

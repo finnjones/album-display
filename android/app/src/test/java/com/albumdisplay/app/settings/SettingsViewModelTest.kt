@@ -9,6 +9,7 @@ import com.albumdisplay.app.domain.HealthLine
 import com.albumdisplay.app.setup.SetupMessages
 import com.albumdisplay.app.setup.SetupMode
 import com.albumdisplay.app.spotify.SignInResult
+import com.albumdisplay.app.spotify.SpotifyApps
 import com.albumdisplay.app.spotify.SpotifySignIn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -64,10 +65,14 @@ class SettingsViewModelTest {
         override val phoneLinkLastSentMs: Flow<Long?> = phoneSent
         override suspend fun save(d: SavedDisplay) { flow.value = d }
         override suspend fun clear() { events += "clear"; flow.value = null; phone.value = false; phoneSent.value = null }
+        val ownId = MutableStateFlow("")
+        override val spotifyClientId: Flow<String> = ownId
+        override suspend fun saveSpotifyClientId(id: String) { ownId.value = id }
     }
 
     private class FakeSignIn(var result: SignInResult) : SpotifySignIn {
-        override fun intent(): Intent = Intent()
+        val asked = CopyOnWriteArrayList<String>()
+        override fun intent(clientId: String): Intent { asked += clientId; return Intent() }
         override suspend fun finish(result: Intent?): SignInResult = this.result
     }
 
@@ -105,12 +110,15 @@ class SettingsViewModelTest {
         runCatching { server.shutdown() }
     }
 
+    private lateinit var signIns: FakeSignIn
+
     private fun vm(
-        signIn: SignInResult = SignInResult.Ok("refresh-token-xyz"),
+        signIn: SignInResult = SignInResult.Ok("refresh-token-xyz", SpotifyApps.builtIn),
         awaitLink: suspend (DisplayApi) -> LinkOutcome = { LinkOutcome.Linked },
     ): SettingsViewModel {
         val api = DisplayApi(DisplayApi.baseUrl("${server.hostName}:${server.port}"), "k", OkHttpClient())
-        return SettingsViewModel({ api }, store, FakeSignIn(signIn), Dispatchers.Default, awaitLink, unlinkPollMs = 0)
+        signIns = FakeSignIn(signIn)
+        return SettingsViewModel({ api }, store, signIns, Dispatchers.Default, awaitLink, unlinkPollMs = 0)
             .also { created += it }
     }
 
@@ -194,6 +202,60 @@ class SettingsViewModelTest {
             assertEquals(SetupMessages.LINK_FAILED, ui.error)
             assertNull(ui.notice)
         }
+    }
+
+    private val ownId = "0123456789abcdef0123456789abcdef"
+
+    @Test fun relink_uses_the_remembered_app() = runBlocking {
+        val v = vm()
+        v.signInIntent()
+        store.ownId.value = ownId
+        v.signInIntent()
+        v.signInIntent(SpotifyApps.builtIn)
+        assertEquals(listOf(SpotifyApps.builtIn, ownId, SpotifyApps.builtIn), signIns.asked.toList())
+    }
+
+    @Test fun linking_with_an_own_app_remembers_it_and_closes_the_guide() {
+        val v = vm(signIn = SignInResult.Ok("refresh-token-xyz", ownId))
+        v.openOwnApp()
+        assertTrue(v.ownAppOpen.value)
+        v.onSignInResult(Intent())
+        v.await { !it.busy && it.notice != null }
+        assertEquals(ownId, store.ownId.value)
+        assertFalse(v.ownAppOpen.value)
+        assertTrue(requests.single { it.path == "/spotify" }.body.readUtf8().contains(ownId))
+    }
+
+    @Test fun linking_with_the_built_in_app_again_forgets_the_own_one() {
+        store.ownId.value = ownId
+        val v = vm()
+        v.onSignInResult(Intent())
+        v.await { !it.busy && it.notice != null }
+        assertEquals("", store.ownId.value)
+    }
+
+    @Test fun a_link_that_fails_keeps_the_choice_and_the_guide() {
+        for (v in listOf(
+            vm(signIn = SignInResult.Cancelled),
+            vm(signIn = SignInResult.Ok("refresh-token-xyz", ownId), awaitLink = { LinkOutcome.NeedsRelink }),
+        )) {
+            v.openOwnApp()
+            v.onSignInResult(null)
+            v.await { !it.busy && it.error != null }
+            assertEquals("", store.ownId.value)
+            assertTrue(v.ownAppOpen.value)
+        }
+    }
+
+    @Test fun opening_the_guide_clears_an_old_message() {
+        deleteStatus = 500
+        val v = vm()
+        v.unlinkSpotify()
+        v.await { !it.busy && it.error != null }
+        v.openOwnApp()
+        assertNull(v.ui.value.error)
+        v.closeOwnApp()
+        assertFalse(v.ownAppOpen.value)
     }
 
     @Test fun unlink_sends_delete_and_refreshes_status() {

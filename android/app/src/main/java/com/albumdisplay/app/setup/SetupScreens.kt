@@ -3,6 +3,7 @@ package com.albumdisplay.app.setup
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -32,13 +33,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -68,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.albumdisplay.app.api.Schedule
+import com.albumdisplay.app.spotify.OwnAppGuide
 import com.albumdisplay.app.ui.theme.LocalVinyl
 import com.albumdisplay.app.ui.vinyl.SpinningRecord
 import com.albumdisplay.app.ui.vinyl.OutlinePill
@@ -76,6 +76,7 @@ import com.albumdisplay.app.ui.vinyl.QuietAction
 import com.albumdisplay.app.ui.vinyl.StripeBand
 import com.albumdisplay.app.ui.vinyl.actionText
 import com.albumdisplay.app.ui.vinyl.recordRim
+import com.albumdisplay.app.ui.vinyl.vinylFieldColors
 import kotlinx.coroutines.launch
 
 /** The whole setup flow. [onFinished] is called once on Done; [onCancel] when the user backs out from the first step. */
@@ -138,7 +139,14 @@ private fun EnterLabelStep(s: SetupStep.EnterLabel, vm: SetupViewModel, wifiOnly
 @Composable
 private fun SignInStep(s: SetupStep.SignIn, vm: SetupViewModel) {
     val launch = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { vm.onSignInResult(it.data) }
-    SignInContent(s, onSignIn = { launch.launch(vm.signInIntent()) }, onCancel = vm::cancel)
+    var ownApp by rememberSaveable { mutableStateOf(false) }
+    var typedId by rememberSaveable { mutableStateOf("") }
+    BackHandler(enabled = ownApp && !s.busy) { ownApp = false }
+    if (ownApp && !s.busy) {
+        OwnAppContent(s, typedId, { typedId = it }, onSignIn = { launch.launch(vm.signInIntent(it)) }, onCancel = { ownApp = false })
+    } else {
+        SignInContent(s, onSignIn = { launch.launch(vm.signInIntent()) }, onCancel = vm::cancel, onOwnApp = { ownApp = true })
+    }
 }
 
 // ---- Stateless step contents (snapshot-tested).
@@ -275,7 +283,7 @@ fun FindingDisplayContent(s: SetupStep.FindingDisplay, onRetry: () -> Unit, onCa
 }
 
 @Composable
-fun SignInContent(s: SetupStep.SignIn, onSignIn: () -> Unit, onCancel: () -> Unit) {
+fun SignInContent(s: SetupStep.SignIn, onSignIn: () -> Unit, onCancel: () -> Unit, onOwnApp: () -> Unit) {
     SetupPage {
         Heading("Link Spotify")
         if (s.busy) {
@@ -285,7 +293,16 @@ fun SignInContent(s: SetupStep.SignIn, onSignIn: () -> Unit, onCancel: () -> Uni
         Para("Sign in to Spotify so the display can show what is playing.")
         Err(s.error)
         PrimaryPill("Sign in with Spotify", onSignIn)
+        QuietAction("Use your own Spotify developer app", onOwnApp, MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+/** The guide to linking through one's own Spotify developer app, on a setup page. */
+@Composable
+fun OwnAppContent(
+    s: SetupStep.SignIn, typed: String, onTyped: (String) -> Unit, onSignIn: (String) -> Unit, onCancel: () -> Unit,
+) {
+    SetupPage { OwnAppGuide(typed, onTyped, s.error, s.busy, onSignIn, onCancel) }
 }
 
 private fun Schedule.describe(): String =
@@ -367,21 +384,6 @@ private fun Err(text: String?) {
 
 @Composable
 private fun fieldText(): TextStyle = MaterialTheme.typography.bodyLarge
-
-/** Field outlines in secondary text (Track would be under 3:1); focused in the text colour. */
-@Composable
-private fun vinylFieldColors(): TextFieldColors {
-    val c = MaterialTheme.colorScheme
-    return OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = c.onSurface,
-        unfocusedBorderColor = c.onSurfaceVariant,
-        focusedLabelColor = c.onSurface,
-        unfocusedLabelColor = c.onSurfaceVariant,
-        cursorColor = c.primary,
-        focusedSupportingTextColor = c.onSurfaceVariant,
-        unfocusedSupportingTextColor = c.onSurfaceVariant,
-    )
-}
 
 /** Decoration for the first step: the display's panel showing a code, drawn small. Not a real code. */
 @Composable

@@ -12,6 +12,7 @@ import com.albumdisplay.app.data.LinkOutcome
 import com.albumdisplay.app.data.SavedDisplay
 import com.albumdisplay.app.domain.defaultSchedule
 import com.albumdisplay.app.spotify.SignInResult
+import com.albumdisplay.app.spotify.SpotifyApps
 import com.albumdisplay.app.spotify.SpotifySignIn
 import com.albumdisplay.app.time.posixTzFor
 import kotlinx.coroutines.CoroutineScope
@@ -42,6 +43,7 @@ import java.time.ZoneId
 private const val KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 private const val KEY2 = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
 private const val SSID = "AlbumDisplay-3F2A"
+private const val OWN_ID = "0123456789abcdef0123456789abcdef"
 private val ZONE = ZoneId.of("Australia/Sydney")
 
 private class FakeProvisioner : Provisioner {
@@ -80,12 +82,16 @@ private class FakeStore(initial: SavedDisplay? = null) : DeviceStore {
     val flow = MutableStateFlow(initial)
     override val saved: Flow<SavedDisplay?> = flow
     override suspend fun save(d: SavedDisplay) { flow.value = d }
-    override suspend fun clear() { flow.value = null }
+    override suspend fun clear() { flow.value = null; ownId.value = "" }
+    val ownId = MutableStateFlow("")
+    override val spotifyClientId: Flow<String> = ownId
+    override suspend fun saveSpotifyClientId(id: String) { ownId.value = id }
 }
 
 private class FakeSignIn(var result: SignInResult) : SpotifySignIn {
     var finished = 0
-    override fun intent(): Intent = Intent()
+    val asked = mutableListOf<String>()
+    override fun intent(clientId: String): Intent { asked += clientId; return Intent() }
     override suspend fun finish(result: Intent?): SignInResult { finished++; return this.result }
 }
 
@@ -146,7 +152,7 @@ class SetupViewModelTest {
         mode: SetupMode = SetupMode.Full,
         prov: FakeProvisioner = FakeProvisioner(),
         store: FakeStore = FakeStore(),
-        signIn: FakeSignIn = FakeSignIn(SignInResult.Ok("R")),
+        signIn: FakeSignIn = FakeSignIn(SignInResult.Ok("R", SpotifyApps.builtIn)),
         found: List<FoundDisplay> = listOf(FoundDisplay(SSID, "10.0.0.7")),
         link: LinkOutcome = LinkOutcome.Linked,
         findTimeoutMs: Long = 300,
@@ -352,13 +358,38 @@ class SetupViewModelTest {
         assertTrue("nothing sent to the display", requests.none { it.path == "/spotify" || it.method == "PUT" })
     }
 
+    @Test fun setup_signs_in_with_the_built_in_app_unless_an_own_id_is_given() {
+        val signIn = FakeSignIn(SignInResult.Ok("R", OWN_ID))
+        val vm = vm(signIn = signIn).toSignIn()
+        vm.signInIntent()
+        vm.signInIntent(OWN_ID)
+        assertEquals(listOf(SpotifyApps.builtIn, OWN_ID), signIn.asked)
+    }
+
+    @Test fun own_id_goes_to_the_display_and_is_remembered_once_linked() {
+        val store = FakeStore()
+        val vm = vm(store = store, signIn = FakeSignIn(SignInResult.Ok("R", OWN_ID))).toSignIn()
+        vm.onSignInResult(null)
+        vm.await { it is SetupStep.ScheduleConfirm }
+        assertEquals("""{"clientId":"$OWN_ID","refreshToken":"R"}""", requests.single { it.path == "/spotify" }.body.readUtf8())
+        assertEquals(OWN_ID, store.ownId.value)
+    }
+
+    @Test fun own_id_is_not_remembered_when_the_display_does_not_link() {
+        val store = FakeStore()
+        val vm = vm(store = store, signIn = FakeSignIn(SignInResult.Ok("R", OWN_ID)), link = LinkOutcome.NeedsRelink).toSignIn()
+        vm.onSignInResult(null)
+        vm.await { it is SetupStep.SignIn && it.error != null }
+        assertEquals("", store.ownId.value)
+    }
+
     @Test fun signin_failure_stays_on_signin_and_retry_links() {
         val signIn = FakeSignIn(SignInResult.Failed("boom"))
         val vm = vm(signIn = signIn).toSignIn()
         vm.onSignInResult(null)
         vm.await { it is SetupStep.SignIn && it.error != null }
         assertTrue(requests.none { it.path == "/spotify" })
-        signIn.result = SignInResult.Ok("R2")
+        signIn.result = SignInResult.Ok("R2", SpotifyApps.builtIn)
         vm.onSignInResult(null)
         vm.await { it is SetupStep.ScheduleConfirm }
         assertEquals(1, requests.count { it.path == "/spotify" })
@@ -466,7 +497,7 @@ class SetupViewModelTest {
         val found = mutableListOf<FoundDisplay>()
         val finder = object : DisplayFinder { override fun find(timeoutMs: Long): Flow<FoundDisplay> = flowOf(*found.toTypedArray()) }
         val scope = CoroutineScope(Dispatchers.Default).also { scopes += it }
-        val vm = SetupViewModel(SetupMode.Full, prov, finder, FakeStore(), FakeSignIn(SignInResult.Ok("R")),
+        val vm = SetupViewModel(SetupMode.Full, prov, finder, FakeStore(), FakeSignIn(SignInResult.Ok("R", SpotifyApps.builtIn)),
             { _, k -> DisplayApi(server.url("/"), k, OkHttpClient()) }, { ZONE }, 200, 15_000, { LinkOutcome.Linked }, scope)
         vm.submitLabel("pw", "pop"); vm.await { it is SetupStep.PickWifi }
         vm.chooseWifi("Home", "pw")

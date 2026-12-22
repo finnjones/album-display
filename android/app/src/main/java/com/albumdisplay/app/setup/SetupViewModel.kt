@@ -16,6 +16,7 @@ import com.albumdisplay.app.data.awaitLinked
 import com.albumdisplay.app.data.linkDisplay
 import com.albumdisplay.app.domain.defaultSchedule
 import com.albumdisplay.app.spotify.SignInResult
+import com.albumdisplay.app.spotify.SpotifyApps
 import com.albumdisplay.app.spotify.SpotifySignIn
 import com.albumdisplay.app.time.posixTzFor
 import kotlinx.coroutines.CancellationException
@@ -166,8 +167,8 @@ class SetupViewModel(
         _step.value = label(if (fromScan) SetupMessages.SCAN_PERMISSION else SetupMessages.PERMISSION)
     }
 
-    /** The Spotify browser intent for the SignIn step. */
-    fun signInIntent(): Intent = signIn.intent()
+    /** The Spotify browser intent for the SignIn step, through the built-in developer app or the user's own. */
+    fun signInIntent(clientId: String = SpotifyApps.builtIn): Intent = signIn.intent(clientId)
 
     /** The user chose "Type the codes instead". */
     fun showTypedCodes() {
@@ -358,7 +359,10 @@ class SetupViewModel(
                         }
                     }
                     when (awaitLink(api)) {
-                        LinkOutcome.Linked -> _step.value = SetupStep.ScheduleConfirm(defaultSchedule())
+                        LinkOutcome.Linked -> {
+                            store.saveSpotifyClientId(SpotifyApps.toRemember(r.clientId))
+                            _step.value = SetupStep.ScheduleConfirm(defaultSchedule())
+                        }
                         else -> _step.value = SetupStep.SignIn(SetupMessages.LINK_FAILED)
                     }
                 }

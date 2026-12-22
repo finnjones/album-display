@@ -25,7 +25,7 @@ A client secret field was considered and dropped: PKCE does not use it, and it w
 
 ## Behaviour
 
-- **Setup, Link Spotify step:** "Sign in with Spotify" as before, and under it "Use your own Spotify app", which opens
+- **Setup, Link Spotify step:** "Sign in with Spotify" as before, and under it "Use your own Spotify developer app", which opens
   the guide.
 - **The guide:** opens Spotify's developer site, gives the redirect address with a copy button
   (`albumdisplay://spotify-callback`), and has one field for the Client ID. It says to use the Spotify account the person
@@ -38,8 +38,8 @@ A client secret field was considered and dropped: PKCE does not use it, and it w
 - **Remembered** on the phone once the display confirms the link, never before, so a cancelled sign-in leaves the old
   choice. "Re-link Spotify" (also from Home) uses the remembered one. Forgetting or resetting the display clears it: the
   next display starts with the built-in app.
-- **Settings:** the Spotify card says "Spotify app: built-in" or "Spotify app: your own (ends 1669)", and has "Use your
-  own Spotify app" (or "Change Spotify app"). The guide there also offers "Use the built-in app" when an own one is used.
+- **Settings:** the Spotify card says "Spotify developer app: built-in" or "... your own (ends 1669)", and has "Use your own
+  developer app" (or "Change developer app"). The guide there also offers "Use the built-in one" when an own one is used.
 
 ## Limits
 
@@ -52,4 +52,4 @@ A client secret field was considered and dropped: PKCE does not use it, and it w
 
 With a second Spotify account that has Premium: follow the guide in Settings, sign in, and play a song. Expected: the
 line reads "your own (ends ....)", the cover follows the music, and the request count shows up in that account's
-dashboard, not in the owner's. Then "Use the built-in app" and sign in again as the owner.
+dashboard, not in the owner's. Then "Use the built-in one" and sign in again as the owner.

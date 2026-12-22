@@ -15,6 +15,7 @@ import com.albumdisplay.app.domain.healthLines
 import com.albumdisplay.app.setup.SetupMessages
 import com.albumdisplay.app.setup.SetupMode
 import com.albumdisplay.app.spotify.SignInResult
+import com.albumdisplay.app.spotify.SpotifyApps
 import com.albumdisplay.app.spotify.SpotifySignIn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -151,8 +152,27 @@ class SettingsViewModel(
             if (on) refresh().join()
         }
 
-    /** The Spotify browser intent for [onSignInResult]. */
-    fun signInIntent(): Intent = signIn.intent()
+    /** The user's own Spotify developer app, as remembered on this phone; "" for the built-in one. */
+    val ownClientId: StateFlow<String> = store.spotifyClientId.stateIn(scope, SharingStarted.Eagerly, "")
+
+    private val _ownAppOpen = MutableStateFlow(false)
+
+    /** Whether the guide to using an own Spotify app is showing. It closes by itself once the display is linked. */
+    val ownAppOpen: StateFlow<Boolean> = _ownAppOpen.asStateFlow()
+
+    fun openOwnApp() {
+        _ui.update { it.copy(error = null, notice = null) }
+        _ownAppOpen.value = true
+    }
+
+    fun closeOwnApp() { _ownAppOpen.value = false }
+
+    /**
+     * The Spotify browser intent for [onSignInResult], through [clientId] or else the remembered developer app. Reads
+     * the store itself: Home's "Link Spotify" asks before [ownClientId] has its first value.
+     */
+    suspend fun signInIntent(clientId: String? = null): Intent =
+        signIn.intent(clientId ?: store.spotifyClientId.first().ifEmpty { SpotifyApps.builtIn })
 
     /**
      * [result] is the Intent from the browser round trip (null when the user backed out). Same contract as setup's
@@ -168,6 +188,8 @@ class SettingsViewModel(
                     if (api == null) return@launchBusy fail(SettingsMessages.UNREACHABLE)
                     if (linkDisplay(api, r) !is ApiResult.Ok) return@launchBusy fail(SetupMessages.LINK_UNREACHABLE)
                     if (awaitLink(api) == LinkOutcome.Linked) {
+                        store.saveSpotifyClientId(SpotifyApps.toRemember(r.clientId))
+                        _ownAppOpen.value = false
                         _ui.value = SettingsUi(spotify = "linked", notice = SettingsMessages.LINKED)
                     } else {
                         fail(SetupMessages.LINK_FAILED)
