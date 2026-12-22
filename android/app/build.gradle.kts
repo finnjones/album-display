@@ -32,8 +32,8 @@ android {
         applicationId = "com.albumdisplay.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.6.0"
+        versionCode = 12
+        versionName = "0.7.0"
         manifestPlaceholders["appAuthRedirectScheme"] = "albumdisplay"
         buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"$spotifyClientId\"")
         buildConfigField("String", "UPDATE_REPO", "\"finnjones/album-display\"")
