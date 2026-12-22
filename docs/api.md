@@ -197,8 +197,8 @@ Body (JSON, at most 2,048 bytes): `{"state":"playing","album":"â€¦","artist":"â€
 `playing`, `paused`, `stopped`, `gone` (`gone`: the phone no longer knows, not "nothing is playing"); the other
 fields may be left out. Two more optional fields (the self-checking release; an older app sends neither, an older
 display ignores both): `remote` (bool, absent = false): the phone is casting to another device; `leftMs` (integer,
-absent = unknown): the time left in the song when the message was sent. Reply `200 {"cover":"send"}` when the display wants the album picture from the phone, else
-`200 {"cover":"no"}`. A body that is not a JSON object, or has another `state`, gets `400 {"error":"invalid body"}`.
+absent = unknown): the time left in the song when the message was sent. Reply `200 {"cover":"send"}` when the
+display wants the album picture from the phone, else `200 {"cover":"no"}`. A body that is not a JSON object, or has another `state`, gets `400 {"error":"invalid body"}`.
 
 - The display records every message and acts on it afterwards (the answer does not wait for Spotify).
 - The link is live for 10 minutes after the last `playing` or `paused` message. `stopped`, `gone` or 10 quiet
@@ -226,8 +226,9 @@ absent = unknown): the time left in the song when the message was sent. Reply `2
   re-check 3,000 ms after that check's request went out (never during a hold, never sooner than the floor), and shows
   its answer, unless that is the album the phone just left: then Spotify is still behind, and it is not shown for
   45,000 ms after the change. If the phone has moved on meanwhile there is no re-check: the new album has its own.
-- Messages and pictures never cause a Spotify request by themselves; skipping through a playlist, during a hold or not,
-  only moves the one check.
+- Messages and pictures never send a request by themselves. A new album only moves the one check (skipping through a
+  playlist, during a hold or not, gets one). A pause, a new message while overruled and a missed song end can each bring
+  one check (see "Standings"), which obeys the floor, the error backoff and the limit on extras like the others.
 - With the panel off the message is still recorded (the album and the live window stay right) but nothing is
   fetched, and the answer is `{"cover":"no"}`; no picture is wanted either (an upload for that album gets `409`).
 
@@ -293,10 +294,10 @@ back on or the display can check again after a break, the phone earns trust afre
 
 Extra checks, besides the album's:
 - A song end the phone did not report (5,000 ms after it should have ended, from `leftMs` or else from an agreeing
-  answer) makes the phone watched and one check goes out at once; Spotify still on the old song is asked again 3 and
-  6 s later.
+  answer) makes the phone watched in any case. One check goes out at once only if it was trusted until then (otherwise
+  the full schedule has its own); Spotify still on the old song is asked again 3 and 6 s later.
 - A new `paused` message gets a check 5,000 ms later (or moves the album's waiting check to then): if Spotify says the
-  music still plays, the phone is watched.
+  music still plays, the phone is watched. A pause that arrives with a new album gets that album's own check instead.
 - Song-end, pause and overruled checks go out only while the limits allow extras. The limits (`spotifyLimit`) apply
   unchanged to every request: the phone can never cause one during a hold, below the floor, or during an error backoff.
 

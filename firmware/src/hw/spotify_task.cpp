@@ -672,7 +672,9 @@ void taskMain(void*) {
       std::vector<uint8_t> drop;
       {
         StateLock lock(*gS);
-        gPlanner.finished(after, done, gAnswer, gS->phone, limitNow(after));
+        const LimitNow limAfter = limitNow(after);
+        gPlanner.finished(after, done, gAnswer, gS->phone, limAfter);
+        gS->spotifyFree = !gPlanner.inBackoff() && limAfter.heldMs == 0;  // a failed check or a new hold counts now
         current = gChecked && gS->phone.matches(answerOf(gAnswer));
         // Spotify's original is up, or Spotify overruled the phone: a picture that came meanwhile must not replace it.
         if ((current && gAnswerShown) || gS->phone.standing(after) == Standing::Overruled) drop.swap(gS->phoneJpeg);
