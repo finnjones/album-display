@@ -90,7 +90,9 @@ data class SpotifyLimit(
 
 /**
  * Newer firmware only. live: the phone has reported within the live window; lastS: seconds since its last message
- * (null before the first); messages / pictures: received since the display started.
+ * (null before the first); messages / pictures: received since the display started. Newer firmware only: standing is
+ * how far the display trusts the phone (trusted, watched, overruled, off; "" from older firmware); remote: the music
+ * plays on another device; missedEnds / overruled: song ends the phone missed, and times Spotify overruled it.
  */
 @Serializable
 data class PhoneLinkStats(
@@ -98,6 +100,10 @@ data class PhoneLinkStats(
     val lastS: Long? = null,
     val messages: Long = 0,
     val pictures: Long = 0,
+    val standing: String = "",
+    val remote: Boolean = false,
+    val missedEnds: Long = 0,
+    val overruled: Long = 0,
 )
 
 /**
