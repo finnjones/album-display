@@ -73,6 +73,12 @@ uint32_t PollSchedule::baseMs() const {
   }
 }
 
+void PollSchedule::expectSongEnd(int64_t atMs) {
+  planned_ = true;
+  plannedAtMs_ = atMs;
+  plannedKind_ = Kind::SongEnd;
+}
+
 int64_t PollSchedule::plan(uint32_t floorMs, bool extras) {
   plannedKind_ = Kind::Ordinary;
   if (!haveReply_) {
