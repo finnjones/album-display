@@ -1,5 +1,7 @@
 package com.albumdisplay.app.api
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -88,7 +90,9 @@ data class SpotifyLimit(
 
 /**
  * Newer firmware only. live: the phone has reported within the live window; lastS: seconds since its last message
- * (null before the first); messages / pictures: received since the display started.
+ * (null before the first); messages / pictures: received since the display started. Newer firmware only: standing is
+ * how far the display trusts the phone (trusted, watched, overruled, off; "" from older firmware); remote: the music
+ * plays on another device; missedEnds / overruled: song ends the phone missed, and times Spotify overruled it.
  */
 @Serializable
 data class PhoneLinkStats(
@@ -96,11 +100,27 @@ data class PhoneLinkStats(
     val lastS: Long? = null,
     val messages: Long = 0,
     val pictures: Long = 0,
+    val standing: String = "",
+    val remote: Boolean = false,
+    val missedEnds: Long = 0,
+    val overruled: Long = 0,
 )
 
-/** POST /nowplaying body. state: playing, paused, stopped or gone. */
+/**
+ * POST /nowplaying body. state: playing, paused, stopped or gone. remote: the music plays on another device;
+ * leftMs: time until the song ends, null when unknown. Both are left out of the body unless set, so an older display
+ * sees the body it always did.
+ */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
-data class PhoneMessage(val state: String, val album: String, val artist: String, val title: String)
+data class PhoneMessage(
+    val state: String,
+    val album: String,
+    val artist: String,
+    val title: String,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val remote: Boolean = false,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val leftMs: Long? = null,
+)
 
 /** GET /wifi/history: one entry per minute, oldest first. null rssiMin = not joined; ok null = nothing tried. */
 @Serializable

@@ -40,6 +40,10 @@ class PollSchedule {
   // restart(), returns the restart time (check at once).
   int64_t plan(uint32_t floorMs, bool extras);
 
+  // The next check is a song-end check planned by someone else (the phone said when the song ends). If it goes out at
+  // atMs, its answer is read as such: Spotify still on the old song starts the 3 s / 6 s steps.
+  void expectSongEnd(int64_t atMs);
+
   Kind plannedKind() const { return plannedKind_; }
   PlayState state() const { return state_; }
 

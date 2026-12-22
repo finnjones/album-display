@@ -6,18 +6,19 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <exception>
 #include <string>
 #include <vector>
 
 #include "config.h"
+#include "core/check_planner.h"
 #include "core/cover_recency.h"
 #include "core/cover_url.h"
 #include "core/display_policy.h"
 #include "core/image.h"
 #include "core/phone_link.h"
 #include "core/poll_policy.h"
-#include "core/poll_schedule.h"
 #include "core/spotify_limit.h"
 #include "core/spotify_service.h"
 #include "hw/cover_store.h"
@@ -74,14 +75,15 @@ uint8_t gErrors = 0;
 int64_t gLastRequestMs = -1;  // when the last request to api.spotify.com went out (nowMs64); -1: none yet
 LinkStatus gPublishedLink = LinkStatus::NotLinked;
 bool gPollNow = false;  // a new link: poll at once even if a poll is already scheduled
-PollSchedule gSchedule;  // when to check next while all is well
+CheckPlanner gPlanner;   // when the next check goes out; its phone calls run under StateLock
 SpotifyLimit gLimit;     // Spotify's holds, the ramp after them, and the hourly / daily caps
 uint32_t gApiCounted = 0;  // SpotifyService::apiRequests() already passed to gLimit
 bool gChecked = false;     // the last cycle got a currently-playing answer
 int64_t gCheckStartMs = -1;  // when the last cycle's currently-playing request went out
-PhoneRecheck gPhoneRecheck;  // one re-check when the check for the phone's album finds another
-std::string gAnswerAlbum;    // album of the last currently-playing answer; only read when gChecked
+int64_t gAnswerMs = -1;      // when its answer came, before any cover download
+NowPlaying gAnswer;          // the last currently-playing answer, moved in; only read when gChecked
 bool gAnswerShown = false;   // that answer's cover is on the panel
+Standing gLoggedStanding = Standing::Off;  // the phone link's standing as last logged
 
 #if HOLD_SPOTIFY_CONNECTION
 std::atomic<bool> gShowRunning{false};  // set by the main loop; read on every pass (each at most 1 s apart)
@@ -125,6 +127,15 @@ void publishLimit(int64_t now) {
   const LimitReadout r = gLimit.readout(now);
   StateLock lock(*gS);
   gS->limit = r;
+}
+
+// Spotify's limits at t, for the planner.
+LimitNow limitNow(int64_t t) {
+  LimitNow l;
+  l.floorMs = gLimit.floorMs(t);
+  l.extras = gLimit.extrasAllowed(t);
+  l.heldMs = gLimit.holdRemainingMs(t);
+  return l;
 }
 
 // Passes the Web API requests made since the last call to the hourly / daily counts.
@@ -390,7 +401,7 @@ bool handle(const PollResult& r, bool nowPlaying) {
   bool late = false;
   if (nowPlaying && r.np.hasCover) {
     StateLock lock(*gS);
-    late = gS->phone.lateAnswer(nowMs64(), r.np.title);
+    late = gS->phone.lateAnswer(nowMs64(), answerOf(r.np));
   }
   if (late) Serial.printf("cover: %s is not the phone's album; not shown before a re-check\n", r.np.coverId.c_str());
   else applyCover(r.np, !nowPlaying);
@@ -432,9 +443,9 @@ void cycle() {
   if (ota::uploading()) return;  // the transport refused it: drop the result, change no state
   gRecent.onNowPlaying(r);
   if (!handle(r, true)) return;
-  gSchedule.onReply(start, end, r.np);
-  gAnswerAlbum = r.np.title;
   gAnswerShown = r.np.hasCover && r.np.coverId == gShownId;
+  gAnswerMs = end;
+  gAnswer = std::move(r.np);
   gChecked = true;
   if (gRecent.due()) callRecent();
 }
@@ -531,10 +542,7 @@ void taskMain(void*) {
   }
 
   bool wasReady = false;
-  int64_t nextPollAt = 0;
-  bool inBackoff = false;     // nextPollAt came from errorBackoffMs
-  bool phoneWasLive = false;  // the phone link was live on the last pass
-  bool recheckDue = false;    // the next check is the re-check after the phone's check (for the log)
+  bool recheckDue = false;  // the next check is the re-check after the phone's check (for the log)
 
   bool otaPaused = false;
   for (;;) {
@@ -559,6 +567,7 @@ void taskMain(void*) {
           {
             StateLock lock(*gS);
             drop.swap(gS->phoneJpeg);
+            gS->spotifyFree = false;
           }
         }
         if (!otaPaused) {
@@ -575,15 +584,20 @@ void taskMain(void*) {
       }
       applyRequests();
       applyPhonePicture();  // also while Spotify cannot be asked
-      bool online, on, phoneLive, coverMissing;
-      int64_t phoneCheckAt;  // when the check for the phone's album is due; -1: none
+      bool online, on;
+      Standing standing;
+      const char* standingWhy;
       {
         StateLock lock(*gS);
         online = gS->online;
         on = gS->lastPower.on || setup_show_hw::forcesOn();
-        phoneLive = gS->phone.live(nowMs64());
-        coverMissing = gS->phone.coverMissing();
-        phoneCheckAt = gS->phone.checkDueAtMs(nowMs64());
+        standing = gS->phone.standing(nowMs64());
+        standingWhy = gS->phone.why();  // a literal: of no use while the standing is off
+      }
+      if (standing != gLoggedStanding) {
+        gLoggedStanding = standing;
+        if (standing == Standing::Off) Serial.println("phone: off");
+        else Serial.printf("phone: %s (%s)\n", standingName(standing), standingWhy);
       }
       const bool linked = gSpotify->status() == LinkStatus::Linked;
       // While Spotify has asked for a wait nothing at all goes to it: no check, no recently-played, no token
@@ -596,8 +610,11 @@ void taskMain(void*) {
       // Panel off: no polling (spec: no polling while the schedule has the panel off).
       const bool ready = online && linked && on && heldMs == 0;
       if (!ready) {
-        gPhoneRecheck = PhoneRecheck();  // becoming ready checks at once anyway
-        phoneWasLive = phoneLive;
+        gPlanner.notReady();  // becoming ready checks at once anyway
+        {
+          StateLock lock(*gS);
+          gS->spotifyFree = false;
+        }
         gTransport.closeHeld();
         wasReady = false;
         waitMs(IDLE_CHECK_MS);
@@ -610,30 +627,27 @@ void taskMain(void*) {
       }
       // "At once" below still keeps one check a minute while Spotify's limits ask for it (slow, capped, or the
       // first 10 min after a hold), counted from the last request, so flapping Wi-Fi cannot add checks.
+      const LimitNow lim = limitNow(now);
       if (!wasReady) {  // panel woke, Wi-Fi came back, a wait ended or a link was made: poll at once
         wasReady = true;
-        gSchedule.restart(now);
-        nextPollAt = notBeforeFloor(now, gLastRequestMs, gLimit.floorMs(now));
-        inBackoff = false;
+        StateLock lock(*gS);
+        gPlanner.restart(now, gS->phone, lim);
       }
       // The link just came back: poll at once if the wait is an error backoff. Taken on every pass so a stale
       // wake is never kept.
-      if (wifi_link::takeWakePoll() && wakeCutsWait(gErrors)) {
-        nextPollAt = notBeforeFloor(now, gLastRequestMs, gLimit.floorMs(now));
-        inBackoff = false;
-      }
-      // The end of the phone link (stopped, gone or 10 quiet minutes) brings release 10's schedule back at once, and
-      // the phone's album gets its own check when that is due. Neither shortens an error backoff or the floor. With the
-      // phone's picture up and requests short (slow, capped), the backup check does for that check.
-      if (phoneWasLive && !phoneLive) {
-        Serial.println("spotify: phone link no longer live; back to the usual checks");
-        if (!inBackoff) nextPollAt = std::min(nextPollAt, notBeforeFloor(now, gLastRequestMs, gLimit.floorMs(now)));
-      }
-      phoneWasLive = phoneLive;
-      // Worked out anew on every pass, never kept in nextPollAt: the phone's picture and every new album move it.
-      int64_t pollAt = nextPollAt;
-      if (phoneCheckAt >= 0 && !inBackoff && (coverMissing || gLimit.extrasAllowed(now))) {
-        pollAt = std::min(pollAt, notBeforeFloor(phoneCheckAt, gLastRequestMs, gLimit.floorMs(now)));
+      if (wifi_link::takeWakePoll() && wakeCutsWait(gErrors)) gPlanner.cutBackoff(now, lim);
+      // Worked out anew on every pass: the phone's picture and every new album move the phone's own check.
+      int64_t pollAt;
+      bool phoneAsked = false;  // this check is the one for the phone's album
+      {
+        StateLock lock(*gS);
+        pollAt = gPlanner.dueAtMs(now, gS->phone, lim);
+        gS->spotifyFree = !gPlanner.inBackoff();
+        if (pollAt <= now) {
+          const int64_t phoneAt = gS->phone.checkDueAtMs(now);
+          phoneAsked = phoneAt >= 0 && phoneAt <= now;
+          gPlanner.started(now, gS->phone);
+        }
       }
       const int64_t remaining = pollAt - now;
       if (remaining > 0) {
@@ -641,86 +655,51 @@ void taskMain(void*) {
         continue;
       }
 
-      {
-        StateLock lock(*gS);
-        if (gS->phone.checkStarted(now)) gPhoneRecheck.asked();  // Spotify may still be behind the phone
-      }
       cycle();
       publishLink();
       // A show or an upload that began during this poll: do not keep the session through the wait below.
       if (showRunning() || ota::uploading()) gTransport.closeHeld();
       const int64_t after = nowMs64();
-      uint32_t backupMs;
+      CheckDone done;
+      done.answered = gChecked;
+      done.startMs = gCheckStartMs;
+      done.endMs = gAnswerMs;
+      done.lastRequestMs = gLastRequestMs;
+      done.shown = gAnswerShown;
+      done.errors = gErrors;
+      // The cycle counted requests and may have started a hold: the limits are looked at again.
       bool current;  // Spotify's answer was for the phone's latest album
-      bool moved = false;  // the phone has a newer album since this check began: that one gets its own check
       std::vector<uint8_t> drop;
       {
         StateLock lock(*gS);
-        backupMs = gS->phone.backupMs(after);
-        current = gChecked && gS->phone.albumIs(gAnswerAlbum);
-        if (gChecked) {
-          gS->phone.spotifyAnswered(gAnswerAlbum, gAnswerShown);
-          moved = !gS->phone.checkDone();
-          // Spotify's original is up: a picture for the same album that came meanwhile must not replace it.
-          if (current && gAnswerShown) drop.swap(gS->phoneJpeg);
-        }
+        const LimitNow limAfter = limitNow(after);
+        gPlanner.finished(after, done, gAnswer, gS->phone, limAfter);
+        gS->spotifyFree = !gPlanner.inBackoff() && limAfter.heldMs == 0;  // a failed check or a new hold counts now
+        current = gChecked && gS->phone.matches(answerOf(gAnswer));
+        // Spotify's original is up, or Spotify overruled the phone: a picture that came meanwhile must not replace it.
+        if ((current && gAnswerShown) || gS->phone.standing(after) == Standing::Overruled) drop.swap(gS->phoneJpeg);
       }
       std::vector<uint8_t>().swap(drop);
-      const char* why;
-      inBackoff = false;
-      if (gChecked && backupMs > 0) {
-        // The phone link is live: it reports album changes, so release 10's checks are only a backup (no song-end
-        // checks, re-checks or follow-ups). Counted from the last request, the check for the phone's album included.
-        nextPollAt = gLastRequestMs + backupMs;
-        why = "phone backup";
-      } else if (gChecked) {
-        // Currently-playing answered this cycle; a recently-played after it may have failed (gErrors > 0). Keep
-        // the schedule (a song-end check stays); the next cycle tries recently-played first.
-        // Start to start, from when the currently-playing request went out: a cover download after it does not
-        // push the next check out.
-        nextPollAt = gSchedule.plan(gLimit.floorMs(after), gLimit.extrasAllowed(after));
-        switch (gSchedule.plannedKind()) {
-          case PollSchedule::Kind::SongEnd: why = "song end"; break;
-          case PollSchedule::Kind::Recheck: why = "re-check"; break;
-          case PollSchedule::Kind::FollowUp: why = "follow-up"; break;
-          default: why = "rhythm"; break;
-        }
-      } else if (gErrors > 0) {
-        nextPollAt = after + errorBackoffMs(gErrors);
-        inBackoff = true;
-        why = "backoff";
-      } else {
-        nextPollAt = after + PollSchedule::PLAYING_MS;  // no answer and no error: an update began, or a hold
-        why = "none";
-      }
       // The check for the phone's album found another one (Spotify had not caught up): one re-check 3 s after it.
-      const bool phoneAsked = gPhoneRecheck.pending();
-      const int64_t recheckAt = gPhoneRecheck.afterCheck(gCheckStartMs, gChecked, current || moved,
-                                                         gLimit.holdRemainingMs(after), gLastRequestMs,
-                                                         gLimit.floorMs(after));
-      if (recheckAt >= 0 && recheckAt < nextPollAt) {
-        nextPollAt = recheckAt;
-        why = "phone re-check";
-      }
+      const char* why = gPlanner.why();  // right after finished(): it goes with nextAtMs()
+      const int64_t nextAt = gPlanner.nextAtMs();
       if (recheckDue && gChecked) {
         Serial.printf("spotify: the phone's re-check found %s %s\n",
                       current ? "the new cover" : "another album again", gShownId.c_str());
       }
-      recheckDue = false;
+      const bool recheckPlanned = std::strcmp(why, "phone re-check") == 0;
       if (phoneAsked && gChecked) {
         if (current) {
           Serial.printf("spotify: the phone's check found the new cover %s\n", gShownId.c_str());
         } else {
           Serial.printf("spotify: the phone's check found another album, cover %s; %s\n", gShownId.c_str(),
-                        recheckAt >= 0 ? "one re-check" : "no re-check (a hold, or the phone has moved on)");
+                        recheckPlanned ? "one re-check" : "no re-check (a hold, or the phone has moved on)");
         }
       }
-      if (recheckAt >= 0 && nextPollAt == recheckAt) recheckDue = true;
-      nextPollAt = notBeforeFloor(nextPollAt, gLastRequestMs, gLimit.floorMs(after));
-      if (nextPollAt < after + (int64_t)MIN_GAP_MS) nextPollAt = after + MIN_GAP_MS;
+      recheckDue = recheckPlanned;
       Serial.printf("spotify: %s, errors %u, next check in %u ms (%s) | %s, %u last hour, %u last day | stack free "
                     "%u B | heap8 %u\n",
-                    playName(gLastState), gErrors, (unsigned)(nextPollAt - after), why,
+                    playName(gLastState), gErrors, (unsigned)(nextAt - after), why,
                     limitModeName(gLimit.mode(after)), (unsigned)gLimit.lastHour(after),
                     (unsigned)gLimit.lastDay(after), (unsigned)uxTaskGetStackHighWaterMark(nullptr), (unsigned)heap8());
     } catch (const std::exception& e) {
@@ -729,8 +708,11 @@ void taskMain(void*) {
       setError(ERR_NO_MEMORY);
       if (gErrors < 255) gErrors++;
       const int64_t t = nowMs64();
-      nextPollAt = notBeforeFloor(t + errorBackoffMs(gErrors), gLastRequestMs, gLimit.floorMs(t));
-      inBackoff = true;
+      gPlanner.failed(t, gErrors, limitNow(t));
+      {
+        StateLock lock(*gS);
+        gS->spotifyFree = false;
+      }
       waitMs(IDLE_CHECK_MS);
     }
   }

@@ -8,6 +8,7 @@ import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import com.albumdisplay.app.AlbumApp
 import com.albumdisplay.app.api.PhoneMessage
@@ -35,16 +36,19 @@ class PhoneLinkService : NotificationListenerService() {
     private var sessionsListener: MediaSessionManager.OnActiveSessionsChangedListener? = null
     @Volatile private var controller: MediaController? = null
     private var lastSnapshot: TrackSnapshot? = null
+    private val song = SongClock()
     private var merge: Job? = null
     private val main = Handler(Looper.getMainLooper())
 
     private val callback = object : MediaController.Callback() {
-        override fun onMetadataChanged(metadata: MediaMetadata?) = changed()
-        override fun onPlaybackStateChanged(state: PlaybackState?) = changed()
+        override fun onMetadataChanged(metadata: MediaMetadata?) = seen()
+        override fun onPlaybackStateChanged(state: PlaybackState?) = seen()
+        override fun onAudioInfoChanged(info: MediaController.PlaybackInfo) = changed()
         override fun onSessionDestroyed() = changed()
     }
 
     override fun onListenerConnected() {
+        ListenerReconnect.connected = true
         super.onListenerConnected()
         stop()
         val graph = (application as AlbumApp).graph
@@ -57,11 +61,17 @@ class PhoneLinkService : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
+        ListenerReconnect.connected = false
         stop()
         super.onListenerDisconnected()
+        // Asked once. When the user took access away it no longer reads as granted and nothing is asked. The service's
+        // own scope is cancelled by stop(), so the application's carries the check.
+        val app = application as AlbumApp
+        app.scope.launch { ListenerReconnect.check(app) { app.graph.store } }
     }
 
     override fun onDestroy() {
+        ListenerReconnect.connected = false
         stop()
         super.onDestroy()
     }
@@ -104,6 +114,7 @@ class PhoneLinkService : NotificationListenerService() {
         controller?.unregisterCallback(callback)
         controller = null
         lastSnapshot = null
+        song.reset()
     }
 
     private fun stop() {
@@ -115,11 +126,30 @@ class PhoneLinkService : NotificationListenerService() {
 
     private fun pick(list: List<MediaController>?) {
         val spotify = list?.firstOrNull { it.packageName == SPOTIFY }
-        if (spotify == controller) return
+        // Android hands out new controller objects for the same session: keep ours, with its callback and song clock.
+        if (spotify?.sessionToken == controller?.sessionToken) return
         controller?.unregisterCallback(callback)
         controller = spotify
+        song.reset()  // another session's first song uses its own position
         spotify?.registerCallback(callback, main)
+        seen()
+    }
+
+    /** At once, before the settling: the song clock needs the moment each part arrived. Then the merged look. */
+    private fun seen() {
+        observe()
         changed()
+    }
+
+    private fun observe() {
+        val c = controller ?: return
+        val md = c.metadata
+        song.observe(
+            md?.getString(MediaMetadata.METADATA_KEY_ALBUM).orEmpty(),
+            md?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty(),
+            c.playbackState?.lastPositionUpdateTime,
+            SystemClock.elapsedRealtime(),
+        )
     }
 
     /** Merges changes arriving within [MERGE_MS] into one look at the session. */
@@ -135,9 +165,10 @@ class PhoneLinkService : NotificationListenerService() {
     private fun publish() {
         val snap = snapshot() ?: return
         lastSnapshot = snap
+        observe()
         tracker.next(snap)?.let { msg ->
             late.messageSent(msg.album)
-            sender?.send(msg) { coverFor(msg.album, msg.artist) }
+            sender?.send(msg, endsAtMs()) { coverFor(msg.album, msg.artist) }
         }
         // The art the display asked for earlier may have arrived with this change.
         val md = controller?.metadata
@@ -160,15 +191,27 @@ class PhoneLinkService : NotificationListenerService() {
         return bitmap?.let(::encodeCover)
     }
 
+    /** When the song ends on the sender's clock (System.currentTimeMillis), or null when that cannot be known. */
+    private fun endsAtMs(): Long? {
+        val c = controller ?: return null
+        val st = c.playbackState ?: return null
+        val duration = c.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: return null
+        val now = SystemClock.elapsedRealtime()
+        val startedAt = song.startedAtMs(st.lastPositionUpdateTime)
+        val left = songLeftMs(st.state, st.position, st.lastPositionUpdateTime, st.playbackSpeed, duration, startedAt, now)
+        return left?.let { System.currentTimeMillis() + it }
+    }
+
     private fun snapshot(): TrackSnapshot? {
         val c = controller
-        if (c == null) return lastSnapshot?.copy(state = "gone")
+        if (c == null) return lastSnapshot?.copy(state = "gone", remote = false)
         val md = c.metadata
         return TrackSnapshot(
             state = playbackStateName(c.playbackState?.state ?: PlaybackState.STATE_NONE),
             album = md?.getString(MediaMetadata.METADATA_KEY_ALBUM).orEmpty(),
             artist = (md?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: md?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)).orEmpty(),
             title = md?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty(),
+            remote = c.playbackInfo?.playbackType == MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE,
         )
     }
 

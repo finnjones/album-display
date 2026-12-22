@@ -93,3 +93,72 @@ Known: every album now causes two cover swaps and two flash writes (the phone's,
 Review (With fixes), fixed: the point above; an album counts as "already on the panel" only with the same artist.
 Parked: when the names differ and the first picture takes over 7 s, the cover swaps twice more (settling there could keep a wrong cover); a picture taken just before the next skip may show for a moment; two albums of the same name by different artists are still taken for one another in Spotify's answers (its artist is not parsed).
 Re-review: both fixed. Parked: only the album just left is known, so after quick skips a Spotify over 23 s behind (7 s without a picture) can show one from further back until the next backup check; a cover from the listening history after the link ended is not tracked, so that album's picture is skipped until its check 20 s later.
+
+## Self-checking display
+
+Branch claude/self-checking, from release 13. Design: `docs/superpowers/specs/2026-12-22-self-checking-display-design.md`
+(corrected where building changed a rule). Plan: `docs/superpowers/plans/2026-12-22-self-checking-display.md`.
+The phone must earn the right to make the display check Spotify less: trusted, watched and overruled standings, a
+song-end watch, a pause check, and an app that sends `remote` and `leftMs` and asks Android for its listener back.
+
+Rulings (made on the owner's behalf; each with what it costs if wrong):
+- Task 2's test helper `answer()` defaults the song to "" (unknown, never matches), because the same default as
+  `playing()`'s title made every "another album" answer match by title and the tests asserted nothing. Cost: none.
+- `coverMissing()` is false while overruled, so overruled checks go out only when extras are allowed. Cost: none seen.
+- Nothing playing, or no cover, ends "overruled" as "state differs" (watched): the verdict is the last counted answer,
+  and a contradicted message still gets no picture. Cost: the count rises twice around an ad.
+- A missed song end drops an album check that is still waiting: the design's "hide any other album while the check
+  waits" assumes the phone is ahead, and a missed end shows it is not. Cost: at most one check, replaced by the
+  song-end check or the full schedule. Following from it: a picture taken while a song end is missed plans no
+  confirming check.
+- The song title does not count as agreement when Spotify's album is the one just left, at any time. Cost: an overrule
+  where the phone spelled one album two ways.
+- "Only a new message can ask again" also ends when Spotify agrees with the contradicted message but its cover could
+  not be shown. Cost: one phone picture of the album Spotify itself names.
+- A new `paused` message for the current album brings a waiting album check forward to at most 5 s after the message,
+  and a pause that comes before the phone's picture keeps that deadline (a remembered pause deadline that
+  `pictureTaken` respects); an album arriving with the pause is unaffected. Cost: none in requests, the same check
+  earlier. (An earlier ruling to leave the pause-before-picture window as it was was replaced: the design says one
+  check after 5 s.)
+- Old app plus Spotify 2 s behind may take 7.3 s for a song end (6 s with Spotify not behind); a missed end may be seen
+  up to 1 s late (idle pass). Both inside the design's 5 to 15 s.
+- The plan's rule for an old position ("stamped more than 1 s before the song was first seen") is replaced: a position
+  is the old song's only while its time stamp is the one already seen with the song before, in the same session; a
+  new session starts afresh; blank metadata is not a song. The bookkeeping is a small pure class, `SongClock`, with
+  tests. Cost if the old rule had stayed: a song end minutes late when moving between devices.
+- Final review rulings:
+  - While trusted and the phone's last message is `paused`, the backup check comes every 30 s instead of every 2
+    minutes (the approved design says 2 minutes in both states). A hub that takes more than 5 s to start would
+    otherwise show a wrong cover for 2 minutes, one of the owner's three suspected causes. Cost if wrong: about 15
+    more requests per long pause (the link lapses after 10 minutes), far below the caps.
+  - The time left in a song is divided by the playback speed (podcasts), and the followed session is compared by its
+    token, not by controller object. Both are small and in this change's own code.
+  - `remote` or play state flapping while overruled may add checks (195 in 10 minutes if it flipped every 3 s). Left
+    as it is and the design's sentence corrected: unlikely, and the caps, floors and holds still bind; the tidy fix
+    would refuse the phone's picture during a hold. Cost if wrong: extra checks up to the 450 cap.
+  - A restarted display may take an old picture for about 15 s from an app still retrying one. Left as it is: it
+    corrects itself. Cost if wrong: 15 s of an old cover after a restart.
+- Models: Opus for the state machine and the planner (tasks 2 and 3), Sonnet for the rest.
+
+Left open (found in review, judged small, not fixed):
+- `phone_link.cpp` near line 128: a same-album "new album" after a contradiction overwrites the left-album name with its
+  own, which weakens the 45 s hide for the real previous album. A guard `key != key_` would fix it.
+- `phone_link.cpp` near line 189: a check that went out before the pause deadline and a picture after it can cost one
+  extra request.
+- An exception or an OTA return after a check started leaves the album's check under way with no `spotifyFailed()`;
+  the next answer settles it (as in release 13).
+- Log lines "one re-check" and "re-check found" follow `why()` and can be mislabelled (log only).
+- Do not ask for a picture when `leftMs` is 0 (final review, minor, deferred).
+- Android: buffering at the start of a song can give a song end too early (a false missed end costs some checks for
+  one song); a seek is not reported (by design).
+- `PhoneLinkService.stop()` off the main thread posts "unfollow", which could run after a new follow (older code).
+- `connected` is one flag for possibly two service instances; harmless as read today.
+
+What no test covers (only the device and the owner's phone can show it):
+- The check loop on the display itself (`hw/spotify_task.cpp`): the planner is tested natively, its use is not.
+- The listener service in the app (`PhoneLinkService`, reconnecting, `onAudioInfoChanged`): framework classes, no unit
+  test; only `SongClock` and the message building are tested.
+- Whether Android reports the Nest Hub as another device (`PLAYBACK_TYPE_REMOTE`). If not, `remote` stays false and the
+  first change is found by the song-end watch or the 2-minute backup.
+- `requestRebind` on a real phone: that Android gives the listener back after a drop, an app update or a stopped
+  process. Acceptance check 11, steps 4 and 10.

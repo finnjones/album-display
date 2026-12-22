@@ -273,6 +273,35 @@ void test_a_late_or_unplanned_check_is_read_as_ordinary() {
   TEST_ASSERT_TRUE(s.plannedKind() == PollSchedule::Kind::SongEnd);
 }
 
+void test_an_expected_song_end_starts_the_recheck_steps() {
+  PollSchedule s;
+  s.restart(T0);
+  check(s, T0, playing("a", 10000, 200000));
+  const int64_t at = T0 + 195000;  // nothing was planned here: the phone said when the song ends
+  s.expectSongEnd(at);
+  check(s, at, playing("a", 196000, 200000));  // Spotify is behind
+  const int64_t again = s.plan(0, true);
+  TEST_ASSERT_EQUAL_INT64(at + REPLY_MS + 3000, again);
+  TEST_ASSERT_TRUE(s.plannedKind() == PollSchedule::Kind::Recheck);
+  check(s, again, playing("a", 199000, 200000));
+  const int64_t third = s.plan(0, true);
+  TEST_ASSERT_EQUAL_INT64(again + REPLY_MS + 6000, third);
+  check(s, third, playing("b", 3000, 200000));  // found: no follow-up, it was no skip
+  TEST_ASSERT_EQUAL_INT64(third + 15000, s.plan(0, true));
+}
+
+void test_an_expected_song_end_checked_at_another_time_is_ordinary() {
+  for (const int64_t offset : {-1000, 60000}) {  // sooner (Wi-Fi came back), or much later
+    PollSchedule s;
+    s.restart(T0);
+    check(s, T0, playing("a", 10000, 200000));
+    s.expectSongEnd(T0 + 195000);
+    check(s, T0 + 195000 + offset, playing("b", 3000, 200000));
+    s.plan(0, true);
+    TEST_ASSERT_TRUE(s.plannedKind() == PollSchedule::Kind::FollowUp);
+  }
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_playing_checks_every_15_s_start_to_start);
@@ -292,5 +321,7 @@ int main() {
   RUN_TEST(test_nothing_ladder_and_restart);
   RUN_TEST(test_ladder_counts_from_the_change_of_state);
   RUN_TEST(test_a_late_or_unplanned_check_is_read_as_ordinary);
+  RUN_TEST(test_an_expected_song_end_starts_the_recheck_steps);
+  RUN_TEST(test_an_expected_song_end_checked_at_another_time_is_ordinary);
   return UNITY_END();
 }

@@ -117,6 +117,15 @@ class ApiModelsTest {
         assertNull(ApiJson.decodeFromString<DisplayState>("$stateHead}").phoneLink)
     }
 
+    @Test fun parsesPhoneLinkStanding() {
+        val s = ApiJson.decodeFromString<DisplayState>(
+            """$stateHead,"phoneLink":{"live":true,"lastS":12,"messages":34,"pictures":1,"standing":"watched","remote":true,"missedEnds":2,"overruled":1}}""")
+        assertEquals(PhoneLinkStats(true, 12, 34, 1, "watched", true, 2, 1), s.phoneLink)
+        val old = ApiJson.decodeFromString<DisplayState>(
+            """$stateHead,"phoneLink":{"live":true,"lastS":12,"messages":34,"pictures":1}}""")
+        assertEquals(PhoneLinkStats(true, 12, 34, 1, "", false, 0, 0), old.phoneLink)
+    }
+
     @Test fun wifiWithNullRssiAndSinceOk() {
         val s = ApiJson.decodeFromString<DisplayState>(
             """$stateHead,"wifi":{"rssi":null,"quality":"","bssid":"","channel":0,"drops":0,"rejoins":0,"lastDrop":"","sinceOkS":null,"probeOk":false}}""")

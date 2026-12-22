@@ -60,6 +60,7 @@ class PhoneLinkSender(
     private sealed interface Item
     private class Message(
         val message: PhoneMessage, val cover: () -> ByteArray?, val failures: Int = 0, val confirms: Int = 0,
+        val endsAtMs: Long? = null,
     ) : Item {
         val key = message.album + "\n" + message.artist
     }
@@ -100,7 +101,8 @@ class PhoneLinkSender(
         }
     }
 
-    fun send(m: PhoneMessage, cover: () -> ByteArray?) = enqueue(Message(m, cover))
+    /** [endsAtMs]: when the song ends, on this sender's clock; each send (follow-ups too) works out the time left. */
+    fun send(m: PhoneMessage, endsAtMs: Long? = null, cover: () -> ByteArray?) = enqueue(Message(m, cover, endsAtMs = endsAtMs))
 
     /** The picture for [album] / [artist] alone, for a display that asked before the phone had it ([LateCover]). */
     fun sendCover(album: String, artist: String, cover: () -> ByteArray?) {
@@ -126,12 +128,12 @@ class PhoneLinkSender(
     /** Sends [p]; returns what to send again and when. [waiting]: the follow-up that was due when [p] came. */
     private suspend fun process(p: Item, waiting: FollowUp?): FollowUp? = when (p) {
         is Message ->
-            if (store.phoneLinkOn.first()) followUp(p, message(p.message, p.cover)) else null
+            if (store.phoneLinkOn.first()) followUp(p, message(p.message, p.cover, p.endsAtMs)) else null
         is Gone -> {
             val sent = sentSinceOn
             sentSinceOn = false
             throughKey = null
-            if (sent) message(p.message, null)
+            if (sent) message(p.message, null, null)
             null
         }
         is CoverOnly -> {
@@ -160,7 +162,7 @@ class PhoneLinkSender(
                 if (m.failures >= FAILED_MS.size && !goesOn) null
                 else FollowUp(
                     FAILED_MS[minOf(m.failures, FAILED_MS.size - 1)],
-                    Message(m.message, m.cover, m.failures + 1, m.confirms),
+                    Message(m.message, m.cover, m.failures + 1, m.confirms, m.endsAtMs),
                 )
             }
             Outcome.Through -> when {
@@ -173,15 +175,16 @@ class PhoneLinkSender(
                     throughKey = m.key
                     null
                 }
-                else -> FollowUp(CONFIRM_MS[m.confirms], Message(m.message, m.cover, m.failures, m.confirms + 1))
+                else -> FollowUp(CONFIRM_MS[m.confirms], Message(m.message, m.cover, m.failures, m.confirms + 1, m.endsAtMs))
             }
         }
     }
 
-    private suspend fun message(m: PhoneMessage, cover: (() -> ByteArray?)?): Outcome {
+    private suspend fun message(m: PhoneMessage, cover: (() -> ByteArray?)?, endsAtMs: Long?): Outcome {
         val saved = store.saved.first() ?: return Outcome.Dropped
         val link = wifi() ?: return Outcome.MessageFailed
-        val msg = m.copy(title = clipTitle(m.title))
+        val left = if (m.state == "playing") endsAtMs?.let { (it - clock()).coerceAtLeast(0) } else null
+        val msg = m.copy(title = clipTitle(m.title), leftMs = left)
         var api = link.api(DisplayApi.baseUrl(saved.host), saved.deviceKey)
         var reply = api.nowPlaying(msg)
         if (reply is ApiResult.Unreachable) {

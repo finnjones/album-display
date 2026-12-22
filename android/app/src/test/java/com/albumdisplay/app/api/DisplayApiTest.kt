@@ -381,6 +381,16 @@ class DisplayApiTest {
         assertEquals(ApiResult.Ok(false), api().nowPlaying(message))
     }
 
+    @Test fun remoteAndTimeLeftAreSentWhenKnown() = runTest {
+        server.enqueue(MockResponse().setBody("""{"cover":"no"}"""))
+        api().nowPlaying(message.copy(remote = true, leftMs = 90_000))
+        assertEquals(
+            """{"state":"playing","album":"Kind of Blue","artist":"Miles Davis","title":"So What",""" +
+                """"remote":true,"leftMs":90000}""",
+            server.takeRequest().body.readUtf8(),
+        )
+    }
+
     @Test fun nowPlayingMapsRefusals() = runTest {
         server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"unauthorized"}"""))
         assertEquals(ApiResult.Unauthorized, api().nowPlaying(message))

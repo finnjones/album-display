@@ -14,6 +14,7 @@ import com.albumdisplay.app.data.DeviceStore
 import com.albumdisplay.app.data.DisplayFinder
 import com.albumdisplay.app.data.DisplayRepository
 import com.albumdisplay.app.data.NsdDisplayFinder
+import com.albumdisplay.app.phonelink.ListenerReconnect
 import com.albumdisplay.app.phonelink.PhoneLinkSender
 import com.albumdisplay.app.phonelink.WifiLink
 import com.albumdisplay.app.phonelink.WifiRoute
@@ -34,6 +35,10 @@ import com.albumdisplay.app.update.UpdateChecker
 import com.albumdisplay.app.update.appUpdate
 import com.albumdisplay.app.update.displayUpdate
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -118,4 +123,21 @@ class AppGraph(context: Context) {
 
 class AlbumApp : Application() {
     val graph: AppGraph by lazy { AppGraph(this) }
+
+    /** Lives as long as the process: work that must outlive a service's own scope. */
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onCreate() {
+        super.onCreate()
+        // Runs for every start of the process, also when Android starts it only to bind the listener, which it
+        // normally has done within seconds. The graph is built on the background thread, only if the wait ends.
+        scope.launch {
+            delay(LISTENER_CHECK_DELAY_MS)
+            ListenerReconnect.check(this@AlbumApp) { graph.store }
+        }
+    }
+
+    private companion object {
+        const val LISTENER_CHECK_DELAY_MS = 10_000L
+    }
 }

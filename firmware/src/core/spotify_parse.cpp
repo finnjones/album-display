@@ -68,6 +68,7 @@ NowPlaying parseCurrentlyPlaying(int httpStatus, std::string_view body) {
   JsonObject item = filter["item"].to<JsonObject>();
   item["type"] = true;
   item["id"] = true;
+  item["name"] = true;
   item["duration_ms"] = true;
   addImagesFilter(item);  // episodes carry their own images
   addCoverFilter(item["album"].to<JsonObject>());
@@ -87,6 +88,7 @@ NowPlaying parseCurrentlyPlaying(int httpStatus, std::string_view body) {
   JsonObjectConst it = doc["item"];
   if (it.isNull()) return np;  // ad or nothing loaded: state only
   np.itemId = it["id"] | "";
+  np.song = it["name"] | "";
   np.durationMs = it["duration_ms"] | (int64_t)-1;
   const char* type = it["type"] | "";
   if (strcmp(type, "episode") == 0) {

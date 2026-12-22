@@ -110,6 +110,43 @@ class HealthLinesTest {
         )
     }
 
+    @Test fun phoneLineShowsTheStanding() {
+        fun line(p: PhoneLinkStats) = healthLines(state().copy(phoneLink = p), null).single { it.text.startsWith("Phone link") }
+        assertEquals(
+            HealthLine("Phone link live, watched, playing on another device, last message 12 s ago · 34 messages, 1 picture since start · song ends missed 2, overruled 1"),
+            line(PhoneLinkStats(true, 12, 34, 1, "watched", true, 2, 1)),
+        )
+        assertEquals(
+            HealthLine("Phone link live, trusted, last message 12 s ago · 34 messages, 1 picture since start"),
+            line(PhoneLinkStats(true, 12, 34, 1, "trusted")),
+        )
+        // One count above 0 still shows both.
+        assertEquals(
+            HealthLine("Phone link live, overruled, last message 12 s ago · 34 messages, 1 picture since start · song ends missed 0, overruled 1"),
+            line(PhoneLinkStats(true, 12, 34, 1, "overruled", false, 0, 1)),
+        )
+        assertEquals(
+            HealthLine("Phone link live, watched, last message 12 s ago · 34 messages, 1 picture since start · song ends missed 3, overruled 0"),
+            line(PhoneLinkStats(true, 12, 34, 1, "watched", false, 3, 0)),
+        )
+    }
+
+    @Test fun phoneLineSaysAnotherDeviceOnlyWhileLive() {
+        fun line(p: PhoneLinkStats) = healthLines(state().copy(phoneLink = p), null).single { it.text.startsWith("Phone link") }
+        assertEquals(
+            HealthLine("Phone link not live · 34 messages, 0 pictures since start"),
+            line(PhoneLinkStats(false, 700, 34, 0, "off", true, 0, 0)),
+        )
+    }
+
+    @Test fun phoneLineIsTodaysWhenFirmwareSendsNoStanding() {
+        fun line(p: PhoneLinkStats) = healthLines(state().copy(phoneLink = p), null).single { it.text.startsWith("Phone link") }
+        assertEquals(
+            HealthLine("Phone link live, last message 12 s ago · 34 messages, 1 picture since start"),
+            line(PhoneLinkStats(true, 12, 34, 1)),
+        )
+    }
+
     @Test fun phoneLineLeftOutWithoutDataOrActivity() {
         assertEquals(0, healthLines(state(), null).count { it.text.startsWith("Phone link") })
         assertEquals(0, healthLines(state().copy(phoneLink = PhoneLinkStats()), null).count { it.text.startsWith("Phone link") })

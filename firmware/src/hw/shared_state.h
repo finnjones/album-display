@@ -38,6 +38,9 @@ struct SharedState {
   LinkStatus link = LinkStatus::NotLinked;  // kept current by the Spotify task
   std::string lastError;
   LimitReadout limit;  // Spotify's holds and the request counts; republished by the Spotify task every pass
+  // Written on every pass of the Spotify task: it is ready (online, linked, panel on, no hold, no update) and not in an
+  // error backoff. The phone link plans its own checks by it.
+  bool spotifyFree = false;
 
   // Requests from web_api to the Spotify task (the only code that touches SpotifyService).
   // pendingRefresh is a secret: never log it or put it in a response. The Spotify task

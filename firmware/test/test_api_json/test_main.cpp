@@ -202,13 +202,19 @@ void test_state_phone_link() {
   s.phone.lastS = 12;
   s.phone.messages = 34;
   s.phone.pictures = 1;
+  s.phone.standing = Standing::Watched;
+  s.phone.remote = true;
+  s.phone.missedEnds = 2;
+  s.phone.overruled = 1;
   const std::string raw = stateToJson(s);
   TEST_ASSERT_NOT_EQUAL(std::string::npos,
-                        raw.find("\"phoneLink\":{\"live\":true,\"lastS\":12,\"messages\":34,\"pictures\":1}"));
+                        raw.find("\"phoneLink\":{\"live\":true,\"lastS\":12,\"messages\":34,\"pictures\":1,"
+                                  "\"standing\":\"watched\",\"remote\":true,\"missedEnds\":2,\"overruled\":1}"));
   // Nothing heard yet: not live, no time since, zero counts.
   const std::string quiet = stateToJson(base());
   TEST_ASSERT_NOT_EQUAL(std::string::npos,
-                        quiet.find("\"phoneLink\":{\"live\":false,\"lastS\":null,\"messages\":0,\"pictures\":0}"));
+                        quiet.find("\"phoneLink\":{\"live\":false,\"lastS\":null,\"messages\":0,\"pictures\":0,"
+                                   "\"standing\":\"off\",\"remote\":false,\"missedEnds\":0,\"overruled\":0}"));
 }
 
 void test_info_rssi_is_last_and_optional() {

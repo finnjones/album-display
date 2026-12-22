@@ -49,7 +49,8 @@ answers `401 {"error":"unauthorized"}`. Bad input gives `400 {"error":"<reason>"
 - How often it checks (release 10 on, `firmware/src/core/poll_schedule.h`): every 15 s while music plays, plus a
   check 1 s after the song should end; every 30 s for the first 10 min paused, then every 60 s; every 30 s for the
   first 5 min with nothing playing, every 60 s until 30 min, then every 120 s. Spotify's limits slow this further
-  (`spotifyLimit` below). While the phone link is live (see "Phone link" below) these checks are only a backup.
+  (`spotifyLimit` below). While the phone link is live and trusted (see "Phone link" below) these checks are only a
+  backup, one every 2 minutes (every 30 s while the phone's last message is `paused`); a watched or overruled phone leaves the full schedule as it is.
 
 ## Wi-Fi and health fields
 
@@ -63,10 +64,12 @@ Newer firmware adds these to `GET /state` (all always present there; older firmw
 "poll": {"ok": 5123, "failed": 17, "opened": 5140, "reused": 0},
 "spotifyLimit": {"mode": "held", "holdS": 17866, "lastReason": "quota", "lastRetryAfterS": 17867, "lastAgoS": 1,
                  "hits": 1, "lastHour": 3, "lastDay": 980},
-"phoneLink": {"live": true, "lastS": 12, "messages": 34, "pictures": 1}
+"phoneLink": {"live": true, "lastS": 12, "messages": 34, "pictures": 1,
+              "standing": "watched", "remote": true, "missedEnds": 2, "overruled": 1}
 ```
 
-(`spotifyLimit` from release 10 on, `phoneLink` from the phone link release on; older firmware leaves them out.)
+(`spotifyLimit` from release 10 on, `phoneLink` from the phone link release on, its last four fields from the
+self-checking release on; older firmware leaves them out.)
 
 - `wifi.rssi`: the Wi-Fi signal in dBm, the median of the last five samples taken every 5 s while joined;
   `null` while not joined.
@@ -118,7 +121,10 @@ Newer firmware adds these to `GET /state` (all always present there; older firmw
 - `phoneLink`: what the phone app has told the display, see "Phone link" below.
   `{"live":true,"lastS":12,"messages":34,"pictures":1}`. `live`: the link is live now. `lastS`: whole seconds since
   the last message of any state, `null` before the first one. `messages`: messages received since start (every one
-  that parsed, repeats included). `pictures`: phone pictures accepted since start.
+  that parsed, repeats included). `pictures`: phone pictures accepted since start. `standing`: `"trusted"`,
+  `"watched"`, `"overruled"`, or `"off"` when the link is not live (see "Standings" below). `remote`: while live, the
+  phone's last message said it plays on another device. `missedEnds`, `overruled`: song ends the phone did not report
+  and times Spotify overruled it, since start.
 
 `GET /wifi/history` (needs `X-Device-Key`) returns the last two hours, one entry per minute, oldest first:
 
@@ -189,12 +195,21 @@ switched on, so the display goes back to release 10's schedule at once.
 
 Body (JSON, at most 2,048 bytes): `{"state":"playing","album":"…","artist":"…","title":"…"}`. `state` is one of
 `playing`, `paused`, `stopped`, `gone` (`gone`: the phone no longer knows, not "nothing is playing"); the other
-fields may be left out. Reply `200 {"cover":"send"}` when the display wants the album picture from the phone, else
-`200 {"cover":"no"}`. A body that is not a JSON object, or has another `state`, gets `400 {"error":"invalid body"}`.
+fields may be left out. Two more optional fields (the self-checking release; an older app sends neither, an older
+display ignores both): `remote` (bool, absent = false): the phone is casting to another device; `leftMs` (integer,
+absent = unknown): the time left in the song when the message was sent. Reply `200 {"cover":"send"}` when the
+display wants the album picture from the phone, else `200 {"cover":"no"}`. A body that is not a JSON object, or
+has another `state`, gets `400 {"error":"invalid body"}`.
 
 - The display records every message and acts on it afterwards (the answer does not wait for Spotify).
 - The link is live for 10 minutes after the last `playing` or `paused` message. `stopped`, `gone` or 10 quiet
   minutes end it; then release 10's checking schedule is back at once.
+- A repeated message (state, album, artist, title and `remote` all equal to the last message's) renews nothing: not the
+  10 minutes, not the song end, and once the link has ended it starts nothing. While the link is live and the cover is
+  missing it still gets `{"cover":"send"}`, so the app's follow-ups keep working, unless Spotify has contradicted that
+  very message: then it gets `{"cover":"no"}`, and only a new message can ask again, except that when Spotify itself
+  then agrees with that message but its cover could not be shown, the message is no longer contradicted and the
+  phone's picture is wanted again.
 - An album change is judged against the phone's previous message only (not Spotify's text), comparing album and
   artist with case ignored and leading, trailing and repeated spaces collapsed. Once the link has ended (10 quiet
   minutes, `stopped` or `gone`), the next `playing` or `paused` message counts as a new album, even for the same one.
@@ -213,9 +228,10 @@ fields may be left out. Reply `200 {"cover":"send"}` when the display wants the 
   shown: Spotify's Web API is often behind the phone. If the check itself finds another album, the display makes one
   re-check 3,000 ms after that check's request went out (never during a hold, never sooner than the floor), and shows
   its answer, unless that is the album the phone just left: then Spotify is still behind, and it is not shown for
-  120,000 ms after the change. If the phone has moved on meanwhile there is no re-check: the new album has its own.
-- Messages and pictures never cause a Spotify request by themselves; skipping through a playlist, during a hold or not,
-  only moves the one check.
+  45,000 ms after the change. If the phone has moved on meanwhile there is no re-check: the new album has its own.
+- Messages and pictures never send a request by themselves. A new album only moves the one check (skipping through a
+  playlist, during a hold or not, gets one). A pause, a new message while overruled and a missed song end can each bring
+  one check (see "Standings"), which obeys the floor, the error backoff and the limit on extras like the others.
 - With the panel off the message is still recorded (the album and the live window stay right) but nothing is
   fetched, and the answer is `{"cover":"no"}`; no picture is wanted either (an upload for that album gets `409`).
 
@@ -260,14 +276,37 @@ newer replaces it or the phone link is switched off:
 - The message of a new album went through: 15 s later and 45 s after that, because a `no` can mean that the panel was
   off, and a picture that was taken can still fail to show. Later songs of that album are not followed up.
 
-### Checking schedule while the link is live
+### Standings
 
-Release 10's checks become a backup: one every 120,000 ms while the phone's last message said `playing`, every
-300,000 ms while it said `paused`, counted from the last Spotify request, besides the one check per album (see `POST /nowplaying`).
-No song-end checks, re-checks or follow-ups (only the one re-check after an album's check). When the link ends, the usual schedule (see "How often it checks")
+While the link is live the phone has one standing, in `phoneLink.standing`. Only a trusted phone makes the display
+check Spotify less. The design is `docs/superpowers/specs/2026-12-22-self-checking-display-design.md`.
+
+- `trusted`: Spotify's last answer agreed with the phone (the same album or song title, and the same play state), the
+  phone plays on itself (`remote` false) and no song end was missed. Release 10's checks become a backup: one every
+  120,000 ms while the phone's last message is `playing`, 30,000 ms while it is `paused`, counted from the last
+  Spotify request, besides the one check per album (see `POST
+  /nowplaying`) and the checks below. No song-end checks, re-checks or follow-ups of the usual schedule.
+- `watched`: everything between: a new link, playing on another device, a missed song end, a play state that differs.
+  The display keeps release 10's full schedule as if there were no phone; the phone's pictures are used as when trusted.
+- `overruled`: Spotify named another album and that answer was allowed to stand. Full schedule, Spotify's covers only: a
+  new message gets `{"cover":"no"}` and a check 2,000 ms later instead of a picture (a newer message moves it), until
+  Spotify agrees again or cannot be asked.
+- `off`: the link is not live: the usual schedule (see "How often it checks"), at once.
+
+A new message never resets what Spotify last said, so ordinary skips while trusted stay trusted. When the panel comes
+back on or the display can check again after a break, the phone earns trust afresh.
+
+Extra checks, besides the album's:
+- A song end the phone did not report (5,000 ms after it should have ended, from `leftMs` or else from an agreeing
+  answer) makes the phone watched in any case. One check goes out at once only if it was trusted until then (otherwise
+  the full schedule has its own); Spotify still on the old song is asked again 3 and 6 s later.
+- A new `paused` message gets a check 5,000 ms later (or moves the album's waiting check to then): if Spotify says the
+  music still plays, the phone is watched. A pause that arrives with a new album gets that album's own check instead.
+- Song-end, pause and overruled checks go out only while the limits allow extras. The limits (`spotifyLimit`) apply
+  unchanged to every request: the phone can never cause one during a hold, below the floor, or during an error backoff.
+
+Spotify's answer wins over the phone's once the album's check has been answered. When the link ends, the usual schedule
 is back at once; a long pause therefore lapses the link after 10 minutes, and pressing play makes it live again.
-Spotify's answer wins over the phone's once the album's check has been answered. The limits (`spotifyLimit`) apply unchanged: the phone can never
-cause a request during a hold.
 
 ## Clock when off
 

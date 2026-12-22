@@ -10,6 +10,7 @@ struct NowPlaying {
   bool hasCover = false;
   std::string coverId;   // album id for tracks, show id for episodes
   std::string title;     // album or show name
+  std::string song;      // the track's or episode's own name ("" for an ad or nothing); currently-playing only
   std::string imageUrl;
   uint16_t imageWidth = 0;
   // ms since 1970, 0 when not given. currently-playing: Spotify's "timestamp" (the last change of play state);

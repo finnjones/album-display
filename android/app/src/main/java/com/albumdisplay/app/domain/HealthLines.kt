@@ -146,8 +146,14 @@ private fun spotifyLine(s: DisplayState): HealthLine? {
 private fun phoneLinkLine(s: DisplayState): HealthLine? {
     val p = s.phoneLink ?: return null
     if (p.lastS == null && p.messages == 0L) return null
-    val state = if (p.live) "live" + (p.lastS?.let { ", last message $it s ago" } ?: "") else "not live"
+    val standing = if (p.live && p.standing.isNotEmpty()) ", ${p.standing}" else ""
+    val remote = if (p.live && p.remote) ", playing on another device" else ""
+    val state = if (p.live) "live$standing$remote" + (p.lastS?.let { ", last message $it s ago" } ?: "") else "not live"
     val messages = "${p.messages} ${if (p.messages == 1L) "message" else "messages"}"
     val pictures = "${p.pictures} ${if (p.pictures == 1L) "picture" else "pictures"}"
-    return HealthLine("Phone link $state$SEP$messages, $pictures since start")
+    // Both counts, even when only one is above 0; older firmware sends neither.
+    val ends = if (p.live && p.standing.isNotEmpty() && (p.missedEnds > 0 || p.overruled > 0)) {
+        "${SEP}song ends missed ${p.missedEnds}, overruled ${p.overruled}"
+    } else ""
+    return HealthLine("Phone link $state$SEP$messages, $pictures since start$ends")
 }
