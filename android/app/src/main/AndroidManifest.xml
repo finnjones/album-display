@@ -48,6 +48,14 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+        <!-- Asks Android for the listener back after an app update stopped it. -->
+        <receiver
+            android:name=".phonelink.AppUpdatedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <!-- Hands a downloaded update APK to the system installer. -->
         <provider
             android:name="androidx.core.content.FileProvider"

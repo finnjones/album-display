@@ -48,6 +48,7 @@ class PhoneLinkService : NotificationListenerService() {
     }
 
     override fun onListenerConnected() {
+        ListenerReconnect.connected = true
         super.onListenerConnected()
         stop()
         val graph = (application as AlbumApp).graph
@@ -60,11 +61,17 @@ class PhoneLinkService : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
+        ListenerReconnect.connected = false
         stop()
         super.onListenerDisconnected()
+        // Asked once. When the user took access away it no longer reads as granted and nothing is asked. The service's
+        // own scope is cancelled by stop(), so the application's carries the check.
+        val app = application as AlbumApp
+        app.scope.launch { ListenerReconnect.check(app, app.graph.store) }
     }
 
     override fun onDestroy() {
+        ListenerReconnect.connected = false
         stop()
         super.onDestroy()
     }
