@@ -46,8 +46,8 @@ class CheckPlanner {
   void finished(int64_t nowMs, const CheckDone& c, const NowPlaying& np, PhoneLink& phone, const LimitNow& lim);
   void failed(int64_t nowMs, uint8_t errors, const LimitNow& lim);  // an exception in the cycle
   bool inBackoff() const { return inBackoff_; }
-  // For the log: the next check's time, as finished() or failed() planned it, and the reason for it. The phone's own
-  // check may still come before it.
+  // For the log: the next check's time and the reason for it. Read both right after finished() or failed(): a later
+  // dueAtMs() may move them together. The phone's own check may still come before it.
   int64_t nextAtMs() const { return nextAtMs_; }
   const char* why() const { return why_; }
 

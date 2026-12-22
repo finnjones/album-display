@@ -414,17 +414,21 @@ void handleNowPlaying() {
     sendError(400, "invalid body");
     return;
   }
-  bool send;
+  bool send, moved;
   {
     StateLock lock(*gState);
     // Always taken, so the album and the live window stay right; with the panel off nothing is fetched.
-    send = gState->phone.onMessage(nowMs64(), msg);
+    const int64_t now = nowMs64();
+    const Standing before = gState->phone.standing(now);
+    send = gState->phone.onMessage(now, msg, gState->spotifyFree);
+    moved = gState->phone.standing(now) != before;
     const bool on = gState->lastPower.on || setup_show_hw::forcesOn();
     if (!on) {  // the answer is "no", so no picture may be wanted either
       send = false;
       gState->phone.pictureNotWanted();
     }
   }
+  if (moved) wakeWorker(*gState);  // e.g. the music went to another device: the Spotify task acts on it at once
   sendJson(200, send ? "{\"cover\":\"send\"}" : "{\"cover\":\"no\"}");
 }
 
