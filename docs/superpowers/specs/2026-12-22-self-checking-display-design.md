@@ -2,6 +2,9 @@
 
 Status: approach chosen by the owner on 2026-12-22; this document awaits their approval. Builds on release 13.
 
+> Corrected after building. Five rules changed while the code was written and reviewed; each is marked "Changed in
+> building" where it stands, and the reasons are in the build record's "Self-checking display" section.
+
 ## Why
 
 On 2026-12-22 the owner played Spotify from their phone to a Google Nest Hub. The hub moved on to "Poison" while the
@@ -95,6 +98,9 @@ more requests per long pause, and music started elsewhere during a pause is foun
   play state. The title is there for albums the phone and Spotify spell differently: without it such an album would be
   overruled and checked every 15 s until it ended. The display does not read the song title from Spotify's answer
   today; it has to. Spotify's cover settles the album in both cases.
+  *Changed in building:* the title does not count when Spotify's album is the one the phone has just left, at any
+  time: that really is another album (an old album with the song's title would otherwise agree), and the answer is
+  judged as one.
 - **State differs**: the same song or album, but one says playing and the other paused; or Spotify says nothing is
   playing, or the item has no cover (an ad).
 - **Album differs**: neither the album nor the title matches, and the answer was allowed to stand.
@@ -118,6 +124,9 @@ A message is **repeated** when state, album, artist, title and `remote` equal th
 - still gets `{"cover":"send"}` while the link is live and the cover is missing, so the app's follow-ups keep working,
   **unless Spotify has contradicted this very message**. Then it gets `no`, also during a hold or an outage. Only a
   new message can ask again.
+  *Changed in building:* "only a new message can ask again" also ends when Spotify itself agrees with that message
+  but its cover could not be shown. The message is then no longer contradicted, and the phone's picture is the right
+  cover (the album Spotify itself names).
 
 While overruled, the next new message counts as a new album even if its album is the same.
 
@@ -131,6 +140,9 @@ While overruled, the next new message counts as a new album even if its album is
   once, once per song end. It counts as the schedule's own song-end check, so if Spotify still names the old song
   it is asked again 3 s and then 6 s later (`PollSchedule`'s existing steps). The full schedule then follows the
   music until the phone sends a new message and Spotify agrees with it.
+  *Changed in building:* a missed song end replaces the album's own check if that is still waiting: it assumed the
+  phone was ahead, and a missed end shows it is not, so the song-end check does for it (at most one check is lost).
+  A picture that arrives after a missed end plans no confirming check; the full schedule is already checking.
 - False alarms are accepted: a song moved backwards or on repeat sends no message, so its end looks missed. That
   costs the 15 s schedule until the next song, about 16 requests, and never a wrong cover.
 
@@ -140,6 +152,10 @@ A new `paused` message gets one check after **5 s**. If Spotify says it is still
 device, or Spotify is behind), the phone becomes watched and the full schedule runs until they agree. This is what stops
 a slow backup from hiding a move to the hub. If a new album arrives with the `paused` message, that album's own
 check (4 s or 20 s, as today) does for it. A newer message cancels a pause check that has not gone out.
+*Changed in building:* a `paused` message soon after a new album arrived (the owner's move to the hub right after a
+song change) is still checked 5 s after the pause, whether it came before or after the album's picture: the waiting
+album check is brought forward, and a picture that comes later keeps that deadline instead of planning its own
+20 s check. Only an album that arrives with the pause itself is left to its own check.
 
 ### Overruled
 
@@ -169,7 +185,12 @@ check (4 s or 20 s, as today) does for it. A newer message cancels a pause check
     the snapshot, so a move to another device sends a message. The app also listens for `onAudioInfoChanged`.
   - `"leftMs"`: length minus the current position, worked out **when the message is sent**, so a follow-up is not
     minutes out (the sender keeps when the song ends, not a fixed number). Position is the session's, moved on by its
-    own time stamp and speed. Left out unless playing with a known length. It is not part of the snapshot: a change of position alone sends nothing.
+    own time stamp and speed. Left out unless playing with a known length.
+    *Changed in building:* Android reports a new song's metadata first and its position later, so the old song's
+    position must not be used. The app tells a position is still the old song's by its time stamp: it is the one
+    already seen with the song before, in the same session (class `SongClock`). A new session starts afresh, and
+    blank metadata is not a song. The plan's rule "stamped more than 1 s before the song was first seen" gave a song
+    end minutes late when the phone moved to a session already playing. It is not part of the snapshot: a change of position alone sends nothing.
 - Staying connected: when Android disconnects the listener the app asks for it back (`requestRebind`). It also asks
   when the app starts and after an app update, if the phone link is on, access is granted and the listener is not
   connected.

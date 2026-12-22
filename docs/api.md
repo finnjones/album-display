@@ -198,7 +198,8 @@ Body (JSON, at most 2,048 bytes): `{"state":"playing","album":"â€¦","artist":"â€
 fields may be left out. Two more optional fields (the self-checking release; an older app sends neither, an older
 display ignores both): `remote` (bool, absent = false): the phone is casting to another device; `leftMs` (integer,
 absent = unknown): the time left in the song when the message was sent. Reply `200 {"cover":"send"}` when the
-display wants the album picture from the phone, else `200 {"cover":"no"}`. A body that is not a JSON object, or has another `state`, gets `400 {"error":"invalid body"}`.
+display wants the album picture from the phone, else `200 {"cover":"no"}`. A body that is not a JSON object, or
+has another `state`, gets `400 {"error":"invalid body"}`.
 
 - The display records every message and acts on it afterwards (the answer does not wait for Spotify).
 - The link is live for 10 minutes after the last `playing` or `paused` message. `stopped`, `gone` or 10 quiet

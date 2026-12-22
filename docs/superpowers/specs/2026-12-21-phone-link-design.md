@@ -2,6 +2,12 @@
 
 > From release 13 the phone's picture comes first and Spotify confirms it. Where this design says that the display checks
 > Spotify first, `docs/api.md` ("Phone link") and the build record's "Release 13" section apply instead.
+>
+> From the self-checking release (`2026-12-22-self-checking-display-design.md`) that design replaces three parts of
+> this one: the live window no longer means "check less" (the phone must earn that by Spotify agreeing with it, and
+> loses it on any sign it is behind); the backup is every 2 minutes whether playing or paused, only while the phone is
+> trusted (the 5-minute paused backup and "no song-end checks" are gone); and a repeated message no longer renews the
+> link. Where the two disagree, the newer design and `docs/api.md` apply.
 
 ## Why
 
