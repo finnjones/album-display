@@ -57,8 +57,8 @@ bool begin() {
   pins.b2 = PIN_G2;
 #endif
 
-  // Clock speed, latch blanking, clock phase and refresh rate come from config.h (library-default
-  // values). CIE1931 is still the library default. Colour depth and buffering are the RAM levers in
+  // Clock speed, latch blanking, clock phase and refresh rate come from config.h (see the notes
+  // there). CIE1931 is still the library default. Colour depth and buffering are the RAM levers in
   // config.h. Pixels are always handed over as 8-bit RGB; the library's CIE1931 table maps them to
   // the configured depth.
   HUB75_I2S_CFG cfg(PANEL_W, PANEL_H, 1, pins);

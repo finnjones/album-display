@@ -71,10 +71,22 @@ constexpr int PIN_CLK = 16;
 #define PANEL_DOUBLE_BUFFER 1
 #endif
 
-// Panel signal timing. Defaults equal the ESP32-HUB75-MatrixPanel-DMA 3.1.3 defaults; override with -D to
-// tune shimmer (refresh rate) or sparkle/tearing (signal integrity on long wires).
+// Panel signal timing. Defaults equal the ESP32-HUB75-MatrixPanel-DMA 3.1.3 defaults except where noted;
+// override with -D to tune shimmer (refresh rate) or sparkle/tearing (signal integrity on long wires).
+//
+// Refresh rate: each row lights in one burst per refresh, so the whole picture flashes at this rate. At the
+// library's ~75 Hz the owner saw flicker when looking away and more of it through a phone camera (2026-12-22).
+// The library meets the minimum by raising its transition bit: fewer repeats of the high bitplanes, shorter
+// output windows for the low ones. Calculated from the library source, 8 bits at 10 MHz ("levels" = distinct
+// shades left of 174, at app brightness 60 / 40 / 20 / 10 %):
+//   minimum   transition  refresh   light   levels                  DMA memory (double-buffered)
+//   39-75     2           75 Hz     1.00    174 / 174 / 174 / 124   88 KB
+//   76-143    3           143 Hz    0.96    174 / 174 / 139 / 65    76 KB
+//   144-256   4           256 Hz    0.86    174 / 145 / 80 / 33     70 KB
+// A faster clock keeps more levels, but the library only makes 8, 10 and 20 MHz on the classic ESP32 (16 gives
+// 20), and 20 MHz is untested on this panel's unbuffered jumper wires.
 #ifndef PANEL_I2S_HZ
-#define PANEL_I2S_HZ 10000000      // output clock: 8000000, 10000000, 16000000 or 20000000
+#define PANEL_I2S_HZ 10000000      // output clock: 8000000, 10000000 or 20000000 (16000000 runs at 20)
 #endif
 #ifndef PANEL_CLKPHASE
 #define PANEL_CLKPHASE 0           // 0 = inverted clock phase (owner-confirmed 2026-12-03: removed the shimmer and
@@ -84,7 +96,7 @@ constexpr int PIN_CLK = 16;
 #define PANEL_LATCH_BLANKING 0     // 0 = library auto (4 at <=10 MHz, 8 above); else 1..8
 #endif
 #ifndef PANEL_MIN_REFRESH_HZ
-#define PANEL_MIN_REFRESH_HZ 60    // library trades low-bit colour accuracy for at least this refresh rate
+#define PANEL_MIN_REFRESH_HZ 200   // at least this; gives 256 Hz (library default 60 gives 75 Hz), see above
 #endif
 
 // 1: keep the Spotify API connection (TLS session) open between polls, closed after 10 s without a
