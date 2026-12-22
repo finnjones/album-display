@@ -1,5 +1,7 @@
 package com.albumdisplay.app.api
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -98,9 +100,21 @@ data class PhoneLinkStats(
     val pictures: Long = 0,
 )
 
-/** POST /nowplaying body. state: playing, paused, stopped or gone. */
+/**
+ * POST /nowplaying body. state: playing, paused, stopped or gone. remote: the music plays on another device;
+ * leftMs: time until the song ends, null when unknown. Both are left out of the body unless set, so an older display
+ * sees the body it always did.
+ */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
-data class PhoneMessage(val state: String, val album: String, val artist: String, val title: String)
+data class PhoneMessage(
+    val state: String,
+    val album: String,
+    val artist: String,
+    val title: String,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val remote: Boolean = false,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val leftMs: Long? = null,
+)
 
 /** GET /wifi/history: one entry per minute, oldest first. null rssiMin = not joined; ok null = nothing tried. */
 @Serializable

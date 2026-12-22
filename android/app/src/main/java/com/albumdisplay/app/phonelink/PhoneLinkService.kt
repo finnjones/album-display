@@ -7,6 +7,7 @@ import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler
+import android.os.SystemClock
 import android.os.Looper
 import android.service.notification.NotificationListenerService
 import com.albumdisplay.app.AlbumApp
@@ -35,12 +36,15 @@ class PhoneLinkService : NotificationListenerService() {
     private var sessionsListener: MediaSessionManager.OnActiveSessionsChangedListener? = null
     @Volatile private var controller: MediaController? = null
     private var lastSnapshot: TrackSnapshot? = null
+    private var songKey: String? = null  // album and title of the song being followed
+    private var songSinceMs: Long? = null  // elapsedRealtime when it was first seen; null for the first after connecting
     private var merge: Job? = null
     private val main = Handler(Looper.getMainLooper())
 
     private val callback = object : MediaController.Callback() {
         override fun onMetadataChanged(metadata: MediaMetadata?) = changed()
         override fun onPlaybackStateChanged(state: PlaybackState?) = changed()
+        override fun onAudioInfoChanged(info: MediaController.PlaybackInfo) = changed()
         override fun onSessionDestroyed() = changed()
     }
 
@@ -104,6 +108,8 @@ class PhoneLinkService : NotificationListenerService() {
         controller?.unregisterCallback(callback)
         controller = null
         lastSnapshot = null
+        songKey = null
+        songSinceMs = null
     }
 
     private fun stop() {
@@ -135,9 +141,10 @@ class PhoneLinkService : NotificationListenerService() {
     private fun publish() {
         val snap = snapshot() ?: return
         lastSnapshot = snap
+        if (snap.state != "gone") noteSong(snap)
         tracker.next(snap)?.let { msg ->
             late.messageSent(msg.album)
-            sender?.send(msg) { coverFor(msg.album, msg.artist) }
+            sender?.send(msg, endsAtMs()) { coverFor(msg.album, msg.artist) }
         }
         // The art the display asked for earlier may have arrived with this change.
         val md = controller?.metadata
@@ -160,15 +167,34 @@ class PhoneLinkService : NotificationListenerService() {
         return bitmap?.let(::encodeCover)
     }
 
+    /** Remembers when this song was first seen; the first song after connecting has no known start. */
+    private fun noteSong(snap: TrackSnapshot) {
+        val key = snap.album + "\n" + snap.title
+        if (key == songKey) return
+        songSinceMs = if (songKey == null) null else SystemClock.elapsedRealtime()
+        songKey = key
+    }
+
+    /** When the song ends on the sender's clock (System.currentTimeMillis), or null when that cannot be known. */
+    private fun endsAtMs(): Long? {
+        val c = controller ?: return null
+        val st = c.playbackState ?: return null
+        val duration = c.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: return null
+        val now = SystemClock.elapsedRealtime()
+        val left = songLeftMs(st.state, st.position, st.lastPositionUpdateTime, st.playbackSpeed, duration, songSinceMs, now)
+        return left?.let { System.currentTimeMillis() + it }
+    }
+
     private fun snapshot(): TrackSnapshot? {
         val c = controller
-        if (c == null) return lastSnapshot?.copy(state = "gone")
+        if (c == null) return lastSnapshot?.copy(state = "gone", remote = false)
         val md = c.metadata
         return TrackSnapshot(
             state = playbackStateName(c.playbackState?.state ?: PlaybackState.STATE_NONE),
             album = md?.getString(MediaMetadata.METADATA_KEY_ALBUM).orEmpty(),
             artist = (md?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: md?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)).orEmpty(),
             title = md?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty(),
+            remote = c.playbackInfo?.playbackType == MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE,
         )
     }
 

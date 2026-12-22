@@ -42,4 +42,12 @@ class NowPlayingTrackerTest {
         assertEquals("gone", t.next(gone)?.state)
         assertNull(t.next(gone))
     }
+
+    @Test
+    fun onlyRemoteChangedIsSent() {
+        val t = NowPlayingTracker()
+        t.next(playing)
+        assertEquals(PhoneMessage("playing", "Album", "Artist", "Song", remote = true), t.next(playing.copy(remote = true)))
+        assertNull(t.next(playing.copy(remote = true)))
+    }
 }

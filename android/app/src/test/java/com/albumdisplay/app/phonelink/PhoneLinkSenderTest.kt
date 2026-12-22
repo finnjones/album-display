@@ -433,4 +433,41 @@ class PhoneLinkSenderTest {
         runCurrent()
         assertEquals(listOf("old nowPlaying A", "old nowPlaying B"), r.log)
     }
+
+    @Test fun timeLeftIsWorkedOutWhenSent() = test { r ->
+        r.sender.send(msg, endsAtMs = r.nowMs + 60_000) { jpeg }
+        runCurrent()
+        assertEquals(60_000L, r.script.messages.single().leftMs)
+    }
+
+    @Test fun aLateSendCountsTheTimeThatPassed() = test { r ->
+        r.wifi = false  // off Wi-Fi first; the follow-up goes out 5 s later
+        r.sender.send(msg, endsAtMs = r.nowMs + 60_000) { jpeg }
+        runCurrent()
+        r.wifi = true
+        r.nowMs += 90_000
+        pass(5_000)
+        assertEquals(0L, r.script.messages.single().leftMs)
+    }
+
+    @Test fun aFollowUpRepeatsTheMessageWithAFreshTimeLeft() = test { r ->
+        r.sender.send(msg.copy(remote = true), endsAtMs = r.nowMs + 100_000) { jpeg }
+        runCurrent()
+        r.nowMs += 15_000
+        pass(15_000)
+        assertEquals(listOf(100_000L, 85_000L), r.script.messages.map { it.leftMs })
+        assertEquals(listOf(true, true), r.script.messages.map { it.remote })
+    }
+
+    @Test fun pausedCarriesNoTimeLeft() = test { r ->
+        r.sender.send(msg.copy(state = "paused"), endsAtMs = r.nowMs + 60_000) { jpeg }
+        runCurrent()
+        assertNull(r.script.messages.single().leftMs)
+    }
+
+    @Test fun noEndMeansNoTimeLeft() = test { r ->
+        r.sender.send(msg) { jpeg }
+        runCurrent()
+        assertNull(r.script.messages.single().leftMs)
+    }
 }
