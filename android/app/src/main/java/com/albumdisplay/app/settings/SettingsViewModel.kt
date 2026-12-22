@@ -165,7 +165,8 @@ class SettingsViewModel(
         _ownAppOpen.value = true
     }
 
-    fun closeOwnApp() { _ownAppOpen.value = false }
+    /** Does nothing while linking: the display already has the request, so leaving would not stop it. */
+    fun closeOwnApp() { if (!_ui.value.busy) _ownAppOpen.value = false }
 
     /**
      * The Spotify browser intent for [onSignInResult], through [clientId] or else the remembered developer app. Reads
@@ -187,8 +188,9 @@ class SettingsViewModel(
                     val api = apiProvider()
                     if (api == null) return@launchBusy fail(SettingsMessages.UNREACHABLE)
                     if (linkDisplay(api, r) !is ApiResult.Ok) return@launchBusy fail(SetupMessages.LINK_UNREACHABLE)
-                    if (awaitLink(api) == LinkOutcome.Linked) {
-                        store.saveSpotifyClientId(SpotifyApps.toRemember(r.clientId))
+                    val outcome = awaitLink(api)
+                    if (outcome.mayBeLinked) store.saveSpotifyClientId(SpotifyApps.toRemember(r.clientId))
+                    if (outcome == LinkOutcome.Linked) {
                         _ownAppOpen.value = false
                         _ui.value = SettingsUi(spotify = "linked", notice = SettingsMessages.LINKED)
                     } else {

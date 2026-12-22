@@ -64,7 +64,7 @@ class SettingsViewModelTest {
         override suspend fun savePhoneLink(on: Boolean) { phone.value = on }
         override val phoneLinkLastSentMs: Flow<Long?> = phoneSent
         override suspend fun save(d: SavedDisplay) { flow.value = d }
-        override suspend fun clear() { events += "clear"; flow.value = null; phone.value = false; phoneSent.value = null }
+        override suspend fun clear() { events += "clear"; flow.value = null; phone.value = false; phoneSent.value = null; ownId.value = "" }
         val ownId = MutableStateFlow("")
         override val spotifyClientId: Flow<String> = ownId
         override suspend fun saveSpotifyClientId(id: String) { ownId.value = id }
@@ -235,6 +235,8 @@ class SettingsViewModelTest {
     }
 
     @Test fun a_link_that_fails_keeps_the_choice_and_the_guide() {
+        val before = "f".repeat(32)
+        store.ownId.value = before
         for (v in listOf(
             vm(signIn = SignInResult.Cancelled),
             vm(signIn = SignInResult.Ok("refresh-token-xyz", ownId), awaitLink = { LinkOutcome.NeedsRelink }),
@@ -242,9 +244,29 @@ class SettingsViewModelTest {
             v.openOwnApp()
             v.onSignInResult(null)
             v.await { !it.busy && it.error != null }
-            assertEquals("", store.ownId.value)
+            assertEquals(before, store.ownId.value)
             assertTrue(v.ownAppOpen.value)
         }
+    }
+
+    @Test fun an_own_app_the_display_took_without_answering_is_remembered() {
+        val v = vm(signIn = SignInResult.Ok("refresh-token-xyz", ownId), awaitLink = { LinkOutcome.Timeout })
+        v.onSignInResult(Intent())
+        v.await { !it.busy && it.error != null }
+        assertEquals(ownId, store.ownId.value)
+    }
+
+    @Test fun the_guide_cannot_be_left_while_linking() {
+        val answer = kotlinx.coroutines.CompletableDeferred<LinkOutcome>()
+        val v = vm(awaitLink = { answer.await() })
+        v.openOwnApp()
+        v.onSignInResult(Intent())
+        v.await { it.busy }
+        v.closeOwnApp()
+        assertTrue(v.ownAppOpen.value)
+        answer.complete(LinkOutcome.Linked)
+        v.await { !it.busy }
+        assertFalse(v.ownAppOpen.value)
     }
 
     @Test fun opening_the_guide_clears_an_old_message() {

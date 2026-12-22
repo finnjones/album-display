@@ -150,6 +150,19 @@ class SetupViewModel(
         }
     }
 
+    init {
+        // First-time setup only starts without a saved display. One that is there was found by this same setup before
+        // Android closed the app, which a long visit to Spotify's site makes likely: go on at the sign-in.
+        if (mode == SetupMode.Full) this.scope.launch {
+            val d = store.saved.first() ?: return@launch
+            if (_step.value != SetupStep.EnterLabel()) return@launch
+            displayName = d.name
+            deviceKey = d.deviceKey
+            display = d
+            _step.value = SetupStep.SignIn()
+        }
+    }
+
     /** An unexpected exception (e.g. SecurityException): never leave the hotspot bound; stay on a step with a plain message. */
     private fun failed() {
         val msg = SetupMessages.UNEXPECTED
@@ -358,11 +371,10 @@ class SetupViewModel(
                             return@run
                         }
                     }
-                    when (awaitLink(api)) {
-                        LinkOutcome.Linked -> {
-                            store.saveSpotifyClientId(SpotifyApps.toRemember(r.clientId))
-                            _step.value = SetupStep.ScheduleConfirm(defaultSchedule())
-                        }
+                    val outcome = awaitLink(api)
+                    if (outcome.mayBeLinked) store.saveSpotifyClientId(SpotifyApps.toRemember(r.clientId))
+                    when (outcome) {
+                        LinkOutcome.Linked -> _step.value = SetupStep.ScheduleConfirm(defaultSchedule())
                         else -> _step.value = SetupStep.SignIn(SetupMessages.LINK_FAILED)
                     }
                 }

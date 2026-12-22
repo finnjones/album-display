@@ -383,6 +383,23 @@ class SetupViewModelTest {
         assertEquals("", store.ownId.value)
     }
 
+    @Test fun own_id_is_remembered_when_the_display_took_it_but_did_not_answer() {
+        val store = FakeStore()
+        val vm = vm(store = store, signIn = FakeSignIn(SignInResult.Ok("R", OWN_ID)), link = LinkOutcome.Timeout).toSignIn()
+        vm.onSignInResult(null)
+        vm.await { it is SetupStep.SignIn && it.error != null }
+        assertEquals(OWN_ID, store.ownId.value)
+    }
+
+    @Test fun setup_goes_on_at_the_sign_in_after_android_closed_the_app() {
+        val store = FakeStore(SavedDisplay(SSID, "10.0.0.7", KEY))
+        val vm = vm(store = store)
+        assertEquals(SetupStep.SignIn(), vm.await { it !is SetupStep.EnterLabel })
+        vm.onSignInResult(null)
+        vm.await { it is SetupStep.ScheduleConfirm }
+        assertEquals(KEY, requests.single { it.path == "/spotify" }.getHeader("X-Device-Key"))
+    }
+
     @Test fun signin_failure_stays_on_signin_and_retry_links() {
         val signIn = FakeSignIn(SignInResult.Failed("boom"))
         val vm = vm(signIn = signIn).toSignIn()

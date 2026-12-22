@@ -35,17 +35,23 @@ A client secret field was considered and dropped: PKCE does not use it, and it w
   nothing is sent.
 - **Which ID goes to the display:** always the one the sign-in was made with, taken from the sign-in's own answer, so a
   restart of the app during the browser trip cannot pair a token with the wrong ID.
-- **Remembered** on the phone once the display confirms the link, never before, so a cancelled sign-in leaves the old
-  choice. "Re-link Spotify" (also from Home) uses the remembered one. Forgetting or resetting the display clears it: the
+- **Remembered** on the phone once the display confirms the link, or took it and then did not answer in time (it most
+  likely runs on the new one then). A cancelled or refused sign-in leaves the old choice. "Re-link Spotify" (also from Home) uses the remembered one. Forgetting or resetting the display clears it: the
   next display starts with the built-in app.
 - **Settings:** the Spotify card says "Spotify developer app: built-in" or "... your own (ends 1669)", and has "Use your own
   developer app" (or "Change developer app"). The guide there also offers "Use the built-in one" when an own one is used.
+
+- **An interrupted setup** goes on at the Spotify sign-in: creating the developer app can take minutes, and Android may
+  close the app meanwhile.
+- **While linking** the guide cannot be left: the display already has the request.
 
 ## Limits
 
 - The Settings line is what this phone last linked with; a display linked from another phone may differ.
 - A wait that Spotify asked for stays in force on the display after linking with another developer app (existing rule:
   linking does not end a wait).
+- When a display that is already linked fails to save the new link, the app can still read its old "linked" and report
+  success (older behaviour of linking again; rare).
 - Not tested with a second developer account; see the check below.
 
 ## Check on real devices (once, before a display is given away)

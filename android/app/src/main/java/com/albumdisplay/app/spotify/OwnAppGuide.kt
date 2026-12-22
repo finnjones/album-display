@@ -58,14 +58,21 @@ fun OwnAppGuide(
         Step("1. Open Spotify's developer site and sign in with the Spotify account you listen with.")
         OutlinePill("Open the developer site", { context.openPage(SpotifyApps.DASHBOARD) })
 
-        Step("2. Create an app there. Any name and description will do. If it asks which API you will use, choose Web API. As the redirect URI, add this address and save:")
+        Step(
+            "2. Press Create app there. Any name and description will do. If it asks which API you will use, choose " +
+                "Web API. In the Redirect URI box put the address below, and press Add if there is such a button. " +
+                "Accept the terms and press Save.",
+        )
         Text(AppAuthSpotifySignIn.REDIRECT, style = MaterialTheme.typography.titleMedium)
         OutlinePill(if (copied) "Copied" else "Copy the address", {
             context.copyText(AppAuthSpotifySignIn.REDIRECT)
             copied = true
         })
 
-        Step("3. Copy the new app's Client ID and paste it here. You don't need the client secret.")
+        Step(
+            "3. Open your new app on that site and look for Client ID, under Credentials. Copy it and paste it here. " +
+                "You don't need the client secret.",
+        )
         OutlinedTextField(
             value = typed,
             onValueChange = { onTyped(it); badId = false },
@@ -90,11 +97,12 @@ fun OwnAppGuide(
             if (id != null) onSignIn(id)
         }, enabled = !busy)
         Quiet(
-            "If Spotify says the client is invalid, check the Client ID. If it says the redirect URI is invalid, " +
-                "check that the address in step 2 was added and saved.",
+            "If Spotify shows an error page, close it to come back here. If it mentions the redirect URI, check that " +
+                "the address in step 2 was added and saved. Otherwise check the Client ID.",
         )
         if (onBuiltIn != null) OutlinePill("Use the built-in one", onBuiltIn, enabled = !busy)
-        QuietAction("Cancel", onCancel, MaterialTheme.colorScheme.onSurfaceVariant)
+        // Not while linking: the display already has the request, so leaving would not stop it.
+        if (!busy) QuietAction("Cancel", onCancel, MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
