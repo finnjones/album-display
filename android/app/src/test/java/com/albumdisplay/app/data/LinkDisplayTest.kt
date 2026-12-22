@@ -1,6 +1,5 @@
 package com.albumdisplay.app.data
 
-import com.albumdisplay.app.BuildConfig
 import com.albumdisplay.app.api.ApiResult
 import com.albumdisplay.app.api.Cover
 import com.albumdisplay.app.api.DisplayApi
@@ -37,17 +36,17 @@ class LinkDisplayTest {
 
     @Test fun ok_signin_posts_client_and_token() = runTest {
         server.enqueue(MockResponse().setResponseCode(204))
-        val r = linkDisplay(api(), SignInResult.Ok("R"))
+        val r = linkDisplay(api(), SignInResult.Ok("R", "own-id"))
         assertTrue(r is ApiResult.Ok)
         val req = server.takeRequest()
         assertEquals("POST", req.method)
         assertEquals("/spotify", req.path)
-        assertEquals("""{"clientId":"${BuildConfig.SPOTIFY_CLIENT_ID}","refreshToken":"R"}""", req.body.readUtf8())
+        assertEquals("""{"clientId":"own-id","refreshToken":"R"}""", req.body.readUtf8())
     }
 
     @Test fun failedPostIsReportedNotRetried() = runTest {
         server.enqueue(MockResponse().setResponseCode(500))
-        val r = linkDisplay(api(), SignInResult.Ok("R"))
+        val r = linkDisplay(api(), SignInResult.Ok("R", "own-id"))
         assertEquals(ApiResult.UnexpectedStatus(500), r)
         assertEquals(1, server.requestCount)
     }

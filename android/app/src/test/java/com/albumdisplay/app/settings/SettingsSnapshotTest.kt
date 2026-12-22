@@ -12,6 +12,8 @@ import com.albumdisplay.app.update.DisplayUpdate
 import org.junit.Rule
 import org.junit.Test
 
+private const val OWN_ID = "0123456789abcdef0123456789abcdef"
+
 class SettingsSnapshotTest {
     @get:Rule
     val paparazzi = Paparazzi(deviceConfig = DeviceConfig.PIXEL_5)
@@ -63,11 +65,13 @@ class SettingsSnapshotTest {
         health: List<HealthLine> = emptyList(),
         phoneLink: PhoneLinkUi? = null,
         clock: ClockUi? = null,
+        ownClientId: String = "",
     ) = BackWithBar({}) {
         SettingsContent(
             ui, info, developer, health, updates, now, confirm, ui.busy, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
             phoneLink = phoneLink,
             clock = clock,
+            ownClientId = ownClientId,
         )
     }
 
@@ -101,6 +105,18 @@ class SettingsSnapshotTest {
         paparazzi.snapshot {
             VinylTheme(dark = dark) { Screen(linked, info, upToDate, clock = card) }
         }
+    }
+
+    private fun ownApp(dark: Boolean, ui: SettingsUi) {
+        paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(screenHeight = 3000))
+        paparazzi.snapshot { VinylTheme(dark = dark) { BackWithBar({}) { OwnAppPage(ui, OWN_ID, {}, true, {}, {}, {}) } } }
+    }
+
+    @Test fun ownAppGuideLight() = ownApp(false, linked)
+    @Test fun ownAppGuideBusyDark() = ownApp(true, linked.copy(busy = true))
+    @Test fun ownAppInUseLight() {
+        paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(screenHeight = 4200))
+        paparazzi.snapshot { VinylTheme(dark = false) { Screen(linked, info, upToDate, ownClientId = OWN_ID) } }
     }
 
     @Test fun mainLight() = shot(false, linked)

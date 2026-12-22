@@ -1,6 +1,5 @@
 package com.albumdisplay.app.data
 
-import com.albumdisplay.app.BuildConfig
 import com.albumdisplay.app.api.ApiResult
 import com.albumdisplay.app.api.DisplayApi
 import com.albumdisplay.app.api.DisplayState
@@ -47,9 +46,14 @@ class DisplayRepository(
  * caller must sign in again.
  */
 suspend fun linkDisplay(api: DisplayApi, signIn: SignInResult): ApiResult<Unit>? =
-    if (signIn is SignInResult.Ok) api.linkSpotify(BuildConfig.SPOTIFY_CLIENT_ID, signIn.refreshToken) else null
+    if (signIn is SignInResult.Ok) api.linkSpotify(signIn.clientId, signIn.refreshToken) else null
 
-enum class LinkOutcome { Linked, SaveFailed, NeedsRelink, Unauthorized, Timeout }
+enum class LinkOutcome {
+    Linked, SaveFailed, NeedsRelink, Unauthorized, Timeout;
+
+    /** The display took the request and has not refused it: after a [Timeout] it most likely runs on the new app. */
+    val mayBeLinked get() = this == Linked || this == Timeout
+}
 
 /** Polls /state about once a second until the display reports spotify == "linked". */
 suspend fun awaitLinked(api: DisplayApi, timeoutMs: Long = 15000): LinkOutcome =

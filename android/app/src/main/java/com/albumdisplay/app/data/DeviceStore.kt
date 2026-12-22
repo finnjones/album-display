@@ -32,6 +32,10 @@ interface DeviceStore {
     /** When the phone last got a message through to the display, in epoch milliseconds; null if never. */
     val phoneLinkLastSentMs: Flow<Long?> get() = flowOf(null)
     suspend fun savePhoneLinkSent(ms: Long) {}
+
+    /** The user's own Spotify developer app the display was last linked through; "" for the built-in one. */
+    val spotifyClientId: Flow<String> get() = flowOf("")
+    suspend fun saveSpotifyClientId(id: String) {}
     suspend fun save(d: SavedDisplay)
     suspend fun clear()
 }
@@ -77,6 +81,12 @@ class DataStoreDeviceStore(context: Context) : DeviceStore {
     override val phoneLinkLastSentMs: Flow<Long?> = ds.data.map { it[kPhoneLinkSent] }
 
     override suspend fun savePhoneLinkSent(ms: Long) { ds.edit { it[kPhoneLinkSent] = ms } }
+
+    private val kSpotifyClientId = stringPreferencesKey("spotify_client_id")
+
+    override val spotifyClientId: Flow<String> = ds.data.map { it[kSpotifyClientId] ?: "" }
+
+    override suspend fun saveSpotifyClientId(id: String) { ds.edit { it[kSpotifyClientId] = id } }
 
     override suspend fun save(d: SavedDisplay) {
         ds.edit { it[kName] = d.name; it[kHost] = d.host; it[kKey] = d.deviceKey }

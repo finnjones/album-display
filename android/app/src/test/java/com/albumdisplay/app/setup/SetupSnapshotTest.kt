@@ -16,6 +16,12 @@ class SetupSnapshotTest {
     private fun shot(dark: Boolean, content: @Composable () -> Unit) =
         paparazzi.snapshot { VinylTheme(dark = dark) { content() } }
 
+    /** A tall screen, so all of a long step is in the picture. */
+    private fun tall(dark: Boolean, content: @Composable () -> Unit) {
+        paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(screenHeight = 3000))
+        shot(dark, content)
+    }
+
     @Composable
     private fun Label(s: SetupStep.EnterLabel, wifiOnly: Boolean = false) =
         EnterLabelContent(s, {}, {}, { _, _, _ -> }, {}, {}, wifiOnly)
@@ -46,8 +52,10 @@ class SetupSnapshotTest {
     @Test fun pickWifiDark() = shot(true) { PickWifiContent(wifi) { _, _ -> } }
     @Test fun findingErrorLight() = shot(false) { FindingDisplayContent(SetupStep.FindingDisplay(SetupMessages.NOT_FOUND), {}, {}) }
     @Test fun findingErrorDark() = shot(true) { FindingDisplayContent(SetupStep.FindingDisplay(SetupMessages.NOT_FOUND), {}, {}) }
-    @Test fun signInLight() = shot(false) { SignInContent(SetupStep.SignIn(), {}, {}) }
-    @Test fun signInDark() = shot(true) { SignInContent(SetupStep.SignIn(), {}, {}) }
+    @Test fun signInLight() = shot(false) { SignInContent(SetupStep.SignIn(), {}, {}, {}) }
+    @Test fun signInDark() = shot(true) { SignInContent(SetupStep.SignIn(), {}, {}, {}) }
+    @Test fun ownAppLight() = tall(false) { OwnAppContent(SetupStep.SignIn(), "", {}, {}, {}) }
+    @Test fun ownAppErrorDark() = tall(true) { OwnAppContent(SetupStep.SignIn(SetupMessages.SIGNIN_DIDNT_FINISH), "0123456789abcdef0123456789abcdef", {}, {}, {}) }
     @Test fun scheduleConfirmLight() = shot(false) { ScheduleConfirmContent(schedule) {} }
     @Test fun scheduleConfirmDark() = shot(true) { ScheduleConfirmContent(schedule) {} }
     @Test fun busyLight() = shot(false) { BusyContent("Connecting to the display…") {} }

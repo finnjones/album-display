@@ -27,12 +27,14 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchColors
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,6 +95,21 @@ fun QuietAction(text: String, onClick: () -> Unit, color: Color) {
 }
 
 /** A switch whose off state is outlined in secondary text: the pale Track colour alone would be under 3:1. */
+/** Field outlines in secondary text (Track would be under 3:1); focused in the text colour. */
+@Composable
+fun vinylFieldColors(): TextFieldColors {
+    val c = MaterialTheme.colorScheme
+    return OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = c.onSurface,
+        unfocusedBorderColor = c.onSurfaceVariant,
+        focusedLabelColor = c.onSurface,
+        unfocusedLabelColor = c.onSurfaceVariant,
+        cursorColor = c.primary,
+        focusedSupportingTextColor = c.onSurfaceVariant,
+        unfocusedSupportingTextColor = c.onSurfaceVariant,
+    )
+}
+
 @Composable
 private fun vinylSwitchColors(): SwitchColors {
     val c = MaterialTheme.colorScheme
