@@ -107,6 +107,7 @@ bool PhoneLink::onMessage(int64_t nowMs, const PhoneMessage& m, bool spotifyFree
   hasLastMsg_ = true;
   lastMsgMs_ = nowMs;
   last_ = m;
+  if (!repeat) pauseByMs_ = -1;
   if (m.state == PhoneState::Stopped || m.state == PhoneState::Gone) {
     linked_ = false;
     cover_ = Cover::Settled;
@@ -142,12 +143,11 @@ bool PhoneLink::onMessage(int64_t nowMs, const PhoneMessage& m, bool spotifyFree
       check_ = Check::Due;
       pauseCheck_ = false;
       checkAtMs_ = nowMs + (verdict_ == Verdict::AlbumDiffers ? OVERRULED_CHECK_MS : up ? CONFIRM_MS : NO_PICTURE_MS);
-    } else if (m.state == PhoneState::Paused && check_ == Check::None) {
+    } else if (m.state == PhoneState::Paused && check_ != Check::UnderWay) {
+      pauseByMs_ = nowMs + PAUSE_CHECK_MS;
+      pauseCheck_ = check_ == Check::None;  // else the album's own check does for the pause
+      checkAtMs_ = pauseCheck_ ? pauseByMs_ : std::min(checkAtMs_, pauseByMs_);
       check_ = Check::Due;
-      pauseCheck_ = true;
-      checkAtMs_ = nowMs + PAUSE_CHECK_MS;
-    } else if (m.state == PhoneState::Paused && check_ == Check::Due) {
-      checkAtMs_ = std::min(checkAtMs_, nowMs + PAUSE_CHECK_MS);  // the album's own check does for the pause
     }
   }
   if (cover_ == Cover::Settled || verdict_ == Verdict::AlbumDiffers) return false;
@@ -186,7 +186,7 @@ void PhoneLink::pictureTaken(int64_t nowMs) {
   if (missedEnd_) return;  // the full schedule confirms it; a check of its own would hide those answers
   check_ = Check::Due;
   pauseCheck_ = false;
-  checkAtMs_ = nowMs + CONFIRM_MS;
+  checkAtMs_ = pauseByMs_ >= 0 ? pauseByMs_ : nowMs + CONFIRM_MS;  // a pause's time is always the earlier one
 }
 
 void PhoneLink::pictureFailed(int64_t nowMs, std::string_view id) {
@@ -211,6 +211,7 @@ int64_t PhoneLink::checkDueAtMs(int64_t nowMs) const {
 }
 
 bool PhoneLink::checkStarted(int64_t nowMs) {
+  if (nowMs >= pauseByMs_) pauseByMs_ = -1;
   if (check_ == Check::Due && nowMs >= checkAtMs_) check_ = Check::UnderWay;
   return check_ == Check::UnderWay;
 }

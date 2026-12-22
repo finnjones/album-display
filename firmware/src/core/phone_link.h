@@ -28,7 +28,7 @@
 // phone that sent the previous album's art), or NO_PICTURE_MS after the album came when there is no picture yet. A new
 // album replaces the check of the one before, so a burst of skips gets one. A pause without a new album gets a check
 // PAUSE_CHECK_MS later in the same place, or brings the album's waiting check forward to then: the music may have moved
-// to another device.
+// to another device. A picture that comes after the pause does not put that check off.
 //
 // Late answers: until that check has answered, an answer for another album than the phone's is not shown and changes
 // nothing: Spotify's Web API is often behind the phone. The answers after it (the re-check, see PhoneRecheck, and the
@@ -128,6 +128,7 @@ class PhoneLink {
   Check check_ = Check::None;
   bool pauseCheck_ = false;  // the check that is due is only for a pause
   int64_t checkAtMs_ = 0;  // when it is due
+  int64_t pauseByMs_ = -1;  // a pause without a new album wants a check by then; -1: none, or it went out
   int64_t albumAtMs_ = 0;  // when key_ came
   std::string left_;       // name of the phone's album before key_; empty: none
   std::string onPanel_;    // key of the album whose Spotify cover is on the panel; empty: none, or not known

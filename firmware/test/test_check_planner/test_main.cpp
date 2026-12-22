@@ -55,7 +55,7 @@ class Replay {
   std::vector<Song> songs;
   int64_t lagMs = 0;
   LimitNow lim;                                   // on every pass, but for the hold
-  int64_t heldFromMs = -1, heldUntilMs = -1;      // Spotify's hold
+  int64_t heldFromMs = -1, heldUntilMs = -1;      // Spotify's hold, then SpotifyLimit's first 10 minutes after it
   int64_t errorsFromMs = -1, errorsUntilMs = -1;  // requests get a network error
   int64_t wifiBackMs = -1;
 
@@ -104,10 +104,10 @@ class Replay {
     }
     return at;
   }
-  int64_t shortestGapMs() const {
+  int64_t shortestGapMs(int64_t fromMs = 0) const {
     int64_t gap = INT64_MAX;
     for (size_t i = 1; i < requests.size(); ++i) {
-      if (requests[i] - requests[i - 1] < gap) gap = requests[i] - requests[i - 1];
+      if (requests[i - 1] >= fromMs && requests[i] - requests[i - 1] < gap) gap = requests[i] - requests[i - 1];
     }
     return gap;
   }
@@ -123,6 +123,10 @@ class Replay {
   LimitNow limitNow() const {
     LimitNow l = lim;
     if (nowMs_ >= heldFromMs && nowMs_ < heldUntilMs) l.heldMs = static_cast<uint32_t>(heldUntilMs - nowMs_);
+    if (heldUntilMs >= 0 && nowMs_ >= heldUntilMs && nowMs_ < heldUntilMs + 600000) {
+      l.floorMs = 60000;
+      l.extras = false;
+    }
     return l;
   }
 
@@ -295,14 +299,22 @@ void test_replay_phone_goes_quiet() {
 }
 
 void test_replay_quiet_old_app() {
-  for (int64_t delay = 0; delay <= 3000; delay += 250) {
-    Replay r;
-    r.songs = thatMorning();
-    r.phoneSends(0, delay, false);
-    r.phoneSends(1, delay, false);
-    r.run(600000);
-    assertPanel({"Rain", "Menagerie", "Poison"}, r);
-    assertBetween(POISON_MS, POISON_MS + 6000, r.shownAt("Poison"));
+  // The end comes from the position in Spotify's answer. When Spotify is behind, so is that position: the end is
+  // expected later by as much.
+  const struct {
+    int64_t lagMs, lateMs;
+  } cases[] = {{0, 6000}, {2000, 7500}};
+  for (const auto& c : cases) {
+    for (int64_t delay = 0; delay <= 3000; delay += 250) {
+      Replay r;
+      r.songs = thatMorning();
+      r.lagMs = c.lagMs;
+      r.phoneSends(0, delay, false);
+      r.phoneSends(1, delay, false);
+      r.run(600000);
+      assertPanel({"Rain", "Menagerie", "Poison"}, r);
+      assertBetween(POISON_MS, POISON_MS + c.lateMs, r.shownAt("Poison"));
+    }
   }
 }
 
@@ -319,9 +331,9 @@ void test_replay_phone_says_paused() {
   assertBetween(POISON_MS, POISON_MS + 3000, r.shownAt("Poison"));
 }
 
-// The music moves to another device right after the phone's new album: the phone says paused, another album plays there.
+// The music moves to another device right after the phone's new album: the phone says paused and another album plays.
 void test_replay_paused_right_after_a_new_album() {
-  for (int64_t after = 1250; after <= 5000; after += 250) {  // from when the picture is up
+  for (int64_t after = 250; after <= 5000; after += 250) {  // the picture comes at 1000
     const int64_t paused = LOVELY_MS + 500 + after;
     Replay r;
     r.songs = thatMorning();
@@ -519,6 +531,12 @@ void test_limits_are_kept() {
     TEST_ASSERT_EQUAL_INT(0, r.requestsIn(430000, 500000));
     TEST_ASSERT_EQUAL_INT(1, r.requestsIn(500000, 500250));
     TEST_ASSERT_EQUAL_UINT32(0, r.link.readout(T0 + 600000).missedEnds);
+    // The phone speaks again, is trusted and misses Poison's end at 701000: one check a minute all the same.
+    r.phone(610000, message(PhoneState::Playing, "Poison", "Poison", 91000));
+    r.run(900000);
+    TEST_ASSERT_EQUAL_UINT32(1, r.link.readout(T0 + 900000).missedEnds);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT64(60000, r.shortestGapMs(500000));
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(5, r.requestsIn(500000, 900000));
   }
 }
 
@@ -724,6 +742,8 @@ void test_the_phones_own_check_needs_extras_or_a_missing_cover() {
   b.trust();
   b.send(30000, next);
   TEST_ASSERT_EQUAL_INT64(34000, b.due(30000));
+  TEST_ASSERT_EQUAL_INT64(T0 + 141000, b.planner.nextAtMs());  // for the log, with why(): what the last check planned
+  TEST_ASSERT_EQUAL_STRING("phone backup", b.planner.why());
   b.link.pictureTaken(T0 + 31000);
   TEST_ASSERT_EQUAL_INT64(51000, b.due(31000));
   b.lim.floorMs = 60000;
@@ -875,6 +895,7 @@ void test_an_exception_backs_off() {
   b.planner.failed(T0 + 142000, 2, b.lim);
   TEST_ASSERT_TRUE(b.planner.inBackoff());
   TEST_ASSERT_EQUAL_STRING("backoff", b.planner.why());
+  TEST_ASSERT_EQUAL_INT64(T0 + 202000, b.planner.nextAtMs());
   TEST_ASSERT_EQUAL_INT64(202000, b.due(142000));
   b.lim.floorMs = 60000;
   b.planner.failed(T0 + 142000, 1, b.lim);
