@@ -24,6 +24,13 @@ std::string idOfKey(std::string_view key) {
 }
 
 std::string_view nameOfKey(std::string_view key) { return key.substr(0, key.find('\n')); }
+
+constexpr int64_t MAX_LEFT_MS = 86400000;  // a day: longer is nonsense
+
+bool sameMessage(const PhoneMessage& a, const PhoneMessage& b) {
+  return a.state == b.state && a.album == b.album && a.artist == b.artist && a.title == b.title &&
+         a.remote == b.remote;
+}
 }  // namespace
 
 bool parsePhoneMessage(std::string_view json, PhoneMessage& out) {
@@ -40,6 +47,9 @@ bool parsePhoneMessage(std::string_view json, PhoneMessage& out) {
   out.album = doc["album"] | "";
   out.artist = doc["artist"] | "";
   out.title = doc["title"] | "";
+  out.remote = doc["remote"].is<bool>() && doc["remote"].as<bool>();
+  const int64_t left = doc["leftMs"].is<int64_t>() ? doc["leftMs"].as<int64_t>() : -1;
+  out.leftMs = left >= 0 && left <= MAX_LEFT_MS ? left : -1;
   return true;
 }
 
@@ -62,10 +72,12 @@ std::string phoneCoverId(std::string_view album, std::string_view artist) {
   return idOfKey(albumKey(album, artist));
 }
 
-bool PhoneLink::onMessage(int64_t nowMs, const PhoneMessage& m) {
+bool PhoneLink::onMessage(int64_t nowMs, const PhoneMessage& m, bool /*spotifyFree: used later*/) {
   messages_++;
+  const bool repeat = hasLastMsg_ && sameMessage(m, last_);
   hasLastMsg_ = true;
   lastMsgMs_ = nowMs;
+  last_ = m;
   if (m.state == PhoneState::Stopped || m.state == PhoneState::Gone) {
     linked_ = false;
     cover_ = Cover::Settled;
@@ -73,11 +85,13 @@ bool PhoneLink::onMessage(int64_t nowMs, const PhoneMessage& m) {
     key_.clear();
     return false;
   }
+  // A repeat renews nothing; once the link has ended it is not asked for either.
+  if (repeat && !live(nowMs)) return false;
   std::string key = albumKey(m.album, m.artist);
   const bool same = live(nowMs) && key == key_;
   if (key != key_) left_ = nameOfKey(key_);
   linked_ = true;
-  liveAtMs_ = nowMs;
+  if (!repeat) liveAtMs_ = nowMs;
   state_ = m.state;
   key_ = std::move(key);
   if (!same) {
@@ -145,7 +159,7 @@ bool PhoneLink::checkDone() {
 bool PhoneLink::lateAnswer(int64_t nowMs, std::string_view album) const {
   if (!live(nowMs) || albumIs(album)) return false;
   if (check_ != Check::None) return true;
-  return !left_.empty() && nowMs - albumAtMs_ < BACKUP_PLAYING_MS && normalizeText(album) == left_;
+  return !left_.empty() && nowMs - albumAtMs_ < LEFT_HIDE_MS && normalizeText(album) == left_;
 }
 
 void PhoneLink::spotifyAnswered(std::string_view album, bool shown) {

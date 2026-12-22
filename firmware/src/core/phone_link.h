@@ -16,13 +16,15 @@
 //   there is no picture yet. A new album replaces the check of the one before, so a burst of skips gets one.
 // - Until that check has answered, an answer for another album than the phone's is not shown: Spotify's Web API is often
 //   behind the phone. The re-check's answer (PhoneRecheck) is shown, as is every backup check's after it, except that
-//   the album the phone just left is not shown for BACKUP_PLAYING_MS: Spotify is still behind then.
+//   the album the phone just left is not shown for LEFT_HIDE_MS: Spotify is still behind then.
 // - Besides that, while live, Spotify is checked every BACKUP_PLAYING_MS playing, BACKUP_PAUSED_MS paused.
 enum class PhoneState : uint8_t { Playing, Paused, Stopped, Gone };
 
 struct PhoneMessage {
   PhoneState state = PhoneState::Gone;
   std::string album, artist, title;
+  bool remote = false;   // the phone is casting to another device
+  int64_t leftMs = -1;   // time left in the song when the message was sent; -1: not given
 };
 
 bool parsePhoneMessage(std::string_view json, PhoneMessage& out);  // false: bad JSON or unknown state
@@ -43,8 +45,11 @@ class PhoneLink {
   static constexpr uint32_t BACKUP_PLAYING_MS = 120000, BACKUP_PAUSED_MS = 300000;
   static constexpr int64_t NO_PICTURE_MS = 4000;  // before the app's first follow-up (5 s)
   static constexpr int64_t CONFIRM_MS = 20000;
+  static constexpr int64_t LEFT_HIDE_MS = 45000;  // the album just left is not shown for this long
 
-  bool onMessage(int64_t nowMs, const PhoneMessage& m);  // true: send the album's picture
+  // true: send the album's picture. A message equal to the last one (state, album, artist, title, remote) renews
+  // nothing and, once the link has ended, asks for nothing. spotifyFree: Spotify can be asked now.
+  bool onMessage(int64_t nowMs, const PhoneMessage& m, bool spotifyFree);
   bool live(int64_t nowMs) const;
   uint32_t backupMs(int64_t nowMs) const;  // 0 when not live
   // A picture is acceptable only for the phone's latest album, and only while it is asked for.
@@ -72,6 +77,7 @@ class PhoneLink {
   bool linked_ = false;  // a playing/paused message since the last stopped/gone
   int64_t liveAtMs_ = 0;
   PhoneState state_ = PhoneState::Gone;
+  PhoneMessage last_;  // the last message, for telling a repeat
   std::string key_;  // the phone's latest album+artist key while linked
   // The phone's album: its cover is up, the phone's picture is awaited, or it is missing and not asked for.
   enum class Cover : uint8_t { Settled, Picture, Open };

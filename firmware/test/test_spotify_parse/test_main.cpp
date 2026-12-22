@@ -181,6 +181,13 @@ void test_song_position_unknown() {
   TEST_ASSERT_EQUAL_INT64(-1, nul.durationMs);
 }
 
+void test_song_name_is_read() {
+  TEST_ASSERT_EQUAL_STRING("dream garden", parseCurrentlyPlaying(200, fixture("track_playing.json")).song.c_str());
+  TEST_ASSERT_EQUAL_STRING("Episode 42: Testing", parseCurrentlyPlaying(200, fixture("episode.json")).song.c_str());
+  TEST_ASSERT_EQUAL_STRING("", parseCurrentlyPlaying(200, fixture("ad.json")).song.c_str());
+  TEST_ASSERT_EQUAL_STRING("", parseCurrentlyPlaying(200, R"({"is_playing":true,"progress_ms":1})").song.c_str());
+}
+
 void test_error_reason() {
   TEST_ASSERT_EQUAL_STRING("QUOTA_EXCEEDED",
       parseErrorReason(R"({"error":{"status":429,"message":"Too many requests","reason":"QUOTA_EXCEEDED"}})").c_str());
@@ -206,6 +213,7 @@ int main() {
   RUN_TEST(test_recently_played_empty_or_garbage);
   RUN_TEST(test_token_ok_and_rotation);
   RUN_TEST(test_token_expires_defaults);
+  RUN_TEST(test_song_name_is_read);
   RUN_TEST(test_token_invalid_grant);
   RUN_TEST(test_token_other_failures_are_retry);
   RUN_TEST(test_currently_playing_time);
