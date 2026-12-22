@@ -35,9 +35,6 @@ class PlaybackMappingTest {
     @Test fun positionFromBeforeTheSongIsIgnored() =
         assertEquals(260_500L, songLeftMs(playing, 250_000, 1_000, 1f, 261_000, 5_000, 5_500))
 
-    @Test fun positionJustBeforeTheSongStartedStillCounts() =
-        assertEquals(196_000L, songLeftMs(playing, 60_000, 4_000, 1f, 257_000, 5_000, 5_000))
-
     @Test fun bufferingDoesNotMoveThePosition() =
         assertEquals(197_000L, songLeftMs(PlaybackState.STATE_BUFFERING, 60_000, 1_000, 1f, 257_000, null, 11_000))
 

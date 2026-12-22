@@ -4,16 +4,15 @@ import android.media.session.PlaybackState
 
 /**
  * Milliseconds until the song ends, or null when that cannot be known: not playing, no length, no position. All times
- * are SystemClock.elapsedRealtime. The position moves on only while really playing. A position stamped well before
- * [songSinceMs] (when the service first saw this song) belongs to the song before, so the song is taken to have
- * started then.
+ * are SystemClock.elapsedRealtime. The position moves on only while really playing. [startedAtMs] is set only
+ * when the position is still the song before's ([SongClock]): the song is then taken to have started at that time.
  */
 fun songLeftMs(
-    state: Int, positionMs: Long, positionAtMs: Long, speed: Float, durationMs: Long, songSinceMs: Long?, nowMs: Long,
+    state: Int, positionMs: Long, positionAtMs: Long, speed: Float, durationMs: Long, startedAtMs: Long?, nowMs: Long,
 ): Long? {
     if (playbackStateName(state) != "playing" || durationMs <= 0) return null
-    val position = if (songSinceMs != null && positionAtMs < songSinceMs - STALE_POSITION_MS) {
-        nowMs - songSinceMs
+    val position = if (startedAtMs != null) {
+        nowMs - startedAtMs
     } else if (positionMs < 0) {
         return null  // position unknown
     } else if (state == PlaybackState.STATE_PLAYING) {
@@ -24,8 +23,6 @@ fun songLeftMs(
     if (position < 0) return null
     return (durationMs - position).coerceIn(0, durationMs)
 }
-
-private const val STALE_POSITION_MS = 1_000L
 
 /** The display's word for a media session's [PlaybackState] state: playing, paused, or stopped for anything else. */
 fun playbackStateName(state: Int): String = when (state) {

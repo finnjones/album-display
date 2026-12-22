@@ -7,8 +7,8 @@ import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler
-import android.os.SystemClock
 import android.os.Looper
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import com.albumdisplay.app.AlbumApp
 import com.albumdisplay.app.api.PhoneMessage
@@ -36,14 +36,13 @@ class PhoneLinkService : NotificationListenerService() {
     private var sessionsListener: MediaSessionManager.OnActiveSessionsChangedListener? = null
     @Volatile private var controller: MediaController? = null
     private var lastSnapshot: TrackSnapshot? = null
-    private var songKey: String? = null  // album and title of the song being followed
-    private var songSinceMs: Long? = null  // elapsedRealtime when it was first seen; null for the first after connecting
+    private val song = SongClock()
     private var merge: Job? = null
     private val main = Handler(Looper.getMainLooper())
 
     private val callback = object : MediaController.Callback() {
-        override fun onMetadataChanged(metadata: MediaMetadata?) = changed()
-        override fun onPlaybackStateChanged(state: PlaybackState?) = changed()
+        override fun onMetadataChanged(metadata: MediaMetadata?) = seen()
+        override fun onPlaybackStateChanged(state: PlaybackState?) = seen()
         override fun onAudioInfoChanged(info: MediaController.PlaybackInfo) = changed()
         override fun onSessionDestroyed() = changed()
     }
@@ -108,8 +107,7 @@ class PhoneLinkService : NotificationListenerService() {
         controller?.unregisterCallback(callback)
         controller = null
         lastSnapshot = null
-        songKey = null
-        songSinceMs = null
+        song.reset()
     }
 
     private fun stop() {
@@ -124,8 +122,26 @@ class PhoneLinkService : NotificationListenerService() {
         if (spotify == controller) return
         controller?.unregisterCallback(callback)
         controller = spotify
+        song.reset()  // another session's first song uses its own position
         spotify?.registerCallback(callback, main)
+        seen()
+    }
+
+    /** At once, before the settling: the song clock needs the moment each part arrived. Then the merged look. */
+    private fun seen() {
+        observe()
         changed()
+    }
+
+    private fun observe() {
+        val c = controller ?: return
+        val md = c.metadata
+        song.observe(
+            md?.getString(MediaMetadata.METADATA_KEY_ALBUM).orEmpty(),
+            md?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty(),
+            c.playbackState?.lastPositionUpdateTime,
+            SystemClock.elapsedRealtime(),
+        )
     }
 
     /** Merges changes arriving within [MERGE_MS] into one look at the session. */
@@ -141,7 +157,7 @@ class PhoneLinkService : NotificationListenerService() {
     private fun publish() {
         val snap = snapshot() ?: return
         lastSnapshot = snap
-        if (snap.state != "gone") noteSong(snap)
+        observe()
         tracker.next(snap)?.let { msg ->
             late.messageSent(msg.album)
             sender?.send(msg, endsAtMs()) { coverFor(msg.album, msg.artist) }
@@ -167,21 +183,14 @@ class PhoneLinkService : NotificationListenerService() {
         return bitmap?.let(::encodeCover)
     }
 
-    /** Remembers when this song was first seen; the first song after connecting has no known start. */
-    private fun noteSong(snap: TrackSnapshot) {
-        val key = snap.album + "\n" + snap.title
-        if (key == songKey) return
-        songSinceMs = if (songKey == null) null else SystemClock.elapsedRealtime()
-        songKey = key
-    }
-
     /** When the song ends on the sender's clock (System.currentTimeMillis), or null when that cannot be known. */
     private fun endsAtMs(): Long? {
         val c = controller ?: return null
         val st = c.playbackState ?: return null
         val duration = c.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: return null
         val now = SystemClock.elapsedRealtime()
-        val left = songLeftMs(st.state, st.position, st.lastPositionUpdateTime, st.playbackSpeed, duration, songSinceMs, now)
+        val startedAt = song.startedAtMs(st.lastPositionUpdateTime)
+        val left = songLeftMs(st.state, st.position, st.lastPositionUpdateTime, st.playbackSpeed, duration, startedAt, now)
         return left?.let { System.currentTimeMillis() + it }
     }
 
