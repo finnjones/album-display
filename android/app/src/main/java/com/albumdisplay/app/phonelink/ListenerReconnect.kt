@@ -24,12 +24,20 @@ object ListenerReconnect {
     fun wanted(switchOn: Boolean, accessGranted: Boolean, connected: Boolean): Boolean =
         switchOn && accessGranted && !connected
 
-    /** Asks Android to rebind the listener when [wanted]. Never throws. */
-    suspend fun check(context: Context, store: DeviceStore) {
+    /**
+     * Asks Android to rebind the listener when [wanted]. Never throws: [store] is asked for inside, as a graph that
+     * fails to build must not crash the process either.
+     */
+    suspend fun check(context: Context, store: () -> DeviceStore) = checkWith(
+        phoneLinkOn = { store().phoneLinkOn.first() },
+        granted = { NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName) },
+        rebind = { NotificationListenerService.requestRebind(ComponentName(context, PhoneLinkService::class.java)) },
+    )
+
+    internal suspend fun checkWith(phoneLinkOn: suspend () -> Boolean, granted: () -> Boolean, rebind: () -> Unit) {
         try {
-            val granted = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
-            if (!wanted(store.phoneLinkOn.first(), granted, connected)) return
-            NotificationListenerService.requestRebind(ComponentName(context, PhoneLinkService::class.java))
+            if (!wanted(phoneLinkOn(), granted(), connected)) return
+            rebind()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -46,7 +54,7 @@ class AppUpdatedReceiver : BroadcastReceiver() {
         val pending = goAsync()
         app.scope.launch {
             try {
-                ListenerReconnect.check(app, app.graph.store)
+                ListenerReconnect.check(app) { app.graph.store }
             } finally {
                 pending.finish()
             }

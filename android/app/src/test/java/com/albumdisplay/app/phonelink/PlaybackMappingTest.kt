@@ -26,8 +26,20 @@ class PlaybackMappingTest {
     @Test fun leftIsLengthMinusTheMovedOnPosition() =
         assertEquals(187_000L, songLeftMs(playing, 60_000, 1_000, 1f, 257_000, null, 11_000))
 
-    @Test fun speedMovesThePositionOnFaster() =
-        assertEquals(177_000L, songLeftMs(playing, 60_000, 1_000, 2f, 257_000, null, 11_000))
+    @Test fun speedMovesThePositionOnFasterAndTheTimeLeftIsContentOverSpeed() =
+        assertEquals(88_500L, songLeftMs(playing, 60_000, 1_000, 2f, 257_000, null, 11_000))
+
+    @Test fun aPodcastAtOneAndAHalfTimesEndsSooner() =
+        assertEquals(60_000L, songLeftMs(playing, 167_000, 1_000, 1.5f, 257_000, null, 1_000))
+
+    @Test fun theSongTakenToHaveStartedMovesOnAtTheSpeedToo() {
+        assertEquals(60_000L, songLeftMs(playing, 250_000, 1_000, 1.5f, 150_000, 5_000, 45_000))
+        assertEquals(0L, songLeftMs(playing, 250_000, 1_000, 2f, 100_000, 5_000, 500_000))
+        assertEquals(50_000L, songLeftMs(playing, 250_000, 1_000, 2f, 100_000, 5_000, 5_000))
+    }
+
+    @Test fun aNegativeSpeedGivesNull() =
+        assertNull(songLeftMs(playing, 60_000, 1_000, -1f, 257_000, null, 11_000))
 
     @Test fun speedZeroCountsAsOne() =
         assertEquals(187_000L, songLeftMs(playing, 60_000, 1_000, 0f, 257_000, null, 11_000))

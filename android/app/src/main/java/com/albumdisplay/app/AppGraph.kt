@@ -133,7 +133,7 @@ class AlbumApp : Application() {
         // normally has done within seconds. The graph is built on the background thread, only if the wait ends.
         scope.launch {
             delay(LISTENER_CHECK_DELAY_MS)
-            ListenerReconnect.check(this@AlbumApp, graph.store)
+            ListenerReconnect.check(this@AlbumApp) { graph.store }
         }
     }
 

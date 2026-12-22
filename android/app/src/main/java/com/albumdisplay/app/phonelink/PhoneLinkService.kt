@@ -67,7 +67,7 @@ class PhoneLinkService : NotificationListenerService() {
         // Asked once. When the user took access away it no longer reads as granted and nothing is asked. The service's
         // own scope is cancelled by stop(), so the application's carries the check.
         val app = application as AlbumApp
-        app.scope.launch { ListenerReconnect.check(app, app.graph.store) }
+        app.scope.launch { ListenerReconnect.check(app) { app.graph.store } }
     }
 
     override fun onDestroy() {
@@ -126,7 +126,8 @@ class PhoneLinkService : NotificationListenerService() {
 
     private fun pick(list: List<MediaController>?) {
         val spotify = list?.firstOrNull { it.packageName == SPOTIFY }
-        if (spotify == controller) return
+        // Android hands out new controller objects for the same session: keep ours, with its callback and song clock.
+        if (spotify?.sessionToken == controller?.sessionToken) return
         controller?.unregisterCallback(callback)
         controller = spotify
         song.reset()  // another session's first song uses its own position
