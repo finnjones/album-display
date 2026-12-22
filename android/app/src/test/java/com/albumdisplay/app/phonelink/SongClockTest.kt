@@ -28,9 +28,10 @@ class SongClockTest {
     @Test fun positionFirstThenMetadata() {
         val c = SongClock()
         c.observe("A", "Old", 1_000, 1_000)
-        c.observe("A", "Old", 50_000, 50_000)          // position 0, still under the old title
-        c.observe("A", "New", 50_000, 50_100)          // metadata 100 ms later
-        assertLeft(length - 200, c.left(0, 50_000, 50_200))
+        c.observe("A", "Old", 50_000, 50_000)          // the old song's position 250 000, stamped under its title
+        c.observe("A", "New", 50_000, 50_100)          // metadata 100 ms later: that stamp is the old song's
+        assertEquals(50_100L, c.startedAtMs(50_000))
+        assertLeft(length - 200, c.left(250_000, 50_000, 50_200))
     }
 
     @Test fun aSeekJustBeforeASkipDoesNotLetTheOldPositionThrough() {
@@ -53,9 +54,10 @@ class SongClockTest {
 
     @Test fun anotherSessionAlreadyPlayingUsesItsOwnPosition() {
         val c = SongClock()
-        c.observe("A", "S", 1_000, 1_000)
+        c.observe("A", "S", 50_000, 50_000)            // A's stamp is the newer one
         c.reset()
-        c.observe("B", "X", 10_000, 130_000)           // played for 100 000 at 10 000
+        c.observe("B", "X", 10_000, 130_000)           // B played for 100 000 at 10 000
+        assertEquals(null, c.startedAtMs(10_000))
         assertLeft(length - 220_000, c.left(100_000, 10_000, 130_000))
     }
 
@@ -75,5 +77,31 @@ class SongClockTest {
 
     @Test fun theFirstSongHasNothingToCompareWith() {
         assertEquals(null, SongClock().startedAtMs(0))
+    }
+
+    @Test fun aSecondSkipBeforeAnyNewPositionStartsAtTheLatestSkip() {
+        val c = SongClock()
+        c.observe("A", "One", 1_000, 1_000)
+        c.observe("A", "Two", 1_000, 50_000)
+        c.observe("A", "Three", 1_000, 60_000)         // skipped again, still no new position
+        assertEquals(60_000L, c.startedAtMs(1_000))
+        assertLeft(length - 500, c.left(200_000, 1_000, 60_500))
+    }
+
+    @Test fun anObserveWithoutAPlaybackStateLeavesTheLastStampAlone() {
+        val c = SongClock()
+        c.observe("A", "One", 5_000, 5_000)
+        c.observe("A", "One", null, 9_000)
+        c.observe("A", "Two", 5_000, 20_000)
+        assertEquals(20_000L, c.startedAtMs(5_000))
+    }
+
+    @Test fun aNewerPositionCountsAsItIsHoweverOld() {
+        val c = SongClock()
+        c.observe("A", "One", 1_000, 1_000)
+        c.observe("A", "Two", 1_000, 50_000)
+        c.observe("A", "Two", 60_000, 60_000)          // a seek 10 s in to 200 000
+        assertEquals(null, c.startedAtMs(60_000))
+        assertLeft(length - 200_500, c.left(200_000, 60_000, 60_500))
     }
 }
