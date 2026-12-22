@@ -96,7 +96,7 @@ minutes, `BACKUP_PLAYING_MS`), counted from the last request as before. The 5 s 
 when the hub is slow to start (7 s in the review's walk), so the phone is trusted, the hub then plays another album and
 the next 2-minute backup would be 118 s late. With 30 s the right cover is within 32 s of the hub's start. The cost is
 at most about 20 requests in a 10-minute pause (the link lapses after 10 quiet minutes, then the usual paused rhythm,
-which is also 30 s), far below the caps. Floors, holds and the backoff are unchanged.
+30 s in the first 10 minutes of a pause and 60 s after that), far below the caps. Floors, holds and the backoff are unchanged.
 
 ### What counts as an answer
 
@@ -237,7 +237,7 @@ every 30 s, slowing to 2 minutes, as today.
 | Listening | Now | This design |
 |---|---|---|
 | On the phone, trusted | about 30 an hour, plus one per album | the same, plus one per pause |
-| Paused on the phone, trusted | about 12 an hour | about 120 an hour while the link lives (10 minutes: at most 22) |
+| Paused on the phone, trusted | about 50 in the first hour | about 70 in the first hour (at most 22 in the first 10 minutes, then one a minute) |
 | On another device | about 30 an hour | about 240, plus about one per song |
 | Six hours casting in a day | - | about 1,600 |
 
