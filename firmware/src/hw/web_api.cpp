@@ -236,6 +236,7 @@ void handlePower() {
     sendError(400, "mode must be on, off or auto");
     return;
   }
+  gState->tickNow = true;  // applied in this pass of the main loop, so the app's next GET /state sees it
   setup_show_hw::onPowerCommand();  // no StateLock held here
   sendEmpty(204);
 }

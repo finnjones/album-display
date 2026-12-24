@@ -178,6 +178,16 @@ static void test_cover_gate() {
   TEST_ASSERT_TRUE(coverGate(true, false, true) == CoverGate::Hidden);
 }
 
+// Switched on while the clock still shows: it is on its way out. A preview with the display on is not.
+void test_clock_leaving() {
+  TEST_ASSERT_TRUE(clockLeaving(true, false, true));
+  TEST_ASSERT_FALSE(clockLeaving(true, true, true));
+  TEST_ASSERT_FALSE(clockLeaving(true, false, false));
+  TEST_ASSERT_FALSE(clockLeaving(true, true, false));
+  for (int p = 0; p < 2; p++)
+    for (int o = 0; o < 2; o++) TEST_ASSERT_FALSE(clockLeaving(false, p, o));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_wanted_truth_table);
@@ -190,5 +200,6 @@ int main() {
   RUN_TEST(test_frame_pacing);
   RUN_TEST(test_brightness_floor);
   RUN_TEST(test_cover_gate);
+  RUN_TEST(test_clock_leaving);
   return UNITY_END();
 }

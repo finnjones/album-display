@@ -177,6 +177,7 @@ void showCover(const uint16_t* px, const std::string& id, const std::string& tit
   gS->hasCover = true;
   gS->coverId = id;
   gS->title = title;
+  gS->tickNow = true;  // the brightness may be waiting for this cover
 }
 
 // Writes when the shown cover was last seen playing, once it is due (a new cover, or 10 minutes on).
@@ -619,6 +620,16 @@ void taskMain(void*) {
         wasReady = false;
         waitMs(IDLE_CHECK_MS);
         continue;
+      }
+      // Just switched on with the clock still fading out: the saved cover goes back on the panel first. A check
+      // started now would hold this task, and so the redraw, for as long as Spotify takes to answer.
+      if (off_clock_hw::leaving()) {
+        waitMs(20);
+        continue;
+      }
+      {
+        StateLock lock(*gS);
+        if (gS->coverReloadPending) continue;
       }
       const int64_t now = nowMs64();
       if (gPollNow) {  // a new link starts afresh

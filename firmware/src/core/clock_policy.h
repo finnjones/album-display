@@ -45,3 +45,6 @@ enum class CoverGate : uint8_t { Free, EndsPreview, Hidden };
 // Free: the clock does not own the panel. EndsPreview: a preview is showing; it ends and the cover is drawn.
 // Hidden: the clock shows because the display is off; the cover is not drawn now.
 CoverGate coverGate(bool clockOwns, bool previewing, bool powerOn);
+
+// The display is on again but the clock still has the panel (its fade-out): the cover is redrawn right after.
+bool clockLeaving(bool clockOwns, bool previewing, bool powerOn);

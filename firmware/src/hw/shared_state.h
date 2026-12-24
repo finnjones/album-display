@@ -4,6 +4,7 @@
 #include <freertos/task.h>
 #include <stdint.h>
 
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,8 @@ struct SharedState {
   Settings settings;
   PowerController power;
   PowerDecision lastPower{false, PowerReason::ClockNotSynced, 0};  // written by the main loop
+  // Any task, no lock: run the main loop's power decision and panel update on its next pass, not up to 200 ms later.
+  std::atomic<bool> tickNow{false};
   bool online = false;  // station has an IP; mirrored from prov::online() by the main loop
 
   // Written only by the Spotify task, after the cover is on the panel.

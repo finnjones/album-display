@@ -85,3 +85,5 @@ CoverGate coverGate(bool clockOwns, bool previewing, bool powerOn) {
   if (!clockOwns) return CoverGate::Free;
   return (previewing && powerOn) ? CoverGate::EndsPreview : CoverGate::Hidden;
 }
+
+bool clockLeaving(bool clockOwns, bool previewing, bool powerOn) { return clockOwns && !previewing && powerOn; }

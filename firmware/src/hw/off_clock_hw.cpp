@@ -110,6 +110,13 @@ bool loop(uint32_t nowMs, bool showOwns, bool setupMode) {
       // the placeholder) at brightness 0 before it sets the brightness.
       panel::setBrightnessPct(0);
       panel::blank();
+      // Ask for the cover here, under the panel lock, so the Spotify task sees either leaving() or this request
+      // and never starts a check (seconds of HTTPS) in between, with the panel dark.
+      StateLock sl(*gM.state);
+      if (gM.state->hasCover) {
+        gM.state->coverReloadPending = true;
+        wakeWorker(*gM.state);
+      }
     }
     // Left because the panel was taken (setup code, setup show, update): the taker draws; touch nothing.
     if (wasOwning && !gM.run.owns()) note.off = true;
@@ -144,6 +151,11 @@ bool loop(uint32_t nowMs, bool showOwns, bool setupMode) {
 }
 
 bool owns() { return gM.owns.load(); }
+
+bool leaving() {
+  panel::Lock lock;
+  return gM.state && clockLeaving(gM.run.owns(), previewActive(millis()), powerOn());
+}
 
 Preview startPreview() {
   if (!gM.state) return Preview::Busy;

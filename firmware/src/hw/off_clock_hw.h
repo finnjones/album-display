@@ -22,6 +22,10 @@ bool loop(uint32_t nowMs, bool showOwns, bool setupMode);
 // Any task, any lock: takes no lock.
 bool owns();
 
+// Any task, no SharedState lock held (takes panel::Lock): the display has been switched on and the clock is fading
+// out. The cover's redraw from flash is asked for as the fade ends.
+bool leaving();
+
 enum class Preview { Started, Busy, ClockNotSet };
 // Main loop task (web handler), no SharedState lock held. Shows the clock for CLOCK_PREVIEW_MS from now
 // (a second call restarts the time). Busy: the setup hotspot is up, the setup show or its replay runs,

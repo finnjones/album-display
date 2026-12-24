@@ -157,6 +157,14 @@ class HomeViewModel(
     private var savedAt = 0L
     private var coverId: String? = null
 
+    // On / Off / schedule: the screen shows the tap at once. One sender keeps at most one POST in flight and always
+    // sends the newest tap. wantedPower holds the screen on the tap until a read made after the POST agrees with it.
+    private var wantedPower: String? = null
+    private var pendingPower: String? = null
+    private var powerSent = false // the newest tap has reached the display
+    private var powerSender: Job? = null
+    private var readPower: PowerShown? = null // as the display last reported it, to go back to when a tap fails
+
     // Brightness: one sender coroutine keeps at most one PUT in flight and always sends the newest value.
     private var pendingBrightness: Int? = null
     private var dragging = false
@@ -288,15 +296,65 @@ class HomeViewModel(
         }
     }
 
+    /** The part of the screen a power tap changes. */
+    private class PowerShown(val on: Boolean, val status: String, val overrideActive: Boolean)
+
+    private fun HomeUi.with(p: PowerShown) = copy(on = p.on, status = p.status, overrideActive = p.overrideActive)
+
+    /** What the screen shows for a tap the display has not confirmed; [on] is kept for "auto". */
+    private fun shownFor(mode: String, on: Boolean) = when (mode) {
+        "on" -> PowerShown(true, "Turning on…", true)
+        "off" -> PowerShown(false, "Turning off…", true)
+        else -> PowerShown(on, "Going back to the schedule…", false)
+    }
+
+    private fun agrees(s: DisplayState, mode: String) = when (mode) {
+        "on" -> s.power.on
+        "off" -> !s.power.on
+        else -> !isOverride(s)
+    }
+
+    private fun isOverride(s: DisplayState) = s.power.reason == "manual_on" || s.power.reason == "manual_off"
+
     private fun sendPower(mode: String) {
-        scope.launch {
-            // null: the deadline ran out and the look-up or the request was cancelled.
-            val sent = withTimeoutOrNull(actionDeadlineMs) {
-                val a = currentApi() ?: return@withTimeoutOrNull false
-                a.power(mode) is ApiResult.Ok
+        wantedPower = mode
+        pendingPower = mode
+        powerSent = false
+        _ui.update { it.with(shownFor(mode, it.on)) }
+        if (powerSender?.isActive == true) return
+        powerSender = scope.launch {
+            while (true) {
+                val m = pendingPower ?: break
+                pendingPower = null
+                // null: the deadline ran out and the look-up or the request was cancelled.
+                val sent = withTimeoutOrNull(actionDeadlineMs) {
+                    val a = currentApi() ?: return@withTimeoutOrNull false
+                    a.power(m) is ApiResult.Ok
+                }
+                if (pendingPower != null) continue // tapped again meanwhile: only the newest tap counts
+                if (sent == true) {
+                    powerSent = true
+                    confirmPower()
+                } else {
+                    wantedPower = null
+                    _ui.update { it.with(readPower ?: PowerShown(false, "", false)) }
+                    showError()
+                }
             }
-            // The read that follows a sent action is an ordinary read, outside the action's deadline.
-            if (sent == true) refreshNow() else showError()
+        }
+    }
+
+    /**
+     * Reads the display until it agrees with the tap: it may answer with its old state for a moment. After the last
+     * read the screen shows what the display says. Ordinary reads, outside the action's deadline.
+     */
+    private suspend fun confirmPower() {
+        for (i in 1..CONFIRM_READS) {
+            if (i > 1) delay(CONFIRM_EVERY_MS)
+            if (pendingPower != null) return
+            if (i == CONFIRM_READS) wantedPower = null
+            refreshNow()
+            if (wantedPower == null) return
         }
     }
 
@@ -312,18 +370,22 @@ class HomeViewModel(
             if (c is ApiResult.Ok) { pixels = c.value; coverId = s.cover.id }
         }
         val now = LocalTime.ofInstant(Instant.ofEpochMilli(clock()), ZoneId.systemDefault())
+        val read = PowerShown(s.power.on, statusText(s.power, now, s.clockShowing), isOverride(s))
+        readPower = read
+        if (powerSent && wantedPower?.let { agrees(s, it) } == true) wantedPower = null
+        val shown = wantedPower?.let { shownFor(it, s.power.on) } ?: read
         _ui.update {
             it.copy(
                 loading = false,
                 unreachable = false,
                 reconnecting = false,
-                status = statusText(s.power, now, s.clockShowing),
-                on = s.power.on,
+                status = shown.status,
+                on = shown.on,
                 brightness = if (brightnessBusy()) it.brightness else s.brightness,
                 coverPixels = pixels,
                 coverTitle = s.cover?.title,
                 needsRelink = s.spotify == "needs_relink" || s.spotify == "not_linked",
-                overrideActive = s.power.reason == "manual_on" || s.power.reason == "manual_off",
+                overrideActive = shown.overrideActive,
                 spotify = s.spotify,
                 lastError = s.lastError,
                 errorText = if (s.lastError.isEmpty()) "" else
@@ -373,6 +435,8 @@ class HomeViewModel(
         const val THROTTLE_MS = 150L
         const val PATIENCE_MS = 20_000L
         const val ACTION_DEADLINE_MS = 20_000L
+        const val CONFIRM_READS = 5
+        const val CONFIRM_EVERY_MS = 250L
         const val SAVE_EVERY_MS = 600_000L
     }
 }

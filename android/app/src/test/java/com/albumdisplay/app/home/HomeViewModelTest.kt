@@ -63,7 +63,10 @@ private class FakeApi : HomeApi {
     var inFlight = 0
     var maxInFlight = 0
 
-    override suspend fun state() = stateResult
+    /** Answers given before [stateResult], one per read. */
+    val nextStates = ArrayDeque<ApiResult<DisplayState>>()
+    var stateReads = 0
+    override suspend fun state(): ApiResult<DisplayState> { stateReads++; return nextStates.removeFirstOrNull() ?: stateResult }
     override suspend fun getSettings(): ApiResult<Settings> { delay(getDelayMs); return ApiResult.Ok(settings) }
     override suspend fun putSettings(s: Settings): ApiResult<Unit> {
         inFlight++; maxInFlight = maxOf(maxInFlight, inFlight)
@@ -614,5 +617,101 @@ class HomeViewModelTest {
         assertEquals(a.hashCode(), b.hashCode())
         assertFalse(a == HomeUi(coverPixels = intArrayOf(1, 3)))
         assertNotNull(a.coverPixels)
+    }
+
+    private fun powered(on: Boolean, reason: String = if (on) "manual_on" else "manual_off") =
+        ApiResult.Ok(st().copy(power = power(reason, on)))
+
+    @Test fun theButtonMovesAtOnceBeforeTheDisplayAnswers() = runTest {
+        val api = FakeApi().apply { stateResult = powered(true); powerDelayMs = 3_000 }
+        val vm = vm(api)
+        vm.refreshNow()
+        vm.setOn(false)
+        assertFalse(vm.ui.value.on)
+        assertEquals("Turning off…", vm.ui.value.status)
+        api.stateResult = powered(false)
+        advanceUntilIdle()
+        assertFalse(vm.ui.value.on)
+        assertEquals("Off until 22:00", vm.ui.value.status)
+    }
+
+    @Test fun anOldAnswerAfterTheTapDoesNotMoveTheButtonBack() = runTest {
+        val api = FakeApi().apply { stateResult = powered(true) }
+        val vm = vm(api)
+        vm.refreshNow()
+        api.nextStates += powered(true) // the display has not caught up yet
+        api.stateResult = powered(false)
+        vm.setOn(false)
+        runCurrent()
+        assertFalse(vm.ui.value.on)
+        advanceTimeBy(300)
+        assertFalse(vm.ui.value.on)
+        assertEquals("Off until 22:00", vm.ui.value.status) // read again at once, not at the next 5 s poll
+    }
+
+    @Test fun aPollDuringTheRequestDoesNotMoveTheButtonBack() = runTest {
+        val api = FakeApi().apply { stateResult = powered(true); powerDelayMs = 2_000 }
+        val vm = vm(api)
+        vm.refreshNow()
+        vm.setOn(false)
+        runCurrent()
+        vm.refreshNow()
+        assertFalse(vm.ui.value.on)
+        assertEquals("Turning off…", vm.ui.value.status)
+        api.stateResult = powered(false)
+        advanceUntilIdle()
+        assertFalse(vm.ui.value.on)
+    }
+
+    @Test fun aDisplayThatNeverAgreesIsShownAsItIs() = runTest {
+        val api = FakeApi().apply { stateResult = powered(true) }
+        val vm = vm(api)
+        vm.refreshNow()
+        vm.setOn(false)
+        advanceUntilIdle()
+        assertTrue(vm.ui.value.on)
+        assertTrue(vm.ui.value.status.startsWith("On"))
+    }
+
+    @Test fun aFailedTapPutsTheButtonBack() = runTest {
+        val api = FakeApi().apply { stateResult = powered(true); powerResult = ApiResult.Unreachable }
+        val vm = vm(api)
+        vm.refreshNow()
+        val before = vm.ui.value.status
+        vm.setOn(false)
+        advanceUntilIdle()
+        assertTrue(vm.ui.value.on)
+        assertEquals(before, vm.ui.value.status)
+        assertTrue(vm.ui.value.unreachable)
+    }
+
+    @Test fun quickTapsAreSentOneAtATimeAndTheLastOneWins() = runTest {
+        val api = FakeApi().apply { stateResult = powered(true); powerDelayMs = 500 }
+        val vm = vm(api)
+        vm.refreshNow()
+        vm.setOn(false)
+        runCurrent()
+        vm.setOn(true)
+        vm.setOn(false)
+        vm.setOn(true)
+        assertTrue(vm.ui.value.on)
+        assertEquals(listOf("off"), api.powerCalls) // the first is still on its way
+        advanceUntilIdle()
+        assertEquals(listOf("off", "on"), api.powerCalls)
+        assertTrue(vm.ui.value.on)
+    }
+
+    @Test fun backToScheduleHidesItsButtonAtOnce() = runTest {
+        val api = FakeApi().apply { stateResult = powered(true); powerDelayMs = 1_000 }
+        val vm = vm(api)
+        vm.refreshNow()
+        assertTrue(vm.ui.value.overrideActive)
+        vm.useSchedule()
+        assertFalse(vm.ui.value.overrideActive)
+        api.nextStates += powered(true)
+        api.stateResult = powered(false, "schedule")
+        advanceUntilIdle()
+        assertFalse(vm.ui.value.overrideActive)
+        assertFalse(vm.ui.value.on)
     }
 }

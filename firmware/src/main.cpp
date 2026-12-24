@@ -360,7 +360,7 @@ void loop() {
 #ifndef OTA_TEST_NO_WIFI
   wifi_link::loop(now, prov::online(), ota::uploading() || prov::hotspotUp() || showOwns, prov::waitingForAddress());
 #endif
-  if (now - lastTick >= TICK_MS) {
+  if (gState.tickNow.exchange(false) || now - lastTick >= TICK_MS) {
     lastTick = now;
     tick(showOwns || clockOwns);
   }
