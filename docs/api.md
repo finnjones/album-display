@@ -352,7 +352,8 @@ not depend on `enabled`, and with `enabled` off the display is still dark while 
 
 `POST /clock/preview` (no body) shows the saved clock settings for 10 s, whether the display is on or off and
 whether or not `enabled` is on; each call starts the 10 s again. Afterwards the panel goes back to the cover, to
-dark or to the clock itself. A new cover during a preview with the display on ends the preview at once.
+dark or to the clock itself. A new cover during a preview with the display on ends the preview at once
+(except over the clock when nothing is playing: then it may wait for the preview to end).
 
 | Status | `error` | When |
 | --- | --- | --- |

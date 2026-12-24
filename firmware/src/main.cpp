@@ -124,7 +124,8 @@ void tick(bool panelOwned) {
   }
   if (setupMode != lastSetup) Serial.printf("panel: setup pattern %s\n", setupMode ? "on" : "off");
   // Wake the Spotify task when its gate opens (panel on: poll at once; back online).
-  if ((pd.on && !lastOn) || (online && !lastOnline)) wakeWorker(gState);
+  const bool woke = pd.on && !lastOn;
+  if (woke || (online && !lastOnline)) wakeWorker(gState);
   lastOn = pd.on;
   lastReason = pd.reason;
   lastOnline = online;
@@ -145,6 +146,12 @@ void tick(bool panelOwned) {
   if (panelOwned) return;  // the setup show or the clock draws and sets brightness itself
   if (update_receiver::active()) {  // an update owns the panel: keep its brightness following power, draw nothing else
     panel::setBrightnessPct(pct);
+    return;
+  }
+  if (woke && !setupMode) {
+    // Just on: the clock may take the panel (nothing playing), and decides at the start of the next pass. Raising the
+    // brightness now would blink the old cover first.
+    gState.tickNow = true;
     return;
   }
   const panel::Shown shown = panel::shown();

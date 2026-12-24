@@ -49,6 +49,7 @@ struct SharedState {
   // For the clock when nothing is playing (off_clock_hw works it out). spotifyPlaying: Spotify's last answer said music
   // plays; written by the Spotify task once that answer's cover is up or stored, cleared while the display is off.
   bool spotifyPlaying = false;
+  bool spotifyChecking = false;  // the Spotify task is in a check (seconds of HTTPS) and cannot redraw the cover
   IdleWatch idle;
 
   // Requests from web_api to the Spotify task (the only code that touches SpotifyService).

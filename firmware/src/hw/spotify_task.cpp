@@ -121,6 +121,11 @@ void notePlaying() {
   gS->spotifyPlaying = gLastState == PlayState::Playing;
 }
 
+void setChecking(bool on) {
+  StateLock lock(*gS);
+  gS->spotifyChecking = on;
+}
+
 void setError(const char* code) {
   StateLock lock(*gS);
   gS->lastError = code;
@@ -211,7 +216,12 @@ bool restoreSavedCover() {
     std::vector<uint16_t> px(COVER_PIXELS);
     ok = cover_store::load(blob) && unpackSavedCover(blob, id, px.data());
     std::vector<uint8_t>().swap(blob);
-    if (ok) showCover(px.data(), id, std::string());  // the title is not saved; the next poll fills it
+    if (ok) {
+      // The title is not saved: kept when this cover was up before (a pattern or the clock took the panel), else the
+      // next poll fills it.
+      if (id != gShownId) gShownTitle.clear();
+      showCover(px.data(), id, gShownTitle);
+    }
   }
   if (!ok) {
     panel::Lock pl;  // same lock order as showCover, so the loop sees one consistent change
@@ -220,9 +230,9 @@ bool restoreSavedCover() {
     gS->coverId.clear();
     gS->title.clear();
     id.clear();
+    gShownTitle.clear();
   }
   gShownId = id;
-  gShownTitle.clear();
   std::string seen;
   if (!ok || !gStore.getString(KEY_COVER_SEEN, seen)) seen.clear();
   gRecency.restore(id, seen);
@@ -622,6 +632,7 @@ void taskMain(void*) {
       const bool ready = online && linked && on && heldMs == 0;
       if (!ready) {
         gPlanner.notReady();  // becoming ready checks at once anyway
+        if (!on) gLastState = PlayState::Nothing;  // old news once the display is on again
         {
           StateLock lock(*gS);
           gS->spotifyFree = false;
@@ -668,6 +679,7 @@ void taskMain(void*) {
           const int64_t phoneAt = gS->phone.checkDueAtMs(now);
           phoneAsked = phoneAt >= 0 && phoneAt <= now;
           gPlanner.started(now, gS->phone);
+          gS->spotifyChecking = true;
         }
       }
       const int64_t remaining = pollAt - now;
@@ -677,6 +689,7 @@ void taskMain(void*) {
       }
 
       cycle();
+      setChecking(false);
       publishLink();
       // A show or an upload that began during this poll: do not keep the session through the wait below.
       if (showRunning() || ota::uploading()) gTransport.closeHeld();
@@ -728,6 +741,7 @@ void taskMain(void*) {
       Serial.printf("spotify: exception (%s); backing off | heap8 %u\n", e.what(), (unsigned)heap8());
       setError(ERR_NO_MEMORY);
       notePlaying();  // the answer stands even when its cover did not fit
+      setChecking(false);
       if (gErrors < 255) gErrors++;
       const int64_t t = nowMs64();
       gPlanner.failed(t, gErrors, limitNow(t));

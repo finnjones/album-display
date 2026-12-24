@@ -49,6 +49,18 @@ static void test_a_new_wait_applies_at_once() {
   TEST_ASSERT_TRUE(w.idle(1000 + 2 * 60000, 60000));
 }
 
+// A Spotify check is running: nobody could redraw the cover, so an idle display stays idle until it is over.
+static void test_idle_holds_while_a_check_runs() {
+  IdleWatch w;
+  const int64_t t = 10 * (int64_t)WAIT;
+  TEST_ASSERT_TRUE(w.idle(t, WAIT, true));
+  w.update(t + 100, true);
+  TEST_ASSERT_TRUE(w.idle(t + 100, WAIT, true));
+  TEST_ASSERT_TRUE(w.idle(t + 900, WAIT, true));
+  TEST_ASSERT_FALSE(w.idle(t + 1000, WAIT, false));
+  TEST_ASSERT_FALSE(w.idle(t + 1100, WAIT, true));  // the next check does not bring it back
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_quiet_since_the_start);
@@ -56,5 +68,6 @@ int main() {
   RUN_TEST(test_the_wait_counts_from_the_end_of_playing);
   RUN_TEST(test_playing_ends_idle_at_once_and_restarts_the_wait);
   RUN_TEST(test_a_new_wait_applies_at_once);
+  RUN_TEST(test_idle_holds_while_a_check_runs);
   return UNITY_END();
 }

@@ -79,7 +79,7 @@ Look look() {
   // Spotify is not asked while the display is off, so its last answer says nothing about now once it is on again.
   if (!l.on) s.spotifyPlaying = false;
   s.idle.update(now, s.spotifyPlaying || s.phone.saysPlaying(now));
-  l.idle = l.clk.idleEnabled && s.idle.idle(now, l.clk.idleMinutes * 60000u);
+  l.idle = s.idle.idle(now, l.clk.idleMinutes * 60000u, s.spotifyChecking) && l.clk.idleEnabled;
   return l;
 }
 
