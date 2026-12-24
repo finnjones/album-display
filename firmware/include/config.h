@@ -6,13 +6,40 @@ constexpr const char* FIRMWARE_VERSION = "0.7.1";
 constexpr int FIRMWARE_BUILD = 15;  // integer that rises with every firmware release
 constexpr int API_VERSION = 1;
 
+// Which board this image is for, as GET /info reports it. The app picks the firmware file by it, so the names must
+// stay as they are (android ReleaseManifest.kt). Firmware before this field was always the classic ESP32.
+#ifdef BOARD_ESP32S3
+constexpr const char* BOARD_NAME = "esp32-s3";
+#else
+constexpr const char* BOARD_NAME = "esp32";
+#endif
+
 constexpr int PANEL_W = 64;
 constexpr int PANEL_H = 64;
 
 // Maximum panel brightness, as a percent of full drive (255).
 constexpr int BRIGHTNESS_CEILING_PCT = 50;
 
-// HUB75E pin map (GPIO numbers). Wiring table: docs/wiring.md (change both together).
+// HUB75E pin map (GPIO numbers), one per board. Wiring tables: docs/wiring.md (classic ESP32) and
+// docs/wiring-esp32-s3.md (ESP32-S3, built with -DBOARD_ESP32S3); change each with its table.
+#ifdef BOARD_ESP32S3
+// All on one header of the board. Not usable: 26-37 (flash and octal PSRAM). Avoided: 0, 3, 45, 46
+// (strapping), 19, 20 (USB), 43, 44 (USB serial), 38, 48 (RGB LED, depending on the board version).
+constexpr int PIN_R1 = 4;
+constexpr int PIN_G1 = 5;
+constexpr int PIN_B1 = 6;
+constexpr int PIN_R2 = 7;
+constexpr int PIN_G2 = 15;
+constexpr int PIN_B2 = 16;
+constexpr int PIN_A = 17;
+constexpr int PIN_B = 18;
+constexpr int PIN_C = 8;
+constexpr int PIN_D = 9;
+constexpr int PIN_E = 10;
+constexpr int PIN_LAT = 11;
+constexpr int PIN_OE = 12;
+constexpr int PIN_CLK = 13;
+#else
 constexpr int PIN_R1 = 25;
 constexpr int PIN_G1 = 26;
 constexpr int PIN_B1 = 27;
@@ -27,6 +54,7 @@ constexpr int PIN_E = 18;
 constexpr int PIN_LAT = 4;
 constexpr int PIN_OE = 15;
 constexpr int PIN_CLK = 16;
+#endif
 
 // On this panel green and blue are exchanged (red is correct; confirmed with colour bars). When 1,
 // panel::begin() swaps G1<->B1 and G2<->B2 in the pin struct given to the driver (no per-pixel

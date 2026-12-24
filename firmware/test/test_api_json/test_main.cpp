@@ -96,7 +96,7 @@ void test_state_json_escapes_title() {
 void test_info_json() {
   // Version and build come from config.h, so a release bump does not need this test edited.
   const std::string want = std::string("{\"name\":\"AlbumDisplay-3F2A\",\"firmware\":\"") + FIRMWARE_VERSION +
-                           "\",\"build\":" + std::to_string(FIRMWARE_BUILD) + ",\"api\":1,\"setUp\":true}";
+                           "\",\"build\":" + std::to_string(FIRMWARE_BUILD) + ",\"api\":1,\"setUp\":true,\"board\":\"esp32\"}";
   TEST_ASSERT_EQUAL_STRING(want.c_str(), infoToJson("AlbumDisplay-3F2A", true).c_str());
 }
 

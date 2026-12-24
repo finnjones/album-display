@@ -7,7 +7,7 @@ answers `401 {"error":"unauthorized"}`. Bad input gives `400 {"error":"<reason>"
 
 | Method + path | Request | Response |
 | --- | --- | --- |
-| `GET /info` | - | `200 {"name":"AlbumDisplay-3F2A","firmware":"0.2.0","build":2,"api":1,"setUp":true,"rssi":-71}`. `rssi` (dBm, the smoothed Wi-Fi signal, see `wifi.rssi` below) is left out when the display has no signal figure and by older firmware |
+| `GET /info` | - | `200 {"name":"AlbumDisplay-3F2A","firmware":"0.2.0","build":2,"api":1,"setUp":true,"board":"esp32-s3","rssi":-71}`. `board` is `esp32` or `esp32-s3` and decides which firmware file the display can run; older firmware leaves it out and is always `esp32`. `rssi` (dBm, the smoothed Wi-Fi signal, see `wifi.rssi` below) is left out when the display has no signal figure and by older firmware |
 | `GET /state` | - | `200 {"power":{"on":false,"reason":"schedule","manualOnRemainingS":0,"nextChange":"07:00"},"brightness":60,"cover":{"id":"…","title":"…"},"spotify":"linked","clockSynced":true,"lastError":""}`. `reason` is one of `schedule, manual_on, manual_off, clock_not_synced, schedule_disabled`; `nextChange` is `"HH:MM"` or `null`; `cover` is `null` when none; `spotify` is one of `not_linked, linked, needs_relink`. Newer firmware adds `wifi`, `uptimeS`, `lastReset`, `heap` and `poll` (see "Wi-Fi and health fields" below), and `clockShowing` (see "Clock when off" below) |
 | `GET /wifi/history` | - | `200 {"minutes":120,"rssiMin":[-70,-71,null,-88],"ok":[true,true,false,null]}`, see "Wi-Fi and health fields" below. Older firmware answers `404` |
 | `GET /cover.raw` | - | `200` `application/octet-stream`, 8192 bytes, 64x64 RGB565 little-endian, row-major from top-left; `404` when none |

@@ -15,6 +15,10 @@ class ApiModelsTest {
         assertEquals(Info("AlbumDisplay-3F2A", "0.2.0", 1, true, 2),
             ApiJson.decodeFromString<Info>("""{"name":"AlbumDisplay-3F2A","firmware":"0.2.0","api":1,"setUp":true,"build":2}"""))
 
+    @Test fun parsesInfoWithBoard() =
+        assertEquals("esp32-s3",
+            ApiJson.decodeFromString<Info>("""{"name":"AlbumDisplay-3F2A","firmware":"0.7.1","build":15,"api":1,"setUp":true,"board":"esp32-s3"}""").board)
+
     @Test fun infoWithoutBuildHasNullBuild() =
         assertNull(ApiJson.decodeFromString<Info>("""{"name":"AlbumDisplay-3F2A","firmware":"0.1.0","api":1,"setUp":true}""").build)
 

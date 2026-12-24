@@ -111,6 +111,7 @@ std::string infoToJson(const std::string& name, bool setUp, int rssi) {
   doc["build"] = FIRMWARE_BUILD;
   doc["api"] = API_VERSION;
   doc["setUp"] = setUp;
+  doc["board"] = BOARD_NAME;
   if (rssi != INFO_NO_RSSI) doc["rssi"] = rssi;
   std::string out;
   serializeJson(doc, out);

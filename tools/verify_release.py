@@ -30,7 +30,7 @@ def check_files(out_dir: str, key_path: str) -> list:
     problems = []
     with open(os.path.join(out_dir, "manifest.json"), encoding="utf-8") as f:
         manifest = json.load(f)
-    for section in ("app", "firmware"):
+    for section in ("app", *write_manifest.FIRMWARE_CHIPS):
         entry = manifest[section]
         path = os.path.join(out_dir, entry["file"])
         if not os.path.isfile(path):
@@ -41,9 +41,15 @@ def check_files(out_dir: str, key_path: str) -> list:
             problems.append("%s: size differs from manifest" % entry["file"])
         if facts["sha256"] != entry["sha256"]:
             problems.append("%s: SHA-256 differs from manifest" % entry["file"])
-    fw = os.path.join(out_dir, manifest["firmware"]["file"])
-    if os.path.isfile(fw) and not sign_firmware.verify(fw, key_path, manifest["firmware"]["signature"]):
-        problems.append("%s: signature does not verify" % manifest["firmware"]["file"])
+    for section, chip in write_manifest.FIRMWARE_CHIPS.items():
+        entry = manifest[section]
+        fw = os.path.join(out_dir, entry["file"])
+        if not os.path.isfile(fw):
+            continue  # reported above
+        if not sign_firmware.verify(fw, key_path, entry["signature"]):
+            problems.append("%s: signature does not verify" % entry["file"])
+        if write_manifest.chip_id(fw) != chip:
+            problems.append("%s: built for the wrong chip" % entry["file"])
     return problems
 
 

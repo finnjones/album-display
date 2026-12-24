@@ -128,6 +128,17 @@ class UpdateCheckerTest {
         assertEquals(CheckResult.Failed, checker(OkHttpClient.Builder().retryOnConnectionFailure(false).build()).check(false))
     }
 
+    @Test fun secondBoardsFirmwareIsReadAndItsFileNameChecked() = runTest {
+        fun withS3(file: String) = manifestJson().dropLast(1) +
+            ""","firmwareEsp32S3":{"build":2,"version":"0.2.0","file":"$file","size":9,"sha256":"${"d".repeat(64)}","signature":"s3sig"}}"""
+        server.enqueue(MockResponse().setBody(withS3("albumdisplay-firmware-esp32-s3.bin")))
+        val ready = checker().check(true) as CheckResult.Ready
+        assertEquals("s3sig", ready.manifest.firmwareEsp32S3?.signature)
+        assertEquals(expected.firmware, ready.manifest.firmware)
+        server.enqueue(MockResponse().setBody(withS3("../evil.bin")))
+        assertEquals(CheckResult.Failed, checker().check(true))
+    }
+
     @Test fun unsafeFileNamesFail() = runTest {
         for (bad in listOf("../evil.apk", "a/b.apk", "..", "a\\b")) {
             server.enqueue(MockResponse().setBody(manifestJson(appFile = bad.replace("\\", "\\\\"))))

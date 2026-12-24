@@ -56,11 +56,12 @@ def is_rising(new: dict, previous_manifest: dict) -> bool:
 
 
 def summary(m: dict) -> str:
-    a, f = m["app"], m["firmware"]
+    a, f, s3 = m["app"], m["firmware"], m["firmwareEsp32S3"]
     return "\n".join([
         "tag:       %s" % m["tag"],
         "app:       %s (code %d)  %d bytes  sha256 %s" % (a["versionName"], a["versionCode"], a["size"], a["sha256"]),
         "firmware:  %s (build %d)  %d bytes  sha256 %s" % (f["version"], f["build"], f["size"], f["sha256"]),
+        "esp32-s3:  %s (build %d)  %d bytes  sha256 %s" % (s3["version"], s3["build"], s3["size"], s3["sha256"]),
     ])
 
 

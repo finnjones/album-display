@@ -1,5 +1,7 @@
 # Wiring: ESP32 board to the HUB75E panel
 
+For the classic ESP32 board. The ESP32-S3 board has different pins: see `docs/wiring-esp32-s3.md`.
+
 Chosen 2026-12-03 (the owner had not wired the panel yet). This table is the
 source for the pin map in `firmware/include/config.h`; change both together.
 

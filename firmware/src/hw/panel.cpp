@@ -13,6 +13,10 @@
 static_assert(PANEL_COLOR_DEPTH_BITS >= 5 && PANEL_COLOR_DEPTH_BITS <= 8, "PANEL_COLOR_DEPTH_BITS must be 5..8");
 static_assert(PANEL_DOUBLE_BUFFER == 0 || PANEL_DOUBLE_BUFFER == 1, "PANEL_DOUBLE_BUFFER must be 0 or 1");
 
+#if defined(CONFIG_IDF_TARGET_ESP32S3) != defined(BOARD_ESP32S3)
+#error "BOARD_ESP32S3 must be set for the ESP32-S3 and only for it: it picks the pin map in config.h"
+#endif
+
 namespace panel {
 
 namespace {

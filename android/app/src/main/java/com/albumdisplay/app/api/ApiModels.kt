@@ -12,8 +12,17 @@ val ApiJson: Json = Json {
     encodeDefaults = true
 }
 
+/** [board]: esp32 or esp32-s3 (kept as a String so unknown values parse); null from firmware made before there were two. */
 @Serializable
-data class Info(val name: String, val firmware: String, val api: Int, val setUp: Boolean, val build: Int? = null, val rssi: Int? = null)
+data class Info(
+    val name: String,
+    val firmware: String,
+    val api: Int,
+    val setUp: Boolean,
+    val build: Int? = null,
+    val rssi: Int? = null,
+    val board: String? = null,
+)
 
 /** reason: schedule, manual_on, manual_off, clock_not_synced, schedule_disabled (kept as String so unknown values parse). */
 @Serializable

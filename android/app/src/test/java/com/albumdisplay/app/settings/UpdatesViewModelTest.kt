@@ -42,12 +42,15 @@ class UpdatesViewModelTest {
 
     private val apkBytes = "apk-bytes-0123456789".toByteArray()
     private val fwBytes = "firmware-bytes-0123456789".toByteArray()
+    private val s3Bytes = "esp32-s3-firmware-bytes".toByteArray()
 
     @Volatile private var manifestBody: String? = null
     @Volatile private var apkServed = apkBytes
     @Volatile private var githubDown = false
     @Volatile private var displayBuild: Int? = 2
     @Volatile private var displayFirmware = "0.2.0"
+    @Volatile private var displayBoard: String? = null
+    @Volatile private var uploaded: String? = null
     @Volatile private var updateReply = "ok"   // ok | refused | drop | busy
     /** Replies for the first POSTs in order; later POSTs use [updateReply]. */
     @Volatile private var updateScript: List<String> = emptyList()
@@ -79,6 +82,9 @@ class UpdatesViewModelTest {
          "firmware":{"build":$fwBuild,"version":"0.3.0","file":"fw.bin","size":${fwBytes.size},"sha256":"${sha(fwBytes)}","signature":"sig-abc"}}
     """.trimIndent()
 
+    private fun manifestBothBoards() = manifest().dropLast(1) +
+        ""","firmwareEsp32S3":{"build":3,"version":"0.3.0","file":"fw-s3.bin","size":${s3Bytes.size},"sha256":"${sha(s3Bytes)}","signature":"sig-s3"}}"""
+
     @Before fun setUp() {
         manifestBody = manifest()
         github = MockWebServer()
@@ -93,6 +99,7 @@ class UpdatesViewModelTest {
                         MockResponse().setBody(okio.Buffer().write(apkServed))
                     }
                     "/o/r/releases/download/v0.3.0/fw.bin" -> { phaseAtFwRequest = vmRef?.ui?.value?.phase; MockResponse().setBody(okio.Buffer().write(fwBytes)) }
+                    "/o/r/releases/download/v0.3.0/fw-s3.bin" -> MockResponse().setBody(okio.Buffer().write(s3Bytes))
                     else -> MockResponse().setResponseCode(404)
                 }
             }
@@ -105,10 +112,11 @@ class UpdatesViewModelTest {
                 return when ("${request.method} ${request.path}") {
                     "GET /info" -> {
                         val b = displayBuild?.let { ""","build":$it""" }.orEmpty()
-                        MockResponse().setBody("""{"name":"AlbumDisplay-3F2A","firmware":"$displayFirmware","api":1,"setUp":true$b}""")
+                        MockResponse().setBody("""{"name":"AlbumDisplay-3F2A","firmware":"$displayFirmware","api":1,"setUp":true$b${displayBoard?.let { ""","board":"$it"""" }.orEmpty()}}""")
                     }
                     "POST /update" -> {
                         phaseAtUpload = vmRef?.ui?.value?.phase
+                        uploaded = request.body.readUtf8()
                         val n = displayRequests.count { it == "POST /update" } - 1
                         when (updateScript.getOrNull(n) ?: updateReply) {
                             "busy" -> MockResponse().setResponseCode(409).setBody("""{"error":"busy"}""")
@@ -262,6 +270,27 @@ class UpdatesViewModelTest {
         assertEquals("0.3.0", ui.displayVersion)
         assertEquals(1, uploads())
         assertEquals(3 to 2, awaitArgs)
+    }
+
+    @Test fun each_board_is_sent_its_own_firmware() {
+        manifestBody = manifestBothBoards()
+        for ((board, bytes) in listOf(null to fwBytes, "esp32" to fwBytes, "esp32-s3" to s3Bytes)) {
+            displayBoard = board; displayBuild = 2; displayFirmware = "0.2.0"
+            val v = vm()
+            assertEquals(DisplayUpdate.Available, v.refreshed(force = true).display)
+            v.updateDisplay()
+            assertEquals(UpdateMessages.DISPLAY_UPDATED, v.finished().message)
+            assertEquals(String(bytes), uploaded)
+        }
+    }
+
+    @Test fun board_the_release_has_no_file_for_is_told_so_and_sent_nothing() {
+        displayBoard = "esp32-s3"
+        val v = vm()
+        assertEquals(DisplayUpdate.NotInRelease, v.refreshed().display)
+        v.updateDisplay()
+        assertEquals(UpdateMessages.NOT_IN_RELEASE, v.finished().error)
+        assertEquals(0, uploads())
     }
 
     @Test fun refused_update_names_the_reason_and_is_not_retried() {

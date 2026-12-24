@@ -9,6 +9,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TOOLS="$ROOT/tools"
 OUT="$ROOT/release-out"
 REPO="finnjones/album-display"
+FIRMWARE=(albumdisplay-firmware.bin albumdisplay-firmware-esp32-s3.bin)  # classic ESP32, ESP32-S3: the order write_manifest.py takes
 PY="${PYTHON:-python}"
 KEYS_DIR="${ALBUM_KEYS_DIR:-$USERPROFILE/album-display-keys}"
 GRADLE_FILE="$ROOT/android/app/build.gradle.kts"
@@ -59,19 +60,31 @@ build() {
 
   rm -rf "$OUT"; mkdir -p "$OUT"
   echo "== release firmware (WSL)"
-  MSYS_NO_PATHCONV=1 wsl -d Debian -- bash "$(wsl_path "$ROOT")/tools/wsl_build.sh" run -e release
-  MSYS_NO_PATHCONV=1 wsl -d Debian -- bash -c \
-    "cp ~/.pio-build/album-display/release/firmware.bin '$(wsl_path "$OUT")/albumdisplay-firmware.bin'"
-  [ -s "$OUT/albumdisplay-firmware.bin" ] || die "release firmware image was not copied out"
+  # One at a time, each copied out at once: preparing the framework for one chip empties the build folder, so building
+  # both in one pio run leaves only the last image (and still reports success).
+  local i envs=(release release_s3)
+  for i in 0 1; do
+    MSYS_NO_PATHCONV=1 wsl -d Debian -- bash "$(wsl_path "$ROOT")/tools/wsl_build.sh" run -e "${envs[$i]}"
+    MSYS_NO_PATHCONV=1 wsl -d Debian -- bash -c \
+      "cp ~/.pio-build/album-display/${envs[$i]}/firmware.bin '$(wsl_path "$OUT")/${FIRMWARE[$i]}'"
+  done
+  local fw sigs=()
+  for fw in "${FIRMWARE[@]}"; do [ -s "$OUT/$fw" ] || die "$fw was not copied out"; done
 
   echo "== leak check"
-  "$PY" "$TOOLS/leak_check.py" "$OUT/albumdisplay-firmware.bin" "$ROOT/firmware/include/secrets.h" \
-    || die "leak check failed; nothing was published"
+  for fw in "${FIRMWARE[@]}"; do
+    "$PY" "$TOOLS/leak_check.py" "$OUT/$fw" "$ROOT/firmware/include/secrets.h" \
+      || die "leak check failed for $fw; nothing was published"
+  done
 
   echo "== sign firmware"
-  local sig; sig="$("$PY" "$TOOLS/sign_firmware.py" "$OUT/albumdisplay-firmware.bin" "$(cygpath -m "$KEYS_DIR")/firmware-signing-key.pem")"
-  "$PY" "$TOOLS/sign_firmware.py" --verify "$OUT/albumdisplay-firmware.bin" "$(cygpath -m "$KEYS_DIR")/firmware-signing-key.pem" "$sig" >/dev/null \
-    || die "signature did not verify"
+  local sig
+  for fw in "${FIRMWARE[@]}"; do
+    sig="$("$PY" "$TOOLS/sign_firmware.py" "$OUT/$fw" "$(cygpath -m "$KEYS_DIR")/firmware-signing-key.pem")"
+    "$PY" "$TOOLS/sign_firmware.py" --verify "$OUT/$fw" "$(cygpath -m "$KEYS_DIR")/firmware-signing-key.pem" "$sig" >/dev/null \
+      || die "signature of $fw did not verify"
+    sigs+=("$sig")
+  done
 
   echo "== signed app"
   local apksigner; apksigner="$("$PY" "$TOOLS/verify_release.py" find-apksigner)"     || die "apksigner not found in the Android SDK build-tools (set ANDROID_HOME)"
@@ -84,7 +97,7 @@ build() {
   cp "$APK_BUILT" "$OUT/AlbumDisplay.apk"
 
   "$PY" "$TOOLS/write_manifest.py" "$tag" "$GRADLE_FILE" "$CONFIG_FILE" "$OUT/AlbumDisplay.apk" \
-    "$OUT/albumdisplay-firmware.bin" "$sig" "$OUT/manifest.json"
+    "$OUT/${FIRMWARE[0]}" "${sigs[0]}" "$OUT/${FIRMWARE[1]}" "${sigs[1]}" "$OUT/manifest.json"
   [ "$(git rev-parse HEAD)" = "$head" ] || die "HEAD moved during the build; build again"
   git diff --quiet && git diff --cached --quiet || die "tracked files changed during the build; build again"
   printf '%s\n' "$head" > "$OUT/BUILD_COMMIT"
@@ -133,11 +146,11 @@ publish() {
   [ -n "$local_tag" ] || git tag "$tag"
   [ -n "$remote_tag" ] || git push origin "$tag"
   printf '%s\n' "$notes" > "$OUT/release-notes.txt"
-  if ! gh release create "$tag" "$OUT/AlbumDisplay.apk" "$OUT/albumdisplay-firmware.bin" "$OUT/manifest.json" \
+  if ! gh release create "$tag" "$OUT/AlbumDisplay.apk" "${FIRMWARE[@]/#/$OUT/}" "$OUT/manifest.json" \
       --repo "$REPO" --title "$tag" --notes-file "$OUT/release-notes.txt"; then
     echo "release: creating the GitHub release failed. master and tag $tag are already pushed; nothing else needs redoing." >&2
     echo "Finish by hand with:" >&2
-    echo "  (cd \"$OUT\" && gh release create $tag AlbumDisplay.apk albumdisplay-firmware.bin manifest.json --repo $REPO --title $tag --notes-file release-notes.txt)" >&2
+    echo "  (cd \"$OUT\" && gh release create $tag AlbumDisplay.apk ${FIRMWARE[*]} manifest.json --repo $REPO --title $tag --notes-file release-notes.txt)" >&2
     exit 1
   fi
 }

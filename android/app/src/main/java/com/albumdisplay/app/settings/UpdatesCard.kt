@@ -90,6 +90,7 @@ internal fun displayStatus(ui: UpdatesUi): String? = when (ui.display) {
     DisplayUpdate.UpToDate -> "Up to date"
     DisplayUpdate.Available -> "${ui.latestDisplay} available"
     DisplayUpdate.NeedsCable -> UpdateMessages.NEEDS_CABLE
+    DisplayUpdate.NotInRelease -> UpdateMessages.NOT_IN_RELEASE
 }
 
 /** The line above the progress bar, or null when nothing is running. */

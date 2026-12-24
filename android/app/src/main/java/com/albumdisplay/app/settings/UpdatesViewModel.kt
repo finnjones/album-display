@@ -43,6 +43,7 @@ object UpdateMessages {
     const val SEND_FAILED = "Sending the update was interrupted. Try again."
     const val DISPLAY_KEY_REJECTED = "The display no longer recognises this phone. Set the display up again."
     const val NEEDS_CABLE = "This display needs its first update by cable."
+    const val NOT_IN_RELEASE = "The latest release has no update for this display's board."
     const val OPENED_RELEASE_PAGE = "Download the newest app from the page that just opened, then open the file to install it."
 }
 
@@ -120,7 +121,7 @@ class UpdatesViewModel(
                             latestApp = r.manifest.app.versionName,
                             app = appUpdate(appVersionCode, r.manifest),
                             displayVersion = info?.firmware,
-                            latestDisplay = r.manifest.firmware.version,
+                            latestDisplay = (info?.let(r.manifest::firmwareFor) ?: r.manifest.firmware).version,
                             display = displayUpdate(info, r.manifest),
                             checkedAtMs = r.checkedAtMs,
                             error = if (stale) null else it.error,
@@ -178,19 +179,25 @@ class UpdatesViewModel(
                 _ui.update { it.copy(display = DisplayUpdate.NeedsCable) }
                 return@launchBusy fail(UpdateMessages.NEEDS_CABLE)
             }
+            // The board is asked for here, not taken from the last check: the file must suit the display that answers now.
+            val firmware = m.firmwareFor(before)
+            if (firmware == null) {
+                _ui.update { it.copy(display = DisplayUpdate.NotInRelease) }
+                return@launchBusy fail(UpdateMessages.NOT_IN_RELEASE)
+            }
             if (displayUpdate(before, m) == DisplayUpdate.UpToDate) {
                 _ui.update { it.copy(displayVersion = before.firmware, display = DisplayUpdate.UpToDate, message = UpdateMessages.DISPLAY_UPDATED) }
                 return@launchBusy
             }
 
-            val file = download(m, m.firmware.file, m.firmware.size, m.firmware.sha256, UpdatePhase.WHAT_DISPLAY) ?: return@launchBusy
+            val file = download(m, firmware.file, firmware.size, firmware.sha256, UpdatePhase.WHAT_DISPLAY) ?: return@launchBusy
 
             _ui.update { it.copy(phase = UpdatePhase.Sending(0f)) }
             var attempt = 0
             // True when the reply to an upload was lost, so the display may have taken the file anyway.
             var uncertain = false
             while (true) {
-                val sent = api.updateFirmware(file, m.firmware.signature) { f ->
+                val sent = api.updateFirmware(file, firmware.signature) { f ->
                     _ui.update { if (it.phase is UpdatePhase.Sending) it.copy(phase = UpdatePhase.Sending(f)) else it }
                 }
                 when (sent) {
@@ -200,7 +207,7 @@ class UpdatesViewModel(
                     is ApiResult.Unreachable -> {
                         if (attempt++ >= sendRetries) { uncertain = true; break }
                         delay(retryDelayMs)
-                        if (((api.info() as? ApiResult.Ok)?.value?.build) == m.firmware.build) { uncertain = true; break }
+                        if (((api.info() as? ApiResult.Ok)?.value?.build) == firmware.build) { uncertain = true; break }
                     }
                     // 409 after a lost reply means the earlier upload got through and the display is committing or restarting.
                     is ApiResult.Refused ->
@@ -213,12 +220,12 @@ class UpdatesViewModel(
             }
 
             _ui.update { it.copy(phase = UpdatePhase.Restarting) }
-            when (await({ api.info() }, m.firmware.build, previous)) {
+            when (await({ api.info() }, firmware.build, previous)) {
                 UpdateOutcome.Updated -> {
                     val now = (api.info() as? ApiResult.Ok)?.value
                     _ui.update {
                         it.copy(
-                            displayVersion = now?.firmware ?: m.firmware.version,
+                            displayVersion = now?.firmware ?: firmware.version,
                             display = DisplayUpdate.UpToDate,
                             message = UpdateMessages.DISPLAY_UPDATED,
                         )
@@ -233,7 +240,7 @@ class UpdatesViewModel(
     /** The file once it matches the manifest's hash, or null after setting the error. */
     private suspend fun download(m: ReleaseManifest, file: String, size: Long, sha256: String, what: String): java.io.File? {
         // No download is active yet (busy was claimed before this one started), so pruning cannot hit a live file.
-        downloader.prune(setOf(m.app.file, m.firmware.file))
+        downloader.prune(setOfNotNull(m.app.file, m.firmware.file, m.firmwareEsp32S3?.file))
         val r = downloader.fetch(checker.assetUrl(m.tag, file), file, size, sha256) { f ->
             _ui.update { if (it.phase is UpdatePhase.Downloading) it.copy(phase = UpdatePhase.Downloading(what, f)) else it }
         }

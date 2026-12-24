@@ -222,23 +222,49 @@ class ReleaseInfoTests(unittest.TestCase):
         self.assertTrue(release_info.is_rising({"versionCode": 2, "build": 3}, prev))
 
 
+def image(chip: int, body: bytes) -> bytes:
+    """Bytes with an ESP image header for `chip` in front."""
+    return b"\xe9" + bytes(11) + chip.to_bytes(2, "little") + body
+
+
+CLASSIC, S3 = image(0, b"firmware" * 50), image(9, b"s3 firmware" * 40)
+
+
 class WriteManifestTests(unittest.TestCase):
+    def write(self, d, fw, s3):
+        paths = {}
+        for name, data in (("apk", b"apk"), ("fw", fw), ("s3", s3), ("gradle", GRADLE.encode()), ("config", CONFIG.encode())):
+            paths[name] = os.path.join(d, name)
+            with open(paths[name], "wb") as f:
+                f.write(data)
+        out = os.path.join(d, "manifest.json")
+        r = subprocess.run([sys.executable, os.path.join(HERE, "write_manifest.py"), "r3", paths["gradle"], paths["config"],
+                            paths["apk"], paths["fw"], "SIG==", paths["s3"], "S3SIG==", out], capture_output=True, text=True)
+        return r, out
+
+    def test_swapped_or_foreign_firmware_is_refused(self):
+        for fw, s3 in ((S3, CLASSIC), (CLASSIC, CLASSIC), (S3, S3), (CLASSIC, b"not an image at all")):
+            with tempfile.TemporaryDirectory() as d:
+                r, out = self.write(d, fw, s3)
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertFalse(os.path.exists(out))
+
     def test_manifest_has_exactly_the_spec_fields_and_correct_facts(self):
         with tempfile.TemporaryDirectory() as d:
             paths = {}
-            for name, data in (("apk", b"apk bytes" * 100), ("fw", b"firmware" * 50),
+            for name, data in (("apk", b"apk bytes" * 100), ("fw", CLASSIC), ("s3", S3),
                                ("gradle", GRADLE.encode()), ("config", CONFIG.encode())):
                 paths[name] = os.path.join(d, name)
                 with open(paths[name], "wb") as f:
                     f.write(data)
             out = os.path.join(d, "manifest.json")
             r = subprocess.run([sys.executable, os.path.join(HERE, "write_manifest.py"), "r3", paths["gradle"],
-                                paths["config"], paths["apk"], paths["fw"], "SIG==", out],
+                                paths["config"], paths["apk"], paths["fw"], "SIG==", paths["s3"], "S3SIG==", out],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             with open(out) as f:
                 m = json.load(f)
-            self.assertEqual(list(m), ["manifest", "tag", "app", "firmware"])
+            self.assertEqual(list(m), ["manifest", "tag", "app", "firmware", "firmwareEsp32S3"])
             self.assertEqual(m["manifest"], 1)
             self.assertEqual(m["tag"], "r3")
             self.assertEqual(list(m["app"]), ["versionCode", "versionName", "file", "size", "sha256"])
@@ -248,10 +274,14 @@ class WriteManifestTests(unittest.TestCase):
             self.assertEqual(m["app"]["file"], "AlbumDisplay.apk")
             self.assertEqual(m["firmware"]["file"], "albumdisplay-firmware.bin")
             self.assertEqual(m["app"]["size"], 900)
-            self.assertEqual(m["firmware"]["size"], 400)
+            self.assertEqual(m["firmware"]["size"], len(CLASSIC))
             self.assertEqual(m["app"]["sha256"], hashlib.sha256(b"apk bytes" * 100).hexdigest())
-            self.assertEqual(m["firmware"]["sha256"], hashlib.sha256(b"firmware" * 50).hexdigest())
+            self.assertEqual(m["firmware"]["sha256"], hashlib.sha256(CLASSIC).hexdigest())
             self.assertEqual(m["firmware"]["signature"], "SIG==")
+            self.assertEqual(list(m["firmwareEsp32S3"]), list(m["firmware"]))
+            self.assertEqual(m["firmwareEsp32S3"]["file"], "albumdisplay-firmware-esp32-s3.bin")
+            self.assertEqual(m["firmwareEsp32S3"]["sha256"], hashlib.sha256(S3).hexdigest())
+            self.assertEqual((m["firmwareEsp32S3"]["build"], m["firmwareEsp32S3"]["signature"]), (2, "S3SIG=="))
             self.assertIn("r3", release_info.summary(m))
 
 
@@ -267,13 +297,15 @@ class VerifyReleaseTests(unittest.TestCase):
         os.mkdir(self.out)
         with open(os.path.join(self.out, "AlbumDisplay.apk"), "wb") as f:
             f.write(b"apk" * 50)
-        with open(os.path.join(self.out, "albumdisplay-firmware.bin"), "wb") as f:
-            f.write(b"fw" * 60)
-        sig = sign_firmware.sign(os.path.join(self.out, "albumdisplay-firmware.bin"), self.key)
+        def firmware(name, data):
+            path = os.path.join(self.out, name)
+            with open(path, "wb") as f:
+                f.write(data)
+            return dict(file=name, signature=sign_firmware.sign(path, self.key), **write_manifest.file_facts(path))
         manifest = {"manifest": 1, "tag": "r1",
                     "app": dict(file="AlbumDisplay.apk", **write_manifest.file_facts(os.path.join(self.out, "AlbumDisplay.apk"))),
-                    "firmware": dict(file="albumdisplay-firmware.bin", signature=sig,
-                                     **write_manifest.file_facts(os.path.join(self.out, "albumdisplay-firmware.bin")))}
+                    "firmware": firmware("albumdisplay-firmware.bin", CLASSIC),
+                    "firmwareEsp32S3": firmware("albumdisplay-firmware-esp32-s3.bin", S3)}
         with open(os.path.join(self.out, "manifest.json"), "w") as f:
             json.dump(manifest, f)
 
@@ -287,11 +319,24 @@ class VerifyReleaseTests(unittest.TestCase):
         self.assertEqual(len(problems), 2)  # size and hash
 
     def test_changed_firmware_fails_hash_and_signature(self):
-        with open(os.path.join(self.out, "albumdisplay-firmware.bin"), "r+b") as f:
-            f.write(b"X")
+        for name in ("albumdisplay-firmware.bin", "albumdisplay-firmware-esp32-s3.bin"):
+            with self.subTest(name):
+                with open(os.path.join(self.out, name), "r+b") as f:
+                    f.seek(40)
+                    f.write(b"X")
+                problems = [p for p in verify_release.check_files(self.out, self.key) if p.startswith(name + ":")]
+                self.assertTrue(any("SHA-256" in p for p in problems))
+                self.assertTrue(any("signature" in p for p in problems))
+
+    def test_firmware_for_the_wrong_chip_is_reported(self):
+        path = os.path.join(self.out, "manifest.json")
+        with open(path) as f:
+            m = json.load(f)
+        m["firmware"], m["firmwareEsp32S3"] = m["firmwareEsp32S3"], m["firmware"]
+        with open(path, "w") as f:
+            json.dump(m, f)
         problems = verify_release.check_files(self.out, self.key)
-        self.assertTrue(any("SHA-256" in p for p in problems))
-        self.assertTrue(any("signature" in p for p in problems))
+        self.assertEqual(len([p for p in problems if "wrong chip" in p]), 2)
 
     def test_missing_file_is_reported(self):
         os.remove(os.path.join(self.out, "AlbumDisplay.apk"))

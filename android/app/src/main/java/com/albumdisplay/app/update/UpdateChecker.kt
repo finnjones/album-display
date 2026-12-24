@@ -78,7 +78,7 @@ class UpdateChecker(
             return null
         }
         if (m.manifest != SUPPORTED_MANIFEST) return null
-        return if (listOf(m.tag, m.app.file, m.firmware.file).all(::safeName)) m else null
+        return if (listOfNotNull(m.tag, m.app.file, m.firmware.file, m.firmwareEsp32S3?.file).all(::safeName)) m else null
     }
 
     private fun safeName(s: String) = s.isNotEmpty() && s != ".." && s != "." && s.none { it == '/' || it == '\\' } && !s.contains("..")
