@@ -11,8 +11,8 @@ answers `401 {"error":"unauthorized"}`. Bad input gives `400 {"error":"<reason>"
 | `GET /state` | - | `200 {"power":{"on":false,"reason":"schedule","manualOnRemainingS":0,"nextChange":"07:00"},"brightness":60,"cover":{"id":"…","title":"…"},"spotify":"linked","clockSynced":true,"lastError":""}`. `reason` is one of `schedule, manual_on, manual_off, clock_not_synced, schedule_disabled`; `nextChange` is `"HH:MM"` or `null`; `cover` is `null` when none; `spotify` is one of `not_linked, linked, needs_relink`. Newer firmware adds `wifi`, `uptimeS`, `lastReset`, `heap` and `poll` (see "Wi-Fi and health fields" below), and `clockShowing` (see "Clock when off" below) |
 | `GET /wifi/history` | - | `200 {"minutes":120,"rssiMin":[-70,-71,null,-88],"ok":[true,true,false,null]}`, see "Wi-Fi and health fields" below. Older firmware answers `404` |
 | `GET /cover.raw` | - | `200` `application/octet-stream`, 8192 bytes, 64x64 RGB565 little-endian, row-major from top-left; `404` when none |
-| `GET /settings` | - | `200 {"brightness":60,"tz":"AEST-10AEDT,M10.1.0,M4.1.0/3","schedule":{"enabled":true,"everyday":{"off":"22:30","on":"07:00"},"weekend":null},"clock":{"enabled":false,"brightness":8,"face":"flip","hour24":false}}`. `clock` is always there from the clock release on (see "Clock when off" below) |
-| `PUT /settings` | same shape, all fields required, except `clock`: left out or `null` keeps the stored clock settings; when present all four of its fields are required | `204`; `400` leaves settings unchanged |
+| `GET /settings` | - | `200 {"brightness":60,"tz":"AEST-10AEDT,M10.1.0,M4.1.0/3","schedule":{"enabled":true,"everyday":{"off":"22:30","on":"07:00"},"weekend":null},"clock":{"enabled":false,"brightness":8,"face":"flip","hour24":false,"idle":{"enabled":false,"minutes":5}}}`. `clock` is always there from the clock release on (see "Clock when off" below) |
+| `PUT /settings` | same shape, all fields required, except `clock`: left out or `null` keeps the stored clock settings; when present its first four fields are required, and `idle` left out or `null` keeps the stored one | `204`; `400` leaves settings unchanged |
 | `POST /power` | `{"mode":"on"}` / `"off"` / `"auto"` (cancel override) | `204` |
 | `POST /clock/preview` | - | `204`; `409 {"error":"busy"}` or `409 {"error":"clock_not_set"}`, see "Clock when off" below. Older firmware answers `404` |
 | `POST /spotify` | `{"clientId":"…","refreshToken":"…"}` | `204` |
@@ -314,13 +314,16 @@ From the clock release on, the display can show a clock while it is off (schedul
 `GET /settings` and `PUT /settings`:
 
 ```json
-"clock": {"enabled": false, "brightness": 8, "face": "flip", "hour24": false}
+"clock": {"enabled": false, "brightness": 8, "face": "flip", "hour24": false,
+          "idle": {"enabled": false, "minutes": 5}}
 ```
 
 - `enabled`: show the clock while the display is off. Off by default: then off is dark, as before.
 - `brightness`: 1–100, the same scale as `brightness` (before the 50 % ceiling).
 - `face`: one of `flip`, `record`, `tape`, `hifi`, `sunset`.
 - `hour24`: `true` for 24-hour time, `false` for 12-hour.
+- `idle`: the clock when nothing is playing, see below. `minutes`: 1–240. Both fields are required when it is present;
+  left out or `null` it keeps the stored values. Older firmware leaves it out and ignores it.
 - In `PUT /settings`, `clock` left out or `null` keeps the stored clock settings, so an older app does not wipe
   them. A bad value is `400` and nothing changes. A change shows on the next frame while the clock is showing.
 
@@ -329,6 +332,23 @@ the setup code, the setup show or an update. It fades in over 0.8 s and out over
 The display still counts as off: `power.on` stays `false`, Spotify is not checked and phone pictures are not
 wanted. `GET /state` has `"clockShowing": true` while the clock is on the panel (preview included), else
 `false`.
+
+### Clock when nothing is playing
+
+With `idle.enabled` on, the clock also shows while the display is on and nothing has played for `idle.minutes`. It does
+not depend on `enabled`, and with `enabled` off the display is still dark while it is off. The design is
+`docs/superpowers/specs/2026-12-24-idle-clock-design.md`.
+
+- Paused and stopped both count as nothing playing. Music plays when Spotify's last answer said so, or when the phone
+  link is live and its last message is `playing` (not while the phone is overruled).
+- The time counts from the end of playing, or from the start of the display, and runs on while the display is off: in
+  the morning the clock is up at once if nothing plays.
+- When Spotify cannot be asked its last answer stands, so a cover whose music was playing then stays up.
+- The clock shows at the display's own `brightness`, not `clock.brightness`; a preview still uses `clock.brightness`.
+- Spotify is checked, and the phone's pictures are taken, as always while the display is on. When music starts the clock
+  fades out and the cover comes back; for a new album announced by the phone the clock waits for its picture, 4 s at
+  most. A cover that arrives while nothing plays is stored and not drawn.
+- `power.on` is `true` and `clockShowing` is `true` meanwhile.
 
 `POST /clock/preview` (no body) shows the saved clock settings for 10 s, whether the display is on or off and
 whether or not `enabled` is on; each call starts the 10 s again. Afterwards the panel goes back to the cover, to

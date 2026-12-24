@@ -87,6 +87,10 @@ class PhoneLink {
   // nothing and, once the link has ended, asks for nothing. spotifyFree: Spotify can be asked now.
   bool onMessage(int64_t nowMs, const PhoneMessage& m, bool spotifyFree);
   bool live(int64_t nowMs) const;
+  // For the clock when nothing is playing: the phone's word that music plays, on whatever device. Not while Spotify
+  // overrules it, and not while a new album's picture is awaited (at most NO_PICTURE_MS): the clock makes way for the
+  // new cover, not for the old one.
+  bool saysPlaying(int64_t nowMs) const;
   Standing standing(int64_t nowMs) const;
   const char* why() const;                 // the reason for the standing, for the log; of no use when it is Off
   uint32_t backupMs(int64_t nowMs) const;  // the backup interval while trusted, else 0: the full schedule

@@ -157,6 +157,11 @@ bool PhoneLink::onMessage(int64_t nowMs, const PhoneMessage& m, bool spotifyFree
 
 bool PhoneLink::live(int64_t nowMs) const { return linked_ && nowMs - liveAtMs_ < LIVE_MS; }
 
+bool PhoneLink::saysPlaying(int64_t nowMs) const {
+  if (!live(nowMs) || last_.state != PhoneState::Playing || verdict_ == Verdict::AlbumDiffers) return false;
+  return cover_ != Cover::Picture || nowMs - albumAtMs_ >= NO_PICTURE_MS;
+}
+
 Standing PhoneLink::standing(int64_t nowMs) const {
   if (!live(nowMs)) return Standing::Off;
   if (verdict_ == Verdict::AlbumDiffers) return Standing::Overruled;

@@ -114,6 +114,13 @@ const char* linkName(LinkStatus s) {
   }
 }
 
+// For the clock when nothing is playing: what Spotify's last answer said. Called once that answer's cover is up or
+// stored, so the clock makes way for the new cover and not for the old one.
+void notePlaying() {
+  StateLock lock(*gS);
+  gS->spotifyPlaying = gLastState == PlayState::Playing;
+}
+
 void setError(const char* code) {
   StateLock lock(*gS);
   gS->lastError = code;
@@ -165,7 +172,7 @@ void publishLink() {
 }
 
 // Draws px and publishes it as the current cover, as one step against the main loop's drawing. While the
-// clock when off shows because the display is off, the cover is only published: the panel is repainted from
+// clock shows because the display is off or nothing plays, the cover is only published: the panel is repainted from
 // flash when the clock leaves. A cover during a preview ends the preview and is drawn at the cover brightness.
 void showCover(const uint16_t* px, const std::string& id, const std::string& title) {
   if (setup_show_hw::presentCover(px, id, title)) return;  // the setup show slid it in and published it
@@ -444,6 +451,7 @@ void cycle() {
   if (ota::uploading()) return;  // the transport refused it: drop the result, change no state
   gRecent.onNowPlaying(r);
   if (!handle(r, true)) return;
+  notePlaying();
   gAnswerShown = r.np.hasCover && r.np.coverId == gShownId;
   gAnswerMs = end;
   gAnswer = std::move(r.np);
@@ -492,6 +500,8 @@ void applyRequests() {
 
   if (doUnlink) {
     gSpotify->unlink();
+    gLastState = PlayState::Nothing;
+    notePlaying();
     Serial.println("spotify: unlinked");
     publishLink();
   }
@@ -621,7 +631,7 @@ void taskMain(void*) {
         waitMs(IDLE_CHECK_MS);
         continue;
       }
-      // Just switched on with the clock still fading out: the saved cover goes back on the panel first. A check
+      // Just switched on, or music just started, with the clock still fading out: the saved cover goes back on the panel first. A check
       // started now would hold this task, and so the redraw, for as long as Spotify takes to answer.
       if (off_clock_hw::leaving()) {
         waitMs(20);
@@ -717,6 +727,7 @@ void taskMain(void*) {
       // Allocation failure somewhere in the cycle: keep the cover, back off, carry on.
       Serial.printf("spotify: exception (%s); backing off | heap8 %u\n", e.what(), (unsigned)heap8());
       setError(ERR_NO_MEMORY);
+      notePlaying();  // the answer stands even when its cover did not fit
       if (gErrors < 255) gErrors++;
       const int64_t t = nowMs64();
       gPlanner.failed(t, gErrors, limitNow(t));

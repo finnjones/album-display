@@ -1162,6 +1162,53 @@ void test_recheck_respects_hold_and_floor() {
   TEST_ASSERT_EQUAL_INT64(T0 + 500 + 30000, r.afterCheck(T0, true, false, 0, T0 + 500, 30000));
 }
 
+// saysPlaying: for the clock when nothing is playing.
+void test_says_playing_follows_the_last_message() {
+  PhoneLink l;
+  TEST_ASSERT_FALSE(l.saysPlaying(T0));
+  trust(l, T0, "A");
+  const int64_t t = T0 + 30000;
+  TEST_ASSERT_TRUE(l.saysPlaying(t));
+  l.onMessage(t, paused("A"), true);
+  TEST_ASSERT_FALSE(l.saysPlaying(t));
+  l.onMessage(t + 1000, playing("A"), true);
+  TEST_ASSERT_TRUE(l.saysPlaying(t + 1000));
+  TEST_ASSERT_TRUE(l.saysPlaying(t + 1000 + PhoneLink::LIVE_MS - 1));
+  TEST_ASSERT_FALSE(l.saysPlaying(t + 1000 + PhoneLink::LIVE_MS));  // no word for 10 minutes
+  l.onMessage(t + 2000, msg(PhoneState::Stopped, "A"), true);
+  TEST_ASSERT_FALSE(l.saysPlaying(t + 2000));
+}
+
+void test_says_playing_counts_another_device() {
+  PhoneLink l;
+  PhoneMessage m = playing("A");
+  m.remote = true;
+  l.onMessage(T0, m, true);
+  l.pictureTaken(T0 + 500);
+  TEST_ASSERT_TRUE(l.saysPlaying(T0 + 500));
+}
+
+void test_says_playing_not_while_overruled() {
+  PhoneLink l;
+  trust(l, T0, "Old");
+  l.spotifyAnswered(T1, plays("Hub"), true);
+  TEST_ASSERT_TRUE(l.standing(T1) == Standing::Overruled);
+  TEST_ASSERT_FALSE(l.saysPlaying(T1));
+}
+
+// A new album: not before its cover can be shown, so the old cover does not flash up, but no longer than that.
+void test_says_playing_waits_for_the_new_albums_picture() {
+  PhoneLink l;
+  TEST_ASSERT_TRUE(l.onMessage(T0, playing("A"), true));
+  TEST_ASSERT_FALSE(l.saysPlaying(T0));
+  TEST_ASSERT_FALSE(l.saysPlaying(T0 + PhoneLink::NO_PICTURE_MS - 1));
+  TEST_ASSERT_TRUE(l.saysPlaying(T0 + PhoneLink::NO_PICTURE_MS));
+  l.onMessage(T0 + 60000, playing("B"), true);
+  TEST_ASSERT_FALSE(l.saysPlaying(T0 + 60000));
+  l.pictureTaken(T0 + 60300);
+  TEST_ASSERT_TRUE(l.saysPlaying(T0 + 60300));
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_parse_message);
@@ -1234,5 +1281,9 @@ int main(int, char**) {
   RUN_TEST(test_recheck_when_the_phones_check_finds_another_album);
   RUN_TEST(test_no_recheck_when_the_answer_is_the_phones_album_or_not_asked);
   RUN_TEST(test_recheck_respects_hold_and_floor);
+  RUN_TEST(test_says_playing_follows_the_last_message);
+  RUN_TEST(test_says_playing_counts_another_device);
+  RUN_TEST(test_says_playing_not_while_overruled);
+  RUN_TEST(test_says_playing_waits_for_the_new_albums_picture);
   return UNITY_END();
 }
