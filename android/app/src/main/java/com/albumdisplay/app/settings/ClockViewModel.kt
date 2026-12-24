@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import com.albumdisplay.app.api.ApiResult
 import com.albumdisplay.app.api.ClockSettings
 import com.albumdisplay.app.api.DisplayApi
+import com.albumdisplay.app.api.IdleClock
 import com.albumdisplay.app.data.DisplayRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -25,13 +26,17 @@ import kotlinx.coroutines.sync.withLock
 const val CLOCK_BRIGHTNESS_MIN = 1
 const val CLOCK_BRIGHTNESS_MAX = 100
 
-/** face is the wire name. error is shown inside the card. */
+/** The waits offered for the clock when nothing is playing, in minutes. */
+val IDLE_MINUTES = listOf(1, 5, 15, 30)
+
+/** face is the wire name. error is shown inside the card. idle is null with display firmware that does not have it. */
 data class ClockUi(
     val enabled: Boolean,
     val face: String,
     val brightness: Int,
     val hour24: Boolean,
     val error: String? = null,
+    val idle: IdleClock? = null,
 )
 
 /**
@@ -57,7 +62,7 @@ class ClockViewModel(
     /** Serialises every request sequence; the lock is fair, so changes go out in the order they were made. */
     private val saveLock = Mutex()
 
-    private enum class Field { ENABLED, FACE, HOUR24, BRIGHTNESS }
+    private enum class Field { ENABLED, FACE, HOUR24, BRIGHTNESS, IDLE_ENABLED, IDLE_MINUTES }
 
     /** Changes to each non-slider field that are queued or in flight (the slider has its own pending state). */
     private val queued = IntArray(Field.entries.size)
@@ -71,6 +76,9 @@ class ClockViewModel(
         Field.FACE -> copy(face = c.face)
         Field.HOUR24 -> copy(hour24 = c.hour24)
         Field.BRIGHTNESS -> copy(brightness = c.brightness)
+        // a display without it (older firmware) has no such control
+        Field.IDLE_ENABLED -> copy(idle = c.idle?.let { idle?.copy(enabled = it.enabled) })
+        Field.IDLE_MINUTES -> copy(idle = c.idle?.let { idle?.copy(minutes = it.minutes) })
     }
 
     /** The clock settings as last read from the display or saved to it. */
@@ -97,9 +105,12 @@ class ClockViewModel(
                 lastSaved = c
                 _ui.update { old ->
                     if (c == null) null else {
-                        var u = ClockUi(c.enabled, c.face, c.brightness, c.hour24, old?.error)
+                        var u = ClockUi(c.enabled, c.face, c.brightness, c.hour24, old?.error, c.idle)
                         // a field with a change queued or in flight keeps the owner's choice
-                        if (old != null) for (f in Field.entries) if (busy(f)) u = u.with(f, ClockSettings(old.enabled, old.brightness, old.face, old.hour24))
+                        if (old != null) {
+                            val chosen = ClockSettings(old.enabled, old.brightness, old.face, old.hour24, old.idle)
+                            for (f in Field.entries) if (busy(f)) u = u.with(f, chosen)
+                        }
                         u
                     }
                 }
@@ -119,6 +130,16 @@ class ClockViewModel(
     fun setHour24(on: Boolean): Job {
         _ui.update { it?.copy(hour24 = on) }
         return save(Field.HOUR24) { it.copy(hour24 = on) }
+    }
+
+    fun setIdleEnabled(on: Boolean): Job {
+        _ui.update { it?.copy(idle = it.idle?.copy(enabled = on)) }
+        return save(Field.IDLE_ENABLED) { it.copy(idle = it.idle?.copy(enabled = on)) }
+    }
+
+    fun setIdleMinutes(minutes: Int): Job {
+        _ui.update { it?.copy(idle = it.idle?.copy(minutes = minutes)) }
+        return save(Field.IDLE_MINUTES) { it.copy(idle = it.idle?.copy(minutes = minutes)) }
     }
 
     fun onBrightnessDrag(v: Int) {
@@ -162,7 +183,8 @@ class ClockViewModel(
     }
 
     /**
-     * Reads the display's settings, changes only [field] of `clock`, writes them back, then asks for a preview (not when the change switches the clock off). While a
+     * Reads the display's settings, changes only [field] of `clock`, writes them back, then asks for a preview (not when the
+     * change switches the clock off, nor for the clock when nothing is playing: a preview has the night brightness). While a
      * newer change to the same field is queued the control is left alone; when the last one finishes the control shows
      * what the display has (the saved value, or the last known saved value on failure, with the message). A display
      * with no clock (older firmware) gets nothing sent: the card goes away.
@@ -173,7 +195,7 @@ class ClockViewModel(
             try {
                 saveLock.withLock {
                     if (_ui.value == null) return@withLock
-                    val ok = try { trySave(change) } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
+                    val ok = try { trySave(change, preview = field != Field.IDLE_ENABLED && field != Field.IDLE_MINUTES) } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
                         ?: return@withLock
                     val newer = if (field == Field.BRIGHTNESS) dragging || pendingBrightness != null else queued[field.ordinal] > 1
                     val saved = lastSaved
@@ -189,8 +211,8 @@ class ClockViewModel(
         }
     }
 
-    /** true: saved (and a preview asked for, unless the clock was switched off); false: failed; null: the display has no clock. */
-    private suspend fun trySave(change: (ClockSettings) -> ClockSettings): Boolean? {
+    /** true: saved (and, with [preview], a preview asked for, unless the clock was switched off); false: failed; null: the display has no clock. */
+    private suspend fun trySave(change: (ClockSettings) -> ClockSettings, preview: Boolean): Boolean? {
         val api = apiProvider() ?: return false
         val g = api.getSettings() as? ApiResult.Ok ?: return false
         val current = g.value.clock
@@ -204,7 +226,7 @@ class ClockViewModel(
         if (api.putSettings(g.value.copy(clock = next)) !is ApiResult.Ok) return false
         lastSaved = next
         // Switching the clock off must not show it: no preview then. A refusal (busy, clock not set) is not an error for the owner.
-        if (!(current.enabled && !next.enabled)) api.clockPreview()
+        if (preview && !(current.enabled && !next.enabled)) api.clockPreview()
         return true
     }
 }

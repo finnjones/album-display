@@ -165,6 +165,8 @@ fun SettingsScreen(
         onClockBrightnessDrag = clockVm::onBrightnessDrag,
         onClockBrightnessRelease = clockVm::onBrightnessRelease,
         onClockHour24 = clockVm::setHour24,
+        onClockIdle = clockVm::setIdleEnabled,
+        onClockIdleMinutes = clockVm::setIdleMinutes,
         ownClientId = ownClientId,
         onOwnApp = vm::openOwnApp,
     )
@@ -229,6 +231,8 @@ fun SettingsContent(
     onClockBrightnessDrag: (Int) -> Unit = {},
     onClockBrightnessRelease: () -> Unit = {},
     onClockHour24: (Boolean) -> Unit = {},
+    onClockIdle: (Boolean) -> Unit = {},
+    onClockIdleMinutes: (Int) -> Unit = {},
     /** The user's own Spotify developer app, "" for the built-in one. */
     ownClientId: String = "",
     onOwnApp: () -> Unit = {},
@@ -265,7 +269,12 @@ fun SettingsContent(
                 ui.error?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error) }
                 ui.notice?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
 
-                clock?.let { ClockCard(it, onClockEnabled, onClockFace, onClockBrightnessDrag, onClockBrightnessRelease, onClockHour24) }
+                clock?.let {
+                    ClockCard(
+                        it, onClockEnabled, onClockFace, onClockBrightnessDrag, onClockBrightnessRelease, onClockHour24,
+                        onClockIdle, onClockIdleMinutes,
+                    )
+                }
 
                 VinylCard {
                     Text(

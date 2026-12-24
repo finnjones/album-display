@@ -3,6 +3,7 @@ package com.albumdisplay.app.settings
 import androidx.compose.runtime.Composable
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
+import com.albumdisplay.app.api.IdleClock
 import com.albumdisplay.app.api.Info
 import com.albumdisplay.app.domain.HealthLine
 import com.albumdisplay.app.nav.BackWithBar
@@ -148,8 +149,10 @@ class SettingsSnapshotTest {
     @Test fun phoneLinkWorkingLight() = phone(false, PhoneLinkUi(PhoneLinkStatus.Working(now - 12_000), batteryOptimised = false))
     @Test fun phoneLinkWorkingBatteryDark() = phone(true, PhoneLinkUi(PhoneLinkStatus.Working(now - 12_000), batteryOptimised = true))
 
-    private val clockOn = ClockUi(true, "tape", 30, true)
-    @Test fun clockOffLight() = clockShot(false, ClockUi(false, "flip", 8, false))
+    private val clockOn = ClockUi(true, "tape", 30, true, idle = IdleClock(true, 15))
+    @Test fun clockOffLight() = clockShot(false, ClockUi(false, "flip", 8, false, idle = IdleClock(false, 5)))
+    /** Display firmware that has only the clock when off. */
+    @Test fun clockWithoutIdleLight() = clockShot(false, ClockUi(true, "flip", 8, false))
     @Test fun clockOnLight() = clockShot(false, clockOn)
     @Test fun clockOnDark() = clockShot(true, clockOn)
     @Test fun clockErrorLight() = clockShot(false, clockOn.copy(error = SettingsMessages.UNREACHABLE))
