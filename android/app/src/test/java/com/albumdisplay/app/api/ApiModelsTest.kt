@@ -61,12 +61,19 @@ class ApiModelsTest {
     }
 
     private val clockSettingsJson =
-        """{"brightness":60,"tz":"UTC0","schedule":{"enabled":true,"everyday":{"off":"22:30","on":"07:00"},"weekend":null},"clock":{"enabled":true,"brightness":8,"face":"tape","hour24":false}}"""
+        """{"brightness":60,"tz":"UTC0","schedule":{"enabled":true,"everyday":{"off":"22:30","on":"07:00"},"weekend":null},"clock":{"enabled":true,"brightness":8,"face":"tape","hour24":false,"idle":{"enabled":true,"minutes":15}}}"""
 
     @Test fun settingsWithClockRoundTrip() {
         val s = ApiJson.decodeFromString<Settings>(clockSettingsJson)
-        assertEquals(ClockSettings(true, 8, "tape", false), s.clock)
+        assertEquals(ClockSettings(true, 8, "tape", false, IdleClock(true, 15)), s.clock)
         assertEquals(clockSettingsJson, ApiJson.encodeToString(s))
+    }
+
+    /** Display firmware before the clock when nothing is playing: no idle, and null goes back, which it ignores. */
+    @Test fun clockWithoutIdleDecodes() {
+        val c = ApiJson.decodeFromString<ClockSettings>("""{"enabled":true,"brightness":8,"face":"tape","hour24":false}""")
+        assertNull(c.idle)
+        assertEquals("""{"enabled":true,"brightness":8,"face":"tape","hour24":false,"idle":null}""", ApiJson.encodeToString(c))
     }
 
     @Test fun settingsWithoutClockDecodes() {

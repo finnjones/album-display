@@ -7,10 +7,10 @@ import java.time.temporal.ChronoUnit
 
 private val HHMM = DateTimeFormatter.ofPattern("HH:mm")
 
-/** With [clockShowing] (the off-mode clock is on the panel) an off display says so. */
+/** With [clockShowing] (the clock is on the panel: the display is off, or nothing is playing) it says so. */
 fun statusText(power: PowerState, now: LocalTime, clockShowing: Boolean = false): String {
     val base = baseStatusText(power, now)
-    return if (!power.on && clockShowing) "$base, showing the clock" else base
+    return if (clockShowing) "$base, showing the clock" else base
 }
 
 private fun baseStatusText(power: PowerState, now: LocalTime): String {

@@ -3,7 +3,7 @@
 bool clockTaken(const ClockPanelInputs& in) { return in.setupMode || in.showOwns || in.updateActive; }
 
 bool clockWanted(const ClockPanelInputs& in) {
-  return (in.previewing || (in.enabled && !in.powerOn)) && in.clockSynced && in.bootCoverDone &&
+  return (in.previewing || (in.powerOn ? in.idle : in.enabled)) && in.clockSynced && in.bootCoverDone &&
          !clockTaken(in);
 }
 
@@ -81,9 +81,15 @@ uint8_t clockBrightnessPct(uint8_t setting) {
   return setting > 100 ? 100 : setting;
 }
 
-CoverGate coverGate(bool clockOwns, bool previewing, bool powerOn) {
-  if (!clockOwns) return CoverGate::Free;
-  return (previewing && powerOn) ? CoverGate::EndsPreview : CoverGate::Hidden;
+uint8_t clockPanelPct(const ClockPanelInputs& in, uint8_t clockPct, uint8_t coverPct) {
+  return in.powerOn && in.idle && !in.previewing ? coverPct : clockBrightnessPct(clockPct);
 }
 
-bool clockLeaving(bool clockOwns, bool previewing, bool powerOn) { return clockOwns && !previewing && powerOn; }
+CoverGate coverGate(bool clockOwns, bool previewing, bool powerOn, bool idle) {
+  if (!clockOwns) return CoverGate::Free;
+  return (previewing && powerOn && !idle) ? CoverGate::EndsPreview : CoverGate::Hidden;
+}
+
+bool clockLeaving(bool clockOwns, bool previewing, bool powerOn, bool idle) {
+  return clockOwns && !previewing && powerOn && !idle;
+}

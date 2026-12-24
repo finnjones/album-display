@@ -38,7 +38,8 @@ bool hasKey(JsonObjectConst obj, const char* key) {
   return false;
 }
 
-// {enabled, brightness 1-100, face, hour24}, all required.
+// {enabled, brightness 1-100, face, hour24}, all required, and idle {enabled, minutes 1-240}: absent or null keeps what
+// is in `out`. On failure `out` is left untouched.
 bool parseClock(JsonVariantConst v, ClockSettings& out) {
   if (!v.is<JsonObjectConst>()) return false;
   if (!v["enabled"].is<bool>() || !v["hour24"].is<bool>()) return false;
@@ -48,6 +49,14 @@ bool parseClock(JsonVariantConst v, ClockSettings& out) {
   if (!v["face"].is<const char*>()) return false;
   ClockFace face;
   if (!clockFaceFromName(v["face"].as<const char*>(), face)) return false;
+  JsonVariantConst idle = v["idle"];
+  if (!idle.isNull()) {
+    if (!idle["enabled"].is<bool>() || !idle["minutes"].is<int>()) return false;
+    const int minutes = idle["minutes"].as<int>();
+    if (minutes < 1 || minutes > 240) return false;
+    out.idleEnabled = idle["enabled"].as<bool>();
+    out.idleMinutes = static_cast<uint8_t>(minutes);
+  }
   out.enabled = v["enabled"].as<bool>();
   out.brightness = static_cast<uint8_t>(b);
   out.face = face;
@@ -127,7 +136,7 @@ bool parseSettings(std::string_view json, Settings& out, std::string& error, boo
       out = result;
       return true;
     }
-    error = "clock needs enabled, brightness 1-100, a known face and hour24";
+    error = "clock needs enabled, brightness 1-100, a known face and hour24; idle needs enabled and minutes 1-240";
     return false;
   }
 
@@ -166,6 +175,9 @@ std::string settingsToJson(const Settings& settings) {
   clock["brightness"] = settings.clock.brightness;
   clock["face"] = clockFaceName(settings.clock.face);
   clock["hour24"] = settings.clock.hour24;
+  JsonObject idle = clock["idle"].to<JsonObject>();
+  idle["enabled"] = settings.clock.idleEnabled;
+  idle["minutes"] = settings.clock.idleMinutes;
   std::string s;
   serializeJson(doc, s);
   return s;

@@ -1,9 +1,11 @@
 package com.albumdisplay.app.settings
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -37,9 +40,12 @@ import com.albumdisplay.app.ui.vinyl.VinylCard
 import com.albumdisplay.app.ui.vinyl.VinylSlider
 
 object ClockText {
-    const val TITLE = "Clock when off"
-    const val BODY = "Shows a clock on the display while it is off. Each change shows on the display for a few seconds."
-    const val BRIGHTNESS = "Clock brightness"
+    const val TITLE = "Clock"
+    const val IDLE = "Show when nothing is playing"
+    const val WAIT = "How long to wait first"
+    const val OFF = "Show when the display is off"
+    const val BODY = "Changes to the clock's look show on the display for a few seconds."
+    const val BRIGHTNESS = "Brightness when off"
     const val HOUR24 = "24-hour time"
     val FACES = listOf("flip" to "Flip", "record" to "Long player", "tape" to "Mixtape", "hifi" to "Hi-fi", "sunset" to "Sunset")
 }
@@ -52,7 +58,7 @@ private fun thumbnail(face: String): Int = when (face) {
     else -> R.drawable.clock_sunset
 }
 
-/** The Clock when off section of Settings. A pure function of its parameters. */
+/** The Clock section of Settings. A pure function of its parameters. The idle rows need display firmware that has them. */
 @Composable
 fun ClockCard(
     ui: ClockUi,
@@ -61,9 +67,21 @@ fun ClockCard(
     onBrightnessDrag: (Int) -> Unit,
     onBrightnessRelease: () -> Unit,
     onHour24: (Boolean) -> Unit,
+    onIdleEnabled: (Boolean) -> Unit,
+    onIdleMinutes: (Int) -> Unit,
 ) {
     VinylCard(spacing = 10.dp) {
-        SwitchRow(ClockText.TITLE, ui.enabled, onEnabled)
+        Text(ClockText.TITLE, style = MaterialTheme.typography.titleLarge)
+        ui.idle?.let { idle ->
+            SwitchRow(ClockText.IDLE, idle.enabled, onIdleEnabled)
+            if (idle.enabled) {
+                Text(ClockText.WAIT, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IDLE_MINUTES.forEach { m -> MinutesTile(m, m == idle.minutes, Modifier.weight(1f)) { onIdleMinutes(m) } }
+                }
+            }
+        }
+        SwitchRow(ClockText.OFF, ui.enabled, onEnabled)
         Text(ClockText.BODY, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
@@ -82,6 +100,27 @@ fun ClockCard(
         VinylSlider(ui.brightness, CLOCK_BRIGHTNESS_MIN..CLOCK_BRIGHTNESS_MAX, ClockText.BRIGHTNESS, onBrightnessDrag, onBrightnessRelease)
         SwitchRow(ClockText.HOUR24, ui.hour24, onHour24)
         ui.error?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+/** One wait, as a pill: the chosen one is filled, the others outlined. */
+@Composable
+private fun MinutesTile(minutes: Int, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    Box(
+        modifier
+            .heightIn(min = 48.dp)
+            .clip(CircleShape)
+            .then(if (selected) Modifier.background(c.primary) else Modifier.border(1.5.dp, c.onSurfaceVariant, CircleShape))
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            "$minutes min",
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+            color = if (selected) c.onPrimary else c.onSurface,
+            maxLines = 1,
+        )
     }
 }
 

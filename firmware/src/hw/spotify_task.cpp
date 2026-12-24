@@ -114,6 +114,18 @@ const char* linkName(LinkStatus s) {
   }
 }
 
+// For the clock when nothing is playing: what Spotify's last answer said. Called once that answer's cover is up or
+// stored, so the clock makes way for the new cover and not for the old one.
+void notePlaying() {
+  StateLock lock(*gS);
+  gS->spotifyPlaying = gLastState == PlayState::Playing;
+}
+
+void setChecking(bool on) {
+  StateLock lock(*gS);
+  gS->spotifyChecking = on;
+}
+
 void setError(const char* code) {
   StateLock lock(*gS);
   gS->lastError = code;
@@ -165,7 +177,7 @@ void publishLink() {
 }
 
 // Draws px and publishes it as the current cover, as one step against the main loop's drawing. While the
-// clock when off shows because the display is off, the cover is only published: the panel is repainted from
+// clock shows because the display is off or nothing plays, the cover is only published: the panel is repainted from
 // flash when the clock leaves. A cover during a preview ends the preview and is drawn at the cover brightness.
 void showCover(const uint16_t* px, const std::string& id, const std::string& title) {
   if (setup_show_hw::presentCover(px, id, title)) return;  // the setup show slid it in and published it
@@ -204,7 +216,12 @@ bool restoreSavedCover() {
     std::vector<uint16_t> px(COVER_PIXELS);
     ok = cover_store::load(blob) && unpackSavedCover(blob, id, px.data());
     std::vector<uint8_t>().swap(blob);
-    if (ok) showCover(px.data(), id, std::string());  // the title is not saved; the next poll fills it
+    if (ok) {
+      // The title is not saved: kept when this cover was up before (a pattern or the clock took the panel), else the
+      // next poll fills it.
+      if (id != gShownId) gShownTitle.clear();
+      showCover(px.data(), id, gShownTitle);
+    }
   }
   if (!ok) {
     panel::Lock pl;  // same lock order as showCover, so the loop sees one consistent change
@@ -213,9 +230,9 @@ bool restoreSavedCover() {
     gS->coverId.clear();
     gS->title.clear();
     id.clear();
+    gShownTitle.clear();
   }
   gShownId = id;
-  gShownTitle.clear();
   std::string seen;
   if (!ok || !gStore.getString(KEY_COVER_SEEN, seen)) seen.clear();
   gRecency.restore(id, seen);
@@ -444,6 +461,7 @@ void cycle() {
   if (ota::uploading()) return;  // the transport refused it: drop the result, change no state
   gRecent.onNowPlaying(r);
   if (!handle(r, true)) return;
+  notePlaying();
   gAnswerShown = r.np.hasCover && r.np.coverId == gShownId;
   gAnswerMs = end;
   gAnswer = std::move(r.np);
@@ -492,6 +510,8 @@ void applyRequests() {
 
   if (doUnlink) {
     gSpotify->unlink();
+    gLastState = PlayState::Nothing;
+    notePlaying();
     Serial.println("spotify: unlinked");
     publishLink();
   }
@@ -612,6 +632,7 @@ void taskMain(void*) {
       const bool ready = online && linked && on && heldMs == 0;
       if (!ready) {
         gPlanner.notReady();  // becoming ready checks at once anyway
+        if (!on) gLastState = PlayState::Nothing;  // old news once the display is on again
         {
           StateLock lock(*gS);
           gS->spotifyFree = false;
@@ -621,7 +642,7 @@ void taskMain(void*) {
         waitMs(IDLE_CHECK_MS);
         continue;
       }
-      // Just switched on with the clock still fading out: the saved cover goes back on the panel first. A check
+      // Just switched on, or music just started, with the clock still fading out: the saved cover goes back on the panel first. A check
       // started now would hold this task, and so the redraw, for as long as Spotify takes to answer.
       if (off_clock_hw::leaving()) {
         waitMs(20);
@@ -658,6 +679,7 @@ void taskMain(void*) {
           const int64_t phoneAt = gS->phone.checkDueAtMs(now);
           phoneAsked = phoneAt >= 0 && phoneAt <= now;
           gPlanner.started(now, gS->phone);
+          gS->spotifyChecking = true;
         }
       }
       const int64_t remaining = pollAt - now;
@@ -667,6 +689,7 @@ void taskMain(void*) {
       }
 
       cycle();
+      setChecking(false);
       publishLink();
       // A show or an upload that began during this poll: do not keep the session through the wait below.
       if (showRunning() || ota::uploading()) gTransport.closeHeld();
@@ -717,6 +740,8 @@ void taskMain(void*) {
       // Allocation failure somewhere in the cycle: keep the cover, back off, carry on.
       Serial.printf("spotify: exception (%s); backing off | heap8 %u\n", e.what(), (unsigned)heap8());
       setError(ERR_NO_MEMORY);
+      notePlaying();  // the answer stands even when its cover did not fit
+      setChecking(false);
       if (gErrors < 255) gErrors++;
       const int64_t t = nowMs64();
       gPlanner.failed(t, gErrors, limitNow(t));

@@ -60,6 +60,40 @@ static void test_wanted_truth_table() {
   TEST_ASSERT_FALSE(clockWanted(in));
 }
 
+// On and nothing playing: a second reason, whatever `enabled` (the clock when off) says.
+static void test_wanted_when_idle() {
+  for (int enabled = 0; enabled < 2; enabled++) {
+    ClockPanelInputs in = base();
+    in.enabled = enabled;
+    in.powerOn = true;
+    TEST_ASSERT_FALSE(clockWanted(in));
+    in.idle = true;
+    TEST_ASSERT_TRUE(clockWanted(in));
+    in.clockSynced = false;
+    TEST_ASSERT_FALSE(clockWanted(in));
+    in.clockSynced = true;
+    in.updateActive = true;
+    TEST_ASSERT_FALSE(clockWanted(in));
+    in.updateActive = false;
+    in.powerOn = false;  // off stays black unless the clock when off is on
+    TEST_ASSERT_EQUAL(enabled, clockWanted(in));
+  }
+}
+
+// By day the display's own brightness, 0 included; off, or in a preview, the clock's.
+static void test_panel_brightness() {
+  ClockPanelInputs in = base();
+  TEST_ASSERT_EQUAL_UINT8(8, clockPanelPct(in, 8, 60));
+  in.idle = true;
+  TEST_ASSERT_EQUAL_UINT8(8, clockPanelPct(in, 8, 60));
+  in.powerOn = true;
+  TEST_ASSERT_EQUAL_UINT8(60, clockPanelPct(in, 8, 60));
+  TEST_ASSERT_EQUAL_UINT8(0, clockPanelPct(in, 8, 0));
+  in.previewing = true;
+  TEST_ASSERT_EQUAL_UINT8(8, clockPanelPct(in, 8, 60));
+  TEST_ASSERT_EQUAL_UINT8(CLOCK_MIN_BRIGHTNESS_PCT, clockPanelPct(in, 0, 60));
+}
+
 static void test_fade_in() {
   ClockRun r;
   TEST_ASSERT_FALSE(r.owns());
@@ -171,26 +205,33 @@ static void test_brightness_floor() {
 static void test_cover_gate() {
   for (int p = 0; p < 2; p++)
     for (int o = 0; o < 2; o++)
-      TEST_ASSERT_TRUE(coverGate(false, p, o) == CoverGate::Free);
-  TEST_ASSERT_TRUE(coverGate(true, true, true) == CoverGate::EndsPreview);
-  TEST_ASSERT_TRUE(coverGate(true, false, false) == CoverGate::Hidden);
-  TEST_ASSERT_TRUE(coverGate(true, true, false) == CoverGate::Hidden);
-  TEST_ASSERT_TRUE(coverGate(true, false, true) == CoverGate::Hidden);
+      for (int i = 0; i < 2; i++) TEST_ASSERT_TRUE(coverGate(false, p, o, i) == CoverGate::Free);
+  TEST_ASSERT_TRUE(coverGate(true, true, true, false) == CoverGate::EndsPreview);
+  TEST_ASSERT_TRUE(coverGate(true, false, false, false) == CoverGate::Hidden);
+  TEST_ASSERT_TRUE(coverGate(true, true, false, false) == CoverGate::Hidden);
+  TEST_ASSERT_TRUE(coverGate(true, false, true, false) == CoverGate::Hidden);
+  // Nothing plays: the cover is only stored, preview or not.
+  TEST_ASSERT_TRUE(coverGate(true, false, true, true) == CoverGate::Hidden);
+  TEST_ASSERT_TRUE(coverGate(true, true, true, true) == CoverGate::Hidden);
 }
 
 // Switched on while the clock still shows: it is on its way out. A preview with the display on is not.
 void test_clock_leaving() {
-  TEST_ASSERT_TRUE(clockLeaving(true, false, true));
-  TEST_ASSERT_FALSE(clockLeaving(true, true, true));
-  TEST_ASSERT_FALSE(clockLeaving(true, false, false));
-  TEST_ASSERT_FALSE(clockLeaving(true, true, false));
+  TEST_ASSERT_TRUE(clockLeaving(true, false, true, false));
+  TEST_ASSERT_FALSE(clockLeaving(true, true, true, false));
+  TEST_ASSERT_FALSE(clockLeaving(true, false, false, false));
+  TEST_ASSERT_FALSE(clockLeaving(true, true, false, false));
   for (int p = 0; p < 2; p++)
-    for (int o = 0; o < 2; o++) TEST_ASSERT_FALSE(clockLeaving(false, p, o));
+    for (int o = 0; o < 2; o++) TEST_ASSERT_FALSE(clockLeaving(false, p, o, false));
+  // The idle clock stays: the Spotify checks must go on under it, or the music starting would not be noticed.
+  TEST_ASSERT_FALSE(clockLeaving(true, false, true, true));
 }
 
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_wanted_truth_table);
+  RUN_TEST(test_wanted_when_idle);
+  RUN_TEST(test_panel_brightness);
   RUN_TEST(test_fade_in);
   RUN_TEST(test_fade_out_then_ended);
   RUN_TEST(test_taken_leaves_at_once);

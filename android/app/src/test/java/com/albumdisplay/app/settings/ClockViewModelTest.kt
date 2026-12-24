@@ -1,6 +1,7 @@
 package com.albumdisplay.app.settings
 
 import com.albumdisplay.app.api.DisplayApi
+import com.albumdisplay.app.api.IdleClock
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.first
@@ -69,7 +70,7 @@ class ClockViewModelTest {
                             if (n == 1) firstPutGate?.await(5, TimeUnit.SECONDS)
                             if (status == 204) {
                                 val body = request.body.clone().readUtf8()
-                                clockJson = Regex(""""clock":(\{[^}]*\})""").find(body)?.groupValues?.get(1) ?: clockJson
+                                clockJson = Regex(""""clock":(\{(?:[^{}]|\{[^{}]*\})*\})""").find(body)?.groupValues?.get(1) ?: clockJson
                             }
                             MockResponse().setResponseCode(status)
                         } finally { putsInFlight.decrementAndGet() }
@@ -240,6 +241,45 @@ class ClockViewModelTest {
         assertEquals(8, ui!!.brightness)
         assertEquals(SettingsMessages.UNREACHABLE, ui.error)
         assertNotNull(v.ui.value)
+    }
+
+    private val withIdle = """{"enabled":false,"brightness":8,"face":"flip","hour24":false,"idle":{"enabled":false,"minutes":5}}"""
+
+    @Test fun refreshReadsIdle() {
+        assertNull(vm().refreshed().ui.value!!.idle)
+        clockJson = withIdle
+        assertEquals(IdleClock(false, 5), vm().refreshed().ui.value!!.idle)
+    }
+
+    /** The display itself shows the outcome after the wait: no preview, which would come at the night brightness. */
+    @Test fun idleChangesSaveOnlyThemselvesWithNoPreview() {
+        clockJson = withIdle
+        val v = vm().refreshed()
+        requests.clear()
+        runBlocking { v.setIdleEnabled(true).join() }
+        runBlocking { v.setIdleMinutes(30).join() }
+        assertEquals(listOf("GET /settings", "PUT /settings", "GET /settings", "PUT /settings"), calls())
+        assertEquals("""{"enabled":false,"brightness":8,"face":"flip","hour24":false,"idle":{"enabled":true,"minutes":30}}""", clockJson)
+        assertEquals(IdleClock(true, 30), v.ui.value!!.idle)
+        assertNull(v.ui.value!!.error)
+    }
+
+    @Test fun otherChangesCarryIdleAlong() {
+        clockJson = withIdle.replace("false,\"minutes\":5", "true,\"minutes\":15")
+        val v = vm().refreshed()
+        runBlocking { v.setFace("tape").join() }
+        assertTrue(clockJson!!, clockJson!!.contains(""""idle":{"enabled":true,"minutes":15}"""))
+        assertEquals(IdleClock(true, 15), v.ui.value!!.idle)
+    }
+
+    @Test fun failedIdleSavePutsItBack() {
+        clockJson = withIdle
+        val v = vm().refreshed()
+        putStatus = 500
+        runBlocking { v.setIdleEnabled(true).join() }
+        runBlocking { v.setIdleMinutes(1).join() }
+        assertEquals(IdleClock(false, 5), v.ui.value!!.idle)
+        assertEquals(SettingsMessages.UNREACHABLE, v.ui.value!!.error)
     }
 
     private fun waitFor(what: String, cond: () -> Boolean) {

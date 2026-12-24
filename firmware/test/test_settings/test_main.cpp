@@ -47,7 +47,7 @@ void test_round_trip_defaults() {
   TEST_ASSERT_EQUAL_STRING(
       "{\"brightness\":60,\"tz\":\"UTC0\",\"schedule\":{\"enabled\":true,"
       "\"everyday\":{\"off\":\"22:30\",\"on\":\"07:00\"},\"weekend\":null},"
-      "\"clock\":{\"enabled\":false,\"brightness\":8,\"face\":\"flip\",\"hour24\":false}}",
+      "\"clock\":{\"enabled\":false,\"brightness\":8,\"face\":\"flip\",\"hour24\":false,\"idle\":{\"enabled\":false,\"minutes\":5}}}",
       settingsToJson(d).c_str());
 }
 
@@ -131,11 +131,11 @@ static const char* RELEASE_11 =
     "{\"brightness\":60,\"tz\":\"UTC0\",\"schedule\":{\"enabled\":true,"
     "\"everyday\":{\"off\":\"22:30\",\"on\":\"07:00\"},\"weekend\":null}";
 
-static const char* CLOCK_ERROR = "clock needs enabled, brightness 1-100, a known face and hour24";
+static const char* CLOCK_ERROR = "clock needs enabled, brightness 1-100, a known face and hour24; idle needs enabled and minutes 1-240";
 
 static Settings clockSentinel() {
   Settings s = sentinel();
-  s.clock = {true, 30, ClockFace::Tape, true};
+  s.clock = {true, 30, ClockFace::Tape, true, true, 30};
   return s;
 }
 
@@ -144,12 +144,15 @@ static void assertClockSentinel(const Settings& s) {
   TEST_ASSERT_EQUAL_UINT8(30, s.clock.brightness);
   TEST_ASSERT_EQUAL(static_cast<int>(ClockFace::Tape), static_cast<int>(s.clock.face));
   TEST_ASSERT_TRUE(s.clock.hour24);
+  TEST_ASSERT_TRUE(s.clock.idleEnabled);
+  TEST_ASSERT_EQUAL_UINT8(30, s.clock.idleMinutes);
 }
 
 void test_clock_defaults_round_trip() {
   const std::string json = settingsToJson(defaultSettings());
   TEST_ASSERT_NOT_EQUAL(std::string::npos,
-                        json.find("\"clock\":{\"enabled\":false,\"brightness\":8,\"face\":\"flip\",\"hour24\":false}"));
+                        json.find("\"clock\":{\"enabled\":false,\"brightness\":8,\"face\":\"flip\",\"hour24\":false,"
+                                  "\"idle\":{\"enabled\":false,\"minutes\":5}}"));
   Settings out = clockSentinel();
   std::string err;
   TEST_ASSERT_TRUE(settingsFromJson(json, out, err));
@@ -157,6 +160,8 @@ void test_clock_defaults_round_trip() {
   TEST_ASSERT_EQUAL_UINT8(8, out.clock.brightness);
   TEST_ASSERT_EQUAL(static_cast<int>(ClockFace::Flip), static_cast<int>(out.clock.face));
   TEST_ASSERT_FALSE(out.clock.hour24);
+  TEST_ASSERT_FALSE(out.clock.idleEnabled);
+  TEST_ASSERT_EQUAL_UINT8(5, out.clock.idleMinutes);
 }
 
 void test_clock_round_trip_values() {
@@ -169,6 +174,50 @@ void test_clock_round_trip_values() {
   TEST_ASSERT_EQUAL_UINT8(30, out.clock.brightness);
   TEST_ASSERT_EQUAL(static_cast<int>(ClockFace::Sunset), static_cast<int>(out.clock.face));
   TEST_ASSERT_TRUE(out.clock.hour24);
+}
+
+static const char* CLOCK_FOUR = "{\"enabled\":false,\"brightness\":9,\"face\":\"flip\",\"hour24\":false";
+
+void test_idle_round_trip_and_limits() {
+  for (int minutes : {1, 15, 240}) {
+    Settings d = defaultSettings();
+    d.clock.idleEnabled = true;
+    d.clock.idleMinutes = static_cast<uint8_t>(minutes);
+    Settings out = sentinel();
+    std::string err;
+    TEST_ASSERT_TRUE(settingsFromJson(settingsToJson(d), out, err));
+    TEST_ASSERT_TRUE(out.clock.idleEnabled);
+    TEST_ASSERT_EQUAL_UINT8(minutes, out.clock.idleMinutes);
+  }
+}
+
+// The app before this option sends the clock's four fields only: it must not wipe the choice.
+void test_idle_absent_or_null_keeps_current() {
+  for (const char* tail : {"}", ",\"idle\":null}"}) {
+    Settings out = clockSentinel();
+    std::string err;
+    TEST_ASSERT_TRUE_MESSAGE(settingsFromJson(std::string(RELEASE_11) + ",\"clock\":" + CLOCK_FOUR + tail + "}", out, err), tail);
+    TEST_ASSERT_EQUAL_UINT8(9, out.clock.brightness);
+    TEST_ASSERT_TRUE(out.clock.idleEnabled);
+    TEST_ASSERT_EQUAL_UINT8(30, out.clock.idleMinutes);
+  }
+}
+
+void test_idle_rejects_bad_values() {
+  for (const char* idle : {"5", "{}", "{\"enabled\":true}", "{\"minutes\":5}", "{\"enabled\":true,\"minutes\":0}",
+                           "{\"enabled\":true,\"minutes\":241}", "{\"enabled\":1,\"minutes\":5}",
+                           "{\"enabled\":true,\"minutes\":2.5}"}) {
+    const std::string json = std::string(RELEASE_11) + ",\"clock\":" + CLOCK_FOUR + ",\"idle\":" + idle + "}}";
+    Settings out = clockSentinel();
+    std::string err;
+    TEST_ASSERT_FALSE_MESSAGE(settingsFromJson(json, out, err), idle);
+    TEST_ASSERT_EQUAL_STRING(CLOCK_ERROR, err.c_str());
+    assertClockSentinel(out);
+    out = clockSentinel();
+    TEST_ASSERT_TRUE_MESSAGE(settingsFromStoredJson(json, out, err), idle);  // at boot: the clock's defaults
+    TEST_ASSERT_FALSE(out.clock.idleEnabled);
+    TEST_ASSERT_EQUAL_UINT8(5, out.clock.idleMinutes);
+  }
 }
 
 void test_clock_absent_keeps_current() {
@@ -225,6 +274,8 @@ static void assertStoredKeptClockDefault(const Settings& s) {
   TEST_ASSERT_EQUAL_UINT8(8, s.clock.brightness);
   TEST_ASSERT_EQUAL(static_cast<int>(ClockFace::Flip), static_cast<int>(s.clock.face));
   TEST_ASSERT_FALSE(s.clock.hour24);
+  TEST_ASSERT_FALSE(s.clock.idleEnabled);
+  TEST_ASSERT_EQUAL_UINT8(5, s.clock.idleMinutes);
 }
 
 void test_stored_bad_clock_falls_back_to_defaults() {
@@ -279,6 +330,9 @@ int main() {
   RUN_TEST(test_rejects_missing_fields_and_garbage);
   RUN_TEST(test_clock_defaults_round_trip);
   RUN_TEST(test_clock_round_trip_values);
+  RUN_TEST(test_idle_round_trip_and_limits);
+  RUN_TEST(test_idle_absent_or_null_keeps_current);
+  RUN_TEST(test_idle_rejects_bad_values);
   RUN_TEST(test_clock_absent_keeps_current);
   RUN_TEST(test_clock_rejects_bad_values);
   RUN_TEST(test_stored_bad_clock_falls_back_to_defaults);

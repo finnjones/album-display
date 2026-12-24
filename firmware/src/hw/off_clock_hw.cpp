@@ -1,6 +1,7 @@
 #include "hw/off_clock_hw.h"
 
 #include <Arduino.h>
+#include <esp_timer.h>
 
 #include <atomic>
 
@@ -23,6 +24,7 @@ struct Module {
   ClockRun run;
   uint32_t lastFrameMs = 0;
   uint32_t previewStartMs = 0;
+  uint8_t pct = 0;          // the brightness while the clock was last wanted, kept through the fade-out
   bool previewOn = false;
   bool frameFresh = false;  // the next frame is the first of a run: draw it at once
   bool setupMode = false;   // as last given to loop(), for onUpdateStarted()
@@ -55,14 +57,30 @@ bool previewActive(uint32_t now) {
   return gM.previewOn;
 }
 
-// The power decision as tick() feeds it to panelTarget. Panel lock held (StateLock taken inside).
-bool powerOn() {
-  bool on;
-  {
-    StateLock sl(*gM.state);
-    on = gM.state->lastPower.on;
-  }
-  return on || setup_show_hw::forcesOn();
+// What decides between clock and cover. on: the power decision as tick() feeds it to panelTarget. idle: the clock when
+// nothing is playing is on, and nothing has played for its wait (time spent off counts).
+struct Look {
+  bool on = false, idle = false, bootCoverDone = false;
+  ClockSettings clk;
+  uint8_t coverPct = 0;
+};
+
+// Panel lock held (StateLock taken inside). Also keeps the idle watch current.
+Look look() {
+  const bool forced = setup_show_hw::forcesOn();
+  Look l;
+  StateLock sl(*gM.state);
+  SharedState& s = *gM.state;
+  const int64_t now = esp_timer_get_time() / 1000;  // the phone link's clock
+  l.on = s.lastPower.on || forced;
+  l.clk = s.settings.clock;
+  l.coverPct = s.settings.brightness;
+  l.bootCoverDone = s.bootCoverDone;
+  // Spotify is not asked while the display is off, so its last answer says nothing about now once it is on again.
+  if (!l.on) s.spotifyPlaying = false;
+  s.idle.update(now, s.spotifyPlaying || s.phone.saysPlaying(now));
+  l.idle = s.idle.idle(now, l.clk.idleMinutes * 60000u, s.spotifyChecking) && l.clk.idleEnabled;
+  return l;
 }
 
 }  // namespace
@@ -78,33 +96,30 @@ bool loop(uint32_t nowMs, bool showOwns, bool setupMode) {
     panel::Lock lock;
     const uint32_t now = millis();
     gM.setupMode = setupMode;
-    ClockSettings clk;
-    bool on, bootCoverDone;
-    {
-      StateLock sl(*gM.state);
-      clk = gM.state->settings.clock;
-      on = gM.state->lastPower.on;
-      bootCoverDone = gM.state->bootCoverDone;
-    }
+    const Look l = look();
+    const ClockSettings& clk = l.clk;
     const wallclock::LocalTime lt = wallclock::localNow();
 
     ClockPanelInputs in;
     in.enabled = clk.enabled;
     in.previewing = previewActive(now);
-    in.powerOn = on || setup_show_hw::forcesOn();
+    in.powerOn = l.on;
+    in.idle = l.idle;
     in.clockSynced = lt.synced;
     in.setupMode = setupMode;
     in.showOwns = showOwns;
     in.updateActive = update_receiver::active() || ota::uploading();
-    in.bootCoverDone = bootCoverDone;
+    in.bootCoverDone = l.bootCoverDone;
 
     const bool wasOwning = gM.run.owns();
-    const ClockRun::Event ev = gM.run.step(now, clockWanted(in), clockTaken(in));
+    const bool wanted = clockWanted(in);
+    if (wanted) gM.pct = clockPanelPct(in, clk.brightness, l.coverPct);
+    const ClockRun::Event ev = gM.run.step(now, wanted, clockTaken(in));
     if (ev == ClockRun::Event::Started) {
       gM.frameFresh = true;
       note.started = true;
       note.face = clk.face;
-      note.pct = clockBrightnessPct(clk.brightness);
+      note.pct = gM.pct;
     } else if (ev == ClockRun::Event::Ended) {
       // Faded out: dark, then empty, so the next tick() repaints what belongs there (the cover from flash,
       // the placeholder) at brightness 0 before it sets the brightness.
@@ -139,7 +154,7 @@ bool loop(uint32_t nowMs, bool showOwns, bool setupMode) {
       panel::drawFrame(rowFn, &sc);
       // After the frame: on entry the panel holds the first (black) frame before the brightness rises. Every
       // later frame follows a brightness change in the settings (a no-op when unchanged).
-      panel::setBrightnessPct(clockBrightnessPct(clk.brightness));
+      panel::setBrightnessPct(gM.pct);
       gM.lastFrameMs = now;
       gM.frameFresh = false;
     }
@@ -154,7 +169,9 @@ bool owns() { return gM.owns.load(); }
 
 bool leaving() {
   panel::Lock lock;
-  return gM.state && clockLeaving(gM.run.owns(), previewActive(millis()), powerOn());
+  if (!gM.state || !gM.run.owns()) return false;
+  const Look l = look();
+  return clockLeaving(true, previewActive(millis()), l.on, l.idle);
 }
 
 Preview startPreview() {
@@ -175,7 +192,8 @@ CoverGate beforeCover() {
   panel::Lock lock;  // recursive: the caller already holds it
   if (!gM.state || !gM.run.owns()) return CoverGate::Free;
   const uint32_t now = millis();
-  const CoverGate g = coverGate(true, previewActive(now), powerOn());
+  const Look l = look();
+  const CoverGate g = coverGate(true, previewActive(now), l.on, l.idle);
   if (g == CoverGate::EndsPreview) {
     gM.run.drop();
     gM.previewOn = false;

@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "../core/idle_watch.h"
 #include "../core/phone_link.h"
 #include "../core/power.h"
 #include "../core/settings.h"
@@ -44,6 +45,12 @@ struct SharedState {
   // Written on every pass of the Spotify task: it is ready (online, linked, panel on, no hold, no update) and not in an
   // error backoff. The phone link plans its own checks by it.
   bool spotifyFree = false;
+
+  // For the clock when nothing is playing (off_clock_hw works it out). spotifyPlaying: Spotify's last answer said music
+  // plays; written by the Spotify task once that answer's cover is up or stored, cleared while the display is off.
+  bool spotifyPlaying = false;
+  bool spotifyChecking = false;  // the Spotify task is in a check (seconds of HTTPS) and cannot redraw the cover
+  IdleWatch idle;
 
   // Requests from web_api to the Spotify task (the only code that touches SpotifyService).
   // pendingRefresh is a secret: never log it or put it in a response. The Spotify task
