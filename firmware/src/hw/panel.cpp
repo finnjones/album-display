@@ -84,11 +84,16 @@ bool begin() {
   blank();
 
   const size_t freeAfter = heap_caps_get_free_size(MALLOC_CAP_8BIT);
+#ifdef S3_LCD_DIV_NUM
+  const unsigned long clockHz = 160000000UL / S3_LCD_DIV_NUM;
+#else
+  const unsigned long clockHz = PANEL_I2S_HZ;
+#endif
   Serial.printf("panel: %d-bit colour, %s-buffered, transition bit %d, used %u B | heap8 free %u largest %u | clk %lu Hz phase %d latblk %d minrefresh %d\n",
                 PANEL_COLOR_DEPTH_BITS, PANEL_DOUBLE_BUFFER ? "double" : "single", g_dma->get_lsbMsbTransitionBit(),
                 (unsigned)(freeBefore - freeAfter), (unsigned)freeAfter,
                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT),
-                (unsigned long)PANEL_I2S_HZ, PANEL_CLKPHASE ? 1 : 0, cfg.latch_blanking, PANEL_MIN_REFRESH_HZ);
+                clockHz, PANEL_CLKPHASE ? 1 : 0, cfg.latch_blanking, PANEL_MIN_REFRESH_HZ);
   return true;
 }
 

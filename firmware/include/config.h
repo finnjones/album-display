@@ -116,6 +116,19 @@ constexpr int PIN_CLK = 16;
 #ifndef PANEL_I2S_HZ
 #define PANEL_I2S_HZ 10000000      // output clock: 8000000, 10000000 or 20000000 (16000000 runs at 20)
 #endif
+// On the ESP32-S3 the real clock is 160 MHz / S3_LCD_DIV_NUM (platformio.ini); PANEL_I2S_HZ only feeds the library's
+// refresh calculation, and without the divider any value up to 10 MHz runs at 10. The panel's signals disturb that
+// board's Wi-Fi, and how badly depends on the clock. Measured on the HW-678 board 2026-12-24 (pings to the router,
+// access points on channels 6 and 11):
+//   panel wires silent         nothing lost, about 3 ms
+//   10 MHz (divider 16)        most lost in many runs, 120-1000 ms
+//   10.7 MHz (15)              nothing lost, 3-5 ms
+//   9.4 (17) and 8 MHz (20)    2 lost of all sent, 3-12 ms
+//   8.4, 8.9, 11.4 and faster  mixed or bad
+// At 10.7 MHz the refresh is about 273 Hz (calculated), not 256. Do not change the divider without measuring again.
+#if defined(BOARD_ESP32S3) && !defined(S3_LCD_DIV_NUM)
+#error "Set S3_LCD_DIV_NUM for the ESP32-S3: at the library's own 10 MHz the panel drowns out the Wi-Fi"
+#endif
 #ifndef PANEL_CLKPHASE
 #define PANEL_CLKPHASE 0           // 0 = inverted clock phase (owner-confirmed 2026-12-03: removed the shimmer and
                                    // sparkle on this panel's wiring); 1 = library default
